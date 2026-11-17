@@ -50,7 +50,7 @@ import androidx.compose.ui.window.DialogProperties
  Surface(Modifier.fillMaxSize(),color=CanvasColor){Box(Modifier.fillMaxSize().safeDrawingPadding()){
   Scaffold(containerColor=CanvasColor,contentWindowInsets=WindowInsets(0,0,0,0),snackbarHost={SnackbarHost(snackbar)},topBar={
    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    BrandMark();Text("안전고리",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
+    BrandMark();Text("안전고리",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink)
     if(state.preview)SLPill("체험 모드",amber=true)
     if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
@@ -61,7 +61,7 @@ import androidx.compose.ui.window.DialogProperties
    HorizontalDivider(color=Line)
    Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
     SLIcon(destination.icon,tint=if(page==destination)Brand else Muted)
-    Text(destination.label,fontSize=13.sp,fontWeight=if(page==destination)FontWeight.ExtraBold else FontWeight.Medium,color=if(page==destination)Brand else Muted)
+    Text(destination.label,fontSize=13.sp,fontWeight=if(page==destination)FontWeight.Bold else FontWeight.Medium,color=if(page==destination)Brand else Muted)
    }}}
   }}){padding->Column(Modifier.padding(padding)){
    if(state.connectionProblem!=null){SmallNote("서버 연결 미확인 · ${state.connectionProblem}",amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
@@ -168,9 +168,9 @@ private fun sheetTitle(route:String)=when{
    TapeStrip()
    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=20.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("시스템이 추정",amber=true,estimate=true);if(preview)SLPill("체험 모드",amber=true)}
-    Text("강한 충격이\n감지되었어요",fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
+    Text("강한 충격이\n감지되었어요",fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Ink)
     Text("안전 상태를 확인해 주세요.",fontSize=16.sp,color=Muted)
-    Box(Modifier.size(160.dp).align(Alignment.CenterHorizontally),contentAlignment=Alignment.Center){CircularProgressIndicator(progress={(remaining/15f).coerceIn(0f,1f)},modifier=Modifier.fillMaxSize(),color=Danger,trackColor=DangerSoft,strokeWidth=12.dp);Column(horizontalAlignment=Alignment.CenterHorizontally){Text("$remaining",fontSize=64.sp,lineHeight=70.sp,fontWeight=FontWeight.ExtraBold,color=Danger);Text("초 남음",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted,maxLines=1)}}
+    Box(Modifier.size(160.dp).align(Alignment.CenterHorizontally),contentAlignment=Alignment.Center){CircularProgressIndicator(progress={(remaining/15f).coerceIn(0f,1f)},modifier=Modifier.fillMaxSize(),color=Danger,trackColor=DangerSoft,strokeWidth=12.dp);Column(horizontalAlignment=Alignment.CenterHorizontally){Text("$remaining",fontSize=64.sp,lineHeight=70.sp,fontWeight=FontWeight.Bold,color=Danger);Text("초 남음",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted,maxLines=1)}}
     Text(if(remaining>0)"응답이 없으면 안전 동료와 반장님께 알림이 가요." else "응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요.",Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
     if(canListen)NoteText("말로도 답할 수 있어요. '괜찮아요' 또는 '도와줘'",center=true)
    }

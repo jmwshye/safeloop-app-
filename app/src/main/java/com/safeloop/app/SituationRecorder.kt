@@ -100,7 +100,7 @@ object SituationRecorder {
     val saved = remember(callId, SituationRecorder.revision) { SituationRecorder.file(context, callId).exists() }
     if (!saved) return
     SLCard {
-        Text("상황 영상", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+        Text("상황 영상", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
         NoteText("소리 없이 저장했고 이 폰에만 있어요. 내가 직접 보고 지울 수 있어요.")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SLButton("보기", { SituationRecorder.open(context, callId) }, Modifier.weight(1f), secondary = true)
