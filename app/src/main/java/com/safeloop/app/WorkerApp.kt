@@ -72,6 +72,7 @@ import androidx.compose.ui.window.DialogProperties
      WorkerPage.TODAY->HomePage(state,controller.now,::open,::navigate,actions.monitor,actions.checkLocation,skippedTasks,{skippedShift=state.todayShift?.id},pinned=true)
      WorkerPage.REPORT->ReportPage(state,controller.busy,actions,controller::submitRisk,::open,controller::loadMoreRisks)
      WorkerPage.RECORDS->RecordsPage(state,{sheet="export"},::open,controller::loadMonth,controller::loadDay,controller::loadMoreTimeline,recordTimeline)
+     WorkerPage.SITE->SitePage(actions.siteScan,actions,state.preview,state.zone)
      WorkerPage.PROFILE->ProfilePage(state,::open,{sheet="notifications"})
     }
    }}
