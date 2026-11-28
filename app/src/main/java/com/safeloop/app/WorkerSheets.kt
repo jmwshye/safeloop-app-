@@ -66,7 +66,7 @@ private val WarnInk=Color(0xFF5E3A00)
   else->{
    val mine=s.peerEvidence.any{it.checkerId==s.uid};val theirs=s.peerEvidence.any{it.checkerId!=s.uid}
    ScreenHead("서로 한 장씩\n찍어요","내가 찍고, 동료가 나를 찍으면 확인이 끝나요.")
-   SLCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=19.sp,fontWeight=FontWeight.Bold,color=Ink);Text("오늘의 안전 동료 · ${s.buddyZone}",fontSize=14.sp,color=Muted)};SLPill(peerLabel(s.peerStatus),amber=true)}}
+   SLCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(s.buddyName,fontSize=19.sp,fontWeight=FontWeight.Bold,color=Ink);Text("오늘의 안전 동료 · ${s.buddyZone}",fontSize=14.sp,lineHeight=20.sp,color=Muted);Row{SLPill(peerLabel(s.peerStatus),amber=true)}}}}
    FlatBox{StepRow("1. 내가 ${s.buddyName} 님을 찍어요"){if(mine)SLPill("완료",fact=true)else SLPill("대기",neutral=true)};HorizontalDivider(color=Line);StepRow("2. ${s.buddyName} 님이 나를 찍어요"){if(theirs)SLPill("완료",fact=true)else SLPill("대기",neutral=true)}}
    NoteText("얼굴은 안 나와도 돼요. 안전모, 턱끈, 안전대가 보이면 충분해요.")
    if(!s.preview&&s.buddyAttendanceId==null)SmallNote("동료가 출근하면 찍을 수 있어요.",amber=true)

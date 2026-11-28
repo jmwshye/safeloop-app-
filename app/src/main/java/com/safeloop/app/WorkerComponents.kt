@@ -94,7 +94,7 @@ private val iconPaths=mapOf(
   else->Modifier
  }
  Row(Modifier.background(bg,RoundedCornerShape(999.dp)).then(edge).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  if(fact)SLIcon("check",Modifier.size(12.dp),tint) else if(estimate)SLIcon("activity",Modifier.size(12.dp),tint) else Box(Modifier.size(7.dp).background(tint,CircleShape));Text(text,fontSize=13.sp,color=tint,fontWeight=FontWeight.SemiBold,maxLines=1)
+  if(fact)SLIcon("check",Modifier.size(12.dp),tint) else if(estimate)SLIcon("activity",Modifier.size(12.dp),tint);Text(text,fontSize=13.sp,color=tint,fontWeight=FontWeight.SemiBold,maxLines=1)
  }
 }
 private fun cardEdge(color:Color)=when(color){Color.White->Line;BrandSoft->Color(0xFFCBD6EA);OkSoft->Color(0xFFBFDCC8);PaleAmber->Color(0xFFEBD6A6);DangerSoft->Color(0xFFEFC0BA);else->color}
