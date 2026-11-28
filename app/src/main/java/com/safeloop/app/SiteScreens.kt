@@ -37,6 +37,7 @@ fun compassLabel(heading: Float) = COMPASS[headingSector(heading)]
 /** 7-1 현장 탭. 사진과 센서 값은 이 폰에 두고, 지점 배치와 위치 추정만 보여 준다. */
 @Composable
 fun SitePage(store: SiteScanStore?, actions: WorkerActions, preview: Boolean, defaultZone: String) {
+    SecureWhileVisible()
     val pose by rememberSitePose()
     var floor by rememberSaveable { mutableIntStateOf(store?.lastFloor ?: 1) }
     var zone by rememberSaveable { mutableStateOf(store?.lastZone?.ifBlank { null } ?: defaultZone.substringAfter("·").trim().ifBlank { defaultZone }) }
@@ -112,6 +113,18 @@ fun SiteContent(model: SiteModel, guess: LocationGuess?, pose: SitePose, floor: 
         Text("이 폰에만 저장돼요", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
         Text("· 현장 사진과 센서 값은 서버로 보내지 않아요. 관리자가 현장별로 켜고 내가 동의한 뒤에만 보내요\n· 얼굴은 찍는 즉시 가리고, 가리지 않은 원본은 남기지 않아요\n· ${SITE_SHOT_KEEP_DAYS}일이 지난 사진과 다른 계정·현장의 사진은 자동으로 지워요\n· 입체 모형을 만드는 외부 서비스에 보낼 때는 무엇을 보내는지 먼저 보여 드려요", fontSize = 14.sp, lineHeight = 22.sp, color = Ink)
         if (preview) NoteText("체험 모드의 사진은 체험 기록 초기화와 별개로 남아요. 위에서 한 장씩 지울 수 있어요.")
+    }
+}
+
+/** 현장 탭이 보이는 동안 화면 캡처·녹화와 최근 앱 미리보기를 막는다. 현장 사진이 모이면 도면이 되기 때문이다. */
+@Composable
+private fun SecureWhileVisible() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(context) {
+        val window = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>().firstOrNull()?.window
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
     }
 }
 
