@@ -28,8 +28,22 @@ data class SitePose(val heading: Float? = null, val pitch: Float? = null, val pr
 class SiteScanStore(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("site-scan", Context.MODE_PRIVATE)
     private val safety = app.getSharedPreferences("safeloop", Context.MODE_PRIVATE)
-    var shots by mutableStateOf(load())
+    var shots by mutableStateOf(prepare(app))
         private set
+
+    /** 계정·현장이 바뀌었으면 이전 사진을 지우고, 보관 기간이 지난 사진도 지운다. */
+    private fun prepare(app: Application): List<SiteShot> {
+        val repo = Repository(app)
+        val owner = siteScanOwner(repo.currentUser?.uid, repo.siteId)
+        val stored = load()
+        val wipe = mustWipeSiteScans(prefs.getString("owner", null), owner)
+        val kept = if (wipe) emptyList() else keptShots(stored, System.currentTimeMillis())
+        (stored - kept.toSet()).forEach { deleteCapture(it.path) }
+        if (wipe) safety.edit().remove("siteGuess").remove("siteGuessAt").apply()
+        prefs.edit().putString("owner", owner).apply()
+        if (kept.size != stored.size) save(kept)
+        return kept
+    }
     val model get() = SiteModel(shots)
     var guess by mutableStateOf<LocationGuess?>(null)
         private set
@@ -54,6 +68,7 @@ class SiteScanStore(app: Application) : AndroidViewModel(app) {
         val (pendingId, pose, where) = pending ?: return
         if (pendingId != id) return
         pending = null
+        java.io.File(originalPathOf(path)).delete()
         val fix = location?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 120_000_000_000L }
         shots = shots + SiteShot(id, path, System.currentTimeMillis(), where.first, where.second, pose.heading, pose.pitch, pose.pressure,
             fix?.latitude, fix?.longitude, fix?.accuracy)
@@ -66,7 +81,7 @@ class SiteScanStore(app: Application) : AndroidViewModel(app) {
         save()
     }
 
-    fun clear() { shots.forEach { deleteCapture(it.path) }; shots = emptyList(); save(); updateGuess(null) }
+    fun clear() { shots.forEach { deleteCapture(it.path) }; shots = emptyList(); save(); safety.edit().remove("siteGuess").remove("siteGuessAt").apply() }
 
     /** 위치 권한이 있으면 마지막으로 알려진 위치를 읽는다. 새로 요청하지는 않는다. */
     fun refreshLocation() {
@@ -82,11 +97,11 @@ class SiteScanStore(app: Application) : AndroidViewModel(app) {
     fun updateGuess(pressure: Float?) {
         val fix = location
         guess = model.guess(pressure, fix?.latitude, fix?.longitude, fix?.accuracy)
-        safety.edit().putString("siteGuess", guess?.label()?.takeIf { it.isNotBlank() }).apply()
+        safety.edit().putString("siteGuess", guess?.label()?.takeIf { it.isNotBlank() }).putLong("siteGuessAt", System.currentTimeMillis()).apply()
     }
 
-    private fun save() {
-        prefs.edit().putString("shots", JSONArray(shots.map {
+    private fun save(list: List<SiteShot> = shots) {
+        prefs.edit().putString("shots", JSONArray(list.map {
             JSONObject().put("id", it.id).put("path", it.path).put("time", it.time).put("floor", it.floor).put("zone", it.zone)
                 .put("heading", it.heading).put("pitch", it.pitch).put("pressure", it.pressure)
                 .put("lat", it.latitude).put("lng", it.longitude).put("acc", it.accuracy)
