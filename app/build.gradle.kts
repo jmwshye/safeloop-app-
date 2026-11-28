@@ -15,7 +15,12 @@ android {
  fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
  buildTypes {
   getByName("debug") { buildConfigField("String", "API_BASE_URL", quoted(apiUrl ?: "http://10.0.2.2:3000")) }
-  getByName("release") { buildConfigField("String", "API_BASE_URL", quoted(apiUrl ?: "")) }
+  getByName("release") {
+   buildConfigField("String", "API_BASE_URL", quoted(apiUrl ?: ""))
+   // 쓰지 않는 코드·리소스를 지워 용량과 실행 속도를 줄인다. 시연용 debug 빌드는 그대로다.
+   isMinifyEnabled = true; isShrinkResources = true
+   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+  }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
