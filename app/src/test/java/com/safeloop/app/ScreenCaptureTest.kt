@@ -86,6 +86,22 @@ class ScreenCaptureTest {
     @Test fun records() = shot("5-3-records") { RecordsPage(done, {}, {}) }
     @Test fun timeline() = shot("5-2-timeline") { RecordsPage(done.copy(events = events), {}, {}, openTimeline = true) }
     @Test fun profile() = shot("6-1-profile") { ProfilePage(base, {}, {}) }
+    @Test fun temperatureTrusted() = shot("6-4-temperature-trusted") {
+        val days = (1..20).map { java.time.LocalDate.now(koreaZone).minusDays(it.toLong()) }
+        TemperatureSheet(safetyTemperature(days.map { WorkEntry("w$it", it.toString(), it.atTime(8, 0).atZone(koreaZone).toInstant().toEpochMilli(), it.atTime(17, 0).atZone(koreaZone).toInstant().toEpochMilli()) },
+            days.flatMap { d -> listOf("작업 전 확인", "동료 교차 확인").map { WorkerEvent("$it$d", it, "", d.atTime(9, 0).atZone(koreaZone).toInstant().toEpochMilli()) } }), false)
+    }
+    @Test fun temperature() = shot("6-4-temperature") { TemperatureSheet(safetyTemperature(done.work, events + listOf(WorkerEvent("c", "작업 전 확인", ""), WorkerEvent("p", "동료 교차 확인", ""))), true) }
+    @Test fun temperatureLarge() = shot("large-6-4-temperature", 1.5f) { TemperatureSheet(safetyTemperature(done.work, events + listOf(WorkerEvent("c", "작업 전 확인", ""), WorkerEvent("p", "동료 교차 확인", ""))), true) }
+    private val siteShots = listOf(
+        SiteShot("a", "", 1000, 1, "출입구", 10f, 0f, 1013.0f, 37.5440, 127.0560, 6f), SiteShot("b", "", 2000, 1, "출입구", 100f, 0f, 1013.1f, 37.5441, 127.0561, 6f),
+        SiteShot("c", "", 3000, 2, "동측", 45f, 0f, 1012.6f), SiteShot("d", "", 4000, 2, "동측", 135f, 0f, 1012.6f), SiteShot("e", "", 5000, 2, "동측", 225f, 0f, 1012.6f),
+        SiteShot("f", "", 6000, 2, "서측", 300f, 0f, 1012.6f), SiteShot("g", "", 7000, 3, "계단", 0f, 0f, 1012.2f))
+    private val siteModel = SiteModel(siteShots)
+    @Test fun site() = shot("7-1-site") { SiteContent(siteModel, siteModel.guess(1012.62f, null, null, null), SitePose(52f, -5f, 1012.6f), 2, "동측", {}, {}, true, {}, {}) }
+    @Test fun siteEmpty() = shot("7-1-site-empty") { SiteContent(SiteModel(emptyList()), null, SitePose(), 1, "설비 작업", {}, {}, true, {}, {}) }
+    @Test fun siteLarge() = shot("large-7-1-site", 1.5f) { SiteContent(siteModel, siteModel.guess(1012.62f, null, null, null), SitePose(52f, -5f, 1012.6f), 2, "동측", {}, {}, true, {}, {}) }
+    @Test fun profileLarge() = shot("large-6-1-profile", 1.5f) { ProfilePage(base, {}, {}) }
     @Test fun afterLarge() = shot("large-today-after", 1.5f) { HomePage(working.checkout().copy(events = events, calls = listOf(own.copy(status = "closed")))) }
     @Test fun riskListLarge() = shot("large-4-2-risks", 1.5f) { ReportPage(base, false, actions, { _, _, _, _, _, _, _ -> }, {}) }
     @Test fun timelineLarge() = shot("large-5-2-timeline", 1.5f) { RecordsPage(done.copy(events = events), {}, {}, openTimeline = true) }
