@@ -40,7 +40,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                         BrandRings(Modifier.size(width = 120.dp, height = 78.dp))
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("안전고리", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                        Text("안전고리", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Text("내 근로와 안전을, 내가 기록해요.", fontSize = 18.sp, color = Muted)
                     }
                     SLCard {
@@ -91,7 +91,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     } else {
                         SLCard(color = OkSoft) {
                             SLPill("현장을 찾았어요")
-                            Text(site.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                            Text(site.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
                             Text("현장 책임자 " + site.foreman.ifBlank { "미등록" }, fontSize = 14.sp, color = Muted)
                         }
                         NoteText("현장에 참여해도 사업주가 내 기록을 지우거나 고칠 수 없어요.")
@@ -125,7 +125,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                             Triple("위치", "출근 확인과 긴급 상황에서만 써요", false), Triple("카메라", "동료·위험 요소 촬영, 도움 요청 때 상황 영상. 소리는 남기지 않아요", false), Triple("마이크", "말로 도움을 요청할 때만 들어요. 녹음은 저장하지 않아요", false)).forEachIndexed { i, (name, why, needed) ->
                             if (i > 0) HorizontalDivider(color = Line)
                             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Column(Modifier.weight(1f)) { Text(name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Ink); Text(why, fontSize = 14.sp, lineHeight = 21.sp, color = Muted) }
+                                Column(Modifier.weight(1f)) { Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink); Text(why, fontSize = 14.sp, lineHeight = 21.sp, color = Muted) }
                                 if (needed) SLPill("필요해요", brand = true) else SLPill("선택", neutral = true)
                             }
                         }

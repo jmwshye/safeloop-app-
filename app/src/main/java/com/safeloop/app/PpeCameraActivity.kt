@@ -62,6 +62,8 @@ class PpeCameraActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (intent.data?.authority != "$packageName.files") { finish(); return }
+        // 현장 촬영 화면은 현장 탭과 같이 화면 캡처·녹화를 막는다.
+        if (intent.getStringExtra("guide") == "site_scan") window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(17, 24, 30))

@@ -66,6 +66,7 @@ class MainActivity:ComponentActivity(){
   WindowCompat.getInsetsController(window,window.decorView).apply{isAppearanceLightStatusBars=true;isAppearanceLightNavigationBars=true}
   controller=ViewModelProvider(this)[WorkerController::class.java]
   captures=ViewModelProvider(this)[WorkerCapture::class.java]
+  val sites=ViewModelProvider(this)[SiteScanStore::class.java]
   SafetySpeech.prepare(this)
   setupScope=savedInstanceState?.getString("setupScope")
   notificationScope=savedInstanceState?.getString("notificationScope")
@@ -92,7 +93,7 @@ class MainActivity:ComponentActivity(){
      attend={requestLocation(LocationPurpose.CHECK_IN)},monitor={enabled->if(enabled)notifications(NotificationAction.MONITOR)else controller.setMonitoring(false)},
      export=::exportRecords,notificationSettings=::notificationSettings,notifications=::notifications,shareReport=::shareReport,map=::openMap,phone=::callPhone,dialIncident={dial(it)},
      checkLocation={requestLocation(LocationPurpose.CHECK_ONLY)},locate={callback->if(locationRequest==null){responderLocation=callback;requestLocation(LocationPurpose.RESPONDER)}else controller.feedback="위치 확인 중이에요."},
-     onboardingPermissions=::requestSetupPermissions,record=::recordSituation))}}
+     onboardingPermissions=::requestSetupPermissions,record=::recordSituation,siteScan=sites))}}
   }
  }
  override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);handleIntent(intent)}

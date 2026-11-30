@@ -34,7 +34,7 @@ private fun degreesText(value: Double) = "%.1f°C".format(Locale.ROOT, value)
     Column(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("나의 안전 온도", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Muted)
-            Text(degreesText(t.degrees), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = if (t.degrees >= TemperatureLevel.STEADY.from) Ok else Brand)
+            Text(degreesText(t.degrees), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = if (t.degrees >= TemperatureLevel.STEADY.from) Ok else Brand)
             SLIcon("chevron", Modifier.size(18.dp), Muted)
         }
         TemperatureBar(t.degrees)
@@ -51,7 +51,7 @@ private fun degreesText(value: Double) = "%.1f°C".format(Locale.ROOT, value)
     SLCard(color = BrandSoft) {
         SLPill(temperatureLevel(t.degrees).title, fact = true)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(degreesText(t.degrees), fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold, color = if (t.degrees >= TemperatureLevel.STEADY.from) Ok else Brand)
+            Text(degreesText(t.degrees), fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold, color = if (t.degrees >= TemperatureLevel.STEADY.from) Ok else Brand)
             if (t.todayGain > 0) SLPill("오늘 +${degreesText(t.todayGain)}", brand = true)
         }
         TemperatureBar(t.degrees)
@@ -59,8 +59,8 @@ private fun degreesText(value: Double) = "%.1f°C".format(Locale.ROOT, value)
         nextTemperatureLevel(t.degrees)?.let { Text("'${it.title}'까지 +${degreesText(it.from - t.degrees)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Brand) }
     }
     SLCard {
-        Text("동료를 챙긴 기록", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
-        Row(verticalAlignment = Alignment.Bottom) { Text("${t.peerCare}", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = Ok); Text(" 회 · 이번 달", fontSize = 14.sp, color = Muted, modifier = Modifier.padding(bottom = 5.dp)) }
+        Text("동료를 챙긴 기록", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Row(verticalAlignment = Alignment.Bottom) { Text("${t.peerCare}", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ok); Text(" 회 · 이번 달", fontSize = 14.sp, color = Muted, modifier = Modifier.padding(bottom = 5.dp)) }
         Text("서로 확인 ${t.monthCounts[TemperatureStep.PEER] ?: 0}회 · 동료 돕기 ${t.monthCounts[TemperatureStep.HELP] ?: 0}회. 동료를 챙긴 기록이 온도를 가장 많이 올려요.", fontSize = 14.sp, lineHeight = 22.sp, color = Muted)
     }
     SectionHeading("${YearMonth.from(today).monthValue}월 기록한 날")
@@ -83,7 +83,7 @@ private fun degreesText(value: Double) = "%.1f°C".format(Locale.ROOT, value)
         }
     }
     SLCard(color = OkSoft) {
-        Text("평가에 쓰지 않아요", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+        Text("평가에 쓰지 않아요", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
         Text("· 온도와 이름표는 나만 볼 수 있어요. 반장·사업주에게 보내지 않아요\n· 사고, 호출, 결근으로 내려가지 않아요\n· '모름', '개선 필요'도 '확인'과 똑같이 올라가요", fontSize = 14.sp, lineHeight = 22.sp, color = Ink)
     }
     if (preview) NoteText("체험 기록으로 계산했어요.")
@@ -103,7 +103,7 @@ private fun degreesText(value: Double) = "%.1f°C".format(Locale.ROOT, value)
                     if (day in 1..month.lengthOfMonth()) {
                         val on = month.atDay(day).toString() in active
                         Box(Modifier.size(30.dp).background(if (on) OkSoft else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
-                            Text("$day", fontSize = 13.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Normal, color = if (on) Ok else Muted)
+                            Text("$day", fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = if (on) Ok else Muted)
                         }
                     }
                 }

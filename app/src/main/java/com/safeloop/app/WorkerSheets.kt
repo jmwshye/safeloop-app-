@@ -23,9 +23,9 @@ private val WarnInk=Color(0xFF5E3A00)
 @Composable fun ChecklistSheet(s:WorkerState,busy:Boolean,onSave:(List<String>)->Unit){var values by remember(s.checks){mutableStateOf(s.checks)}
  ScreenHead("3가지만 확인해요")
  listOf("1. 추락 위험 구역을 확인했어요","2. 바닥·개구부·안전난간 상태","3. 안전모·턱끈·안전대 착용").forEachIndexed{i,title->SLCard{
-  Text(title,fontSize=17.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
+  Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("확인","개선 필요","모름").forEach{v->val on=values[i]==v
-   Box(Modifier.weight(1f).height(46.dp).background(if(!on)Color(0xFFEEF2F7) else if(v=="확인")Ok else WarningYellow,RoundedCornerShape(12.dp)).clickable{values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=if(!on)Muted else if(v=="확인")Color.White else Ink)}
+   Box(Modifier.weight(1f).height(46.dp).background(if(!on)NeutralFill else if(v=="확인")Ok else WarningYellow,RoundedCornerShape(12.dp)).clickable{values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=if(!on)Muted else if(v=="확인")Color.White else Ink)}
   }}
  }}
  SLCard(color=PaleAmber){Text("'모름'을 고르면 반장님께 확인 요청이 가요. 솔직하게 골라도 불이익이 없어요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
@@ -66,7 +66,7 @@ private val WarnInk=Color(0xFF5E3A00)
   else->{
    val mine=s.peerEvidence.any{it.checkerId==s.uid};val theirs=s.peerEvidence.any{it.checkerId!=s.uid}
    ScreenHead("서로 한 장씩\n찍어요","내가 찍고, 동료가 나를 찍으면 확인이 끝나요.")
-   SLCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=19.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("오늘의 안전 동료 · ${s.buddyZone}",fontSize=14.sp,color=Muted)};SLPill(peerLabel(s.peerStatus),amber=true)}}
+   SLCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(s.buddyName,fontSize=19.sp,fontWeight=FontWeight.Bold,color=Ink);Text("오늘의 안전 동료 · ${s.buddyZone}",fontSize=14.sp,lineHeight=20.sp,color=Muted);Row{SLPill(peerLabel(s.peerStatus),amber=true)}}}}
    FlatBox{StepRow("1. 내가 ${s.buddyName} 님을 찍어요"){if(mine)SLPill("완료",fact=true)else SLPill("대기",neutral=true)};HorizontalDivider(color=Line);StepRow("2. ${s.buddyName} 님이 나를 찍어요"){if(theirs)SLPill("완료",fact=true)else SLPill("대기",neutral=true)}}
    NoteText("얼굴은 안 나와도 돼요. 안전모, 턱끈, 안전대가 보이면 충분해요.")
    if(!s.preview&&s.buddyAttendanceId==null)SmallNote("동료가 출근하면 찍을 수 있어요.",amber=true)
@@ -81,7 +81,7 @@ private val WarnInk=Color(0xFF5E3A00)
 }
 @Composable private fun PeerDone(s:WorkerState,onDone:()->Unit){
  SLPill("사람이 확인",fact=true)
- Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){DoneMark();Text("서로 확인했어요",fontSize=26.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("오늘도 안전하게 시작해요.",fontSize=16.sp,color=Muted)}
+ Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){DoneMark();Text("서로 확인했어요",fontSize=26.sp,fontWeight=FontWeight.Bold,color=Ink);Text("오늘도 안전하게 시작해요.",fontSize=16.sp,color=Muted)}
  FlatCard(buildList{
   s.peerEvidence.forEach{check->add((if(check.checkerId==s.uid)"${s.name} → ${s.buddyName}" else "${s.buddyName} → ${s.name}") to (if(s.preview&&check.checkerId!=s.uid)"체험 예시" else if(check.photoId!=null)"사진" else "진술"))}
   s.peerEvidence.maxOfOrNull{it.checkedAt}?.let{add("확인 시각" to clockText(it))}
@@ -100,7 +100,7 @@ private val WarnInk=Color(0xFF5E3A00)
   ScreenHead("고위험 작업을\n시작해요")
   Text("어떤 작업이에요?",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   listOf("scaffold","ladder","opening","aerial_lift").forEach{value->RadioRow(highRiskLabel(value),task==value){task=value}}
-  SLCard(color=BrandSoft){Text("이 작업을 하는 동안",fontSize=16.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("· 움직임 감시가 더 민감해져요\n· 안전 동료에게 상태가 공유돼요\n· 끝내기 전까지만 켜져 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+  SLCard(color=BrandSoft){Text("이 작업을 하는 동안",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 움직임 감시가 더 민감해져요\n· 안전 동료에게 상태가 공유돼요\n· 끝내기 전까지만 켜져 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
   NoteText("작업 중에는 폰을 보지 않아도 돼요. 확인 요청은 작업 전후에만 와요.")
   SLButton("고위험 작업 시작",{onSave(task)},enabled=!busy&&task.isNotEmpty())
  }else{
@@ -115,7 +115,7 @@ private val WarnInk=Color(0xFF5E3A00)
  if(prompt==null){SmallNote("현재 출근의 확인 요청을 찾을 수 없어요. 이미 종료되었거나 연결 중일 수 있어요.");return}
  val reason=when(prompt.kind){"high_risk_start"->"고위험 작업 시작";"high_risk_end"->"고위험 작업 종료";"break_return"->"휴식 복귀";"shift_change"->"교대";else->"작업 중 확인"}
  SLPill("${clockText(prompt.dueAt)} $reason",brand=true)
- SLCard(color=BrandSoft){Text("안전하신가요?",fontSize=30.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("$reason 때라 한 번만 물어요.",fontSize=16.sp,lineHeight=25.sp,color=Ink)}
+ SLCard(color=BrandSoft){Text("안전하신가요?",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink);Text("$reason 때라 한 번만 물어요.",fontSize=16.sp,lineHeight=25.sp,color=Ink)}
  if(prompt.state=="pending"){SLButton("괜찮아요",{onAnswer("okay")},enabled=!busy,color=Ok,large=true);SLButton("도움이 필요해요",{onAnswer("help_needed")},enabled=!busy,color=Danger)}
  else SmallNote("응답이 없어서 안전 미확인으로 남았어요.",amber=true)
  NoteText("답하지 않으면 사고가 아니라 '안전 미확인'으로 기록돼요.",center=true)
@@ -126,7 +126,7 @@ private val WarnInk=Color(0xFF5E3A00)
  val closed=call?.status=="closed"
  SLPill("사람이 확인",fact=true)
  Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
-  DoneMark();Text("괜찮다고 기록했어요",fontSize=26.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
+  DoneMark();Text("괜찮다고 기록했어요",fontSize=26.sp,fontWeight=FontWeight.Bold,color=Ink)
   Text(if(closed)"폰이 흔들린 일로 보고 오탐으로 남겼어요.\n사진은 필요 없어요." else "본인 응답을 남겼어요.\n이미 시작한 동료 호출과 현장 대응은 계속돼요.",fontSize=16.sp,lineHeight=25.sp,color=Muted,textAlign=TextAlign.Center)
  }
  FlatCard(listOf("충격 감지" to clockText(call?.createdAt),"내 응답" to clockText(call?.respondedAt),"기록" to if(closed)"오탐" else "대응 계속"))
@@ -168,7 +168,7 @@ private val WarnInk=Color(0xFF5E3A00)
  s.foremanPhone?.let{phone->SLButton("반장님께 전화",{onPhone(phone)},secondary=true,icon="phone")}
  if(s.preview)GhostButton("체험: 호출 실패 화면 보기",onFailed)
 }
-@Composable private fun CallRow(name:String,role:String,status:String){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Column(Modifier.weight(1f)){Text(name,fontSize=16.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text(role,fontSize=14.sp,color=Muted)};SLPill(status,neutral=status!="수락")}}
+@Composable private fun CallRow(name:String,role:String,status:String){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Column(Modifier.weight(1f)){Text(name,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(role,fontSize=14.sp,color=Muted)};SLPill(status,neutral=status!="수락")}}
 private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";"nearby"->"가까운 동료";else->"같은 구역 동료"}
 private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";r.unconfirmedAt!=null->"전달 미확인";r.delivery=="sent"->"발송 · 수신 미확인";r.delivery=="unavailable"->"발송 불가";r.delivery=="failed"->"발송 실패";r.delivery=="cancelled"->"발송 취소";else->"발송 대기"}
 
@@ -184,7 +184,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  }
  if(c.latitude==null&&!s.preview)SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
- SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("무리하게 접근하지 마세요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
+ SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
  if(c.serverStatus=="unanswered")SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
  SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&invited,large=true)
  SLButton("지금 갈 수 없어요",{onRespond("declined",null);onFailed()},enabled=!busy&&invited,secondary=true)
@@ -213,7 +213,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  ScreenHead("대응을 마무리해요")
  FlatCard(listOf("도착" to clockText(c.arrivedAt),"119 전화 화면 열림" to (c.dialTimes.lastOrNull()?.let(::clockText)?:"기록 없음"),"반장님 알림" to (c.observationNotice?:"전달 미확인")))
  listOf("onsite_action_completed" to "현장 조치 완료","no_help_needed" to "도움 불필요 확인","handoff_confirmed" to "구조대·반장에게 인계").forEach{(value,label)->RadioRow(label,reason==value){reason=value}}
- SLCard{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("현장 사진",fontSize=17.sp,fontWeight=FontWeight.ExtraBold,color=Ink);SLPill("선택",neutral=true)};PhotoCapture(photo,"사고 지점을 찍어요","사람이 아니라 사고 지점과 설비를 찍어요."){actions.capture("scene",c.id)};NoteText("상황이 안정된 뒤에만 찍어요.")}
+ SLCard{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("현장 사진",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);SLPill("선택",neutral=true)};PhotoCapture(photo,"사고 지점을 찍어요","사람이 아니라 사고 지점과 설비를 찍어요."){actions.capture("scene",c.id)};NoteText("상황이 안정된 뒤에만 찍어요.")}
  NoteText("119 전화 화면을 연 기록이에요. 실제로 통화가 연결됐는지는 앱이 알 수 없어요.")
  SLButton(if(photo==null)"사진 없이 마무리" else "마무리",{onRespond("finish:$reason",photo)},enabled=!busy,icon="check")
 }
@@ -236,8 +236,8 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 // 3-8 호출 실패
 @Composable fun CallFailedSheet(foremanPhone:String?,busy:Boolean,onDial:()->Unit,onPhone:(String)->Unit,onRetry:()->Unit){
  ScreenHead("호출이 전달됐는지\n알 수 없어요")
- SLCard(color=DangerSoft){Text("이런 경우예요",fontSize=17.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("· 서버에 연결하지 못했어요\n· 수락한 동료가 아직 없어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
- SLCard{Text("직접 연락해 주세요",fontSize=17.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("1. 가까이 있다면 크게 불러요\n2. 반장님께 전화해요\n3. 위험하면 바로 119예요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard(color=DangerSoft){Text("이런 경우예요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 서버에 연결하지 못했어요\n· 수락한 동료가 아직 없어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard{Text("직접 연락해 주세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("1. 가까이 있다면 크게 불러요\n2. 반장님께 전화해요\n3. 위험하면 바로 119예요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  SLButton("119 전화",onDial,color=Danger,large=true,icon="phone")
  foremanPhone?.let{phone->SLButton("반장님께 전화",{onPhone(phone)},secondary=true,icon="phone")}
  GhostButton("다시 시도",onRetry,enabled=!busy)
@@ -270,12 +270,12 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  ScreenHead("오늘도\n수고했어요")
  if(shift!=null)SLCard(color=BrandSoft){
   Text("${clockText(shift.start)} ~ ${clockText(now)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
-  Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
-  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("예상 일당",fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.ExtraBold,color=Ink)}
+  Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("예상 일당",fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
   Text("실제 지급액과 다를 수 있어요.",fontSize=14.sp,color=Muted)
  }
  SLCard{
-  Text("오늘 한 일",fontSize=17.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
+  Text("오늘 한 일",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(s.checkCount==3)SLPill("3가지 확인",fact=true) else SLPill("3가지 확인 ${s.checkCount}/3",neutral=true);if(s.peerChecked)SLPill("서로 찍기",fact=true) else SLPill("서로 찍기 안 함",neutral=true)}
  }
  NoteText("퇴근하면 움직임 감시도 꺼져요.")
@@ -293,7 +293,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  Text("형식",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
  RadioRow("엑셀용 파일 (CSV)",format=="csv"){format="csv"}
  RadioRow("PDF",format=="pdf"){format="pdf"}
- SLCard(color=BrandSoft){Text("이렇게 쓸 수 있어요",fontSize=16.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("고용보험 근로내역과 비교해서 빠진 날을 찾고, 사업주에게 정정을 요청할 때 근거로 쓸 수 있어요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard(color=BrandSoft){Text("이렇게 쓸 수 있어요",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고용보험 근로내역과 비교해서 빠진 날을 찾고, 사업주에게 정정을 요청할 때 근거로 쓸 수 있어요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  val valid=runCatching{val start=java.time.LocalDate.parse(from);val end=java.time.LocalDate.parse(to);!end.isBefore(start)&&java.time.temporal.ChronoUnit.DAYS.between(start,end)<=365}.getOrDefault(false)
  SLButton("내보내기",{if(s.preview)previewExport(from,to,format,null)else share("/reports/work?from=$from&to=$to&format=$format",format)},enabled=valid,icon="download")
  if(s.preview){
@@ -330,13 +330,13 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  NoteText("원본 사건 ID ${c.id.take(8)} · 정정 이력 없음")
  SLButton("PDF 만들기",onPdf,icon="download")
 }
-@Composable private fun Surface13(text:String){Box(Modifier.fillMaxWidth().background(Color(0xFFEEF2F7),RoundedCornerShape(18.dp)).padding(horizontal=14.dp,vertical=12.dp)){Text(text,fontSize=13.sp,lineHeight=20.sp,color=Muted)}}
+@Composable private fun Surface13(text:String){Box(Modifier.fillMaxWidth().background(NeutralFill,RoundedCornerShape(18.dp)).padding(horizontal=14.dp,vertical=12.dp)){Text(text,fontSize=13.sp,lineHeight=20.sp,color=Muted)}}
 
 // 6-2 기록과 개인정보
 @Composable fun PrivacySheet(preview:Boolean){
  ScreenHead("기록은\n내 것이에요")
- FlatBox{listOf("근로 기록" to "출퇴근, 근무 시간, 예상 일당","확인 기록과 사진" to "동료와 서로 찍은 사진, 위험 신고","위치" to "출근 확인과 긴급 상황에서만 써요","움직임 센서" to "이상 신호 전후의 짧은 구간만 저장해요","마이크" to "말로 답하고 신고할 때만 듣고, 녹음은 저장하지 않아요","상황 영상" to "도움을 요청하면 소리 없이 30초 찍어 이 폰에만 저장해요","사진 속 얼굴" to "폰 안에서 자동으로 가리고 밖으로 보내지 않아요").forEachIndexed{i,(title,detail)->if(i>0)HorizontalDivider(color=Line);Column(Modifier.padding(vertical=12.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=22.sp,color=Muted)}}}
- SLCard(color=OkSoft){Text("내가 할 수 있는 일",fontSize=16.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("· 언제든 내 기록을 보고 내보낼 수 있어요\n· 사업주는 내 기록을 지울 수 없어요\n· 위험 신고는 이름을 숨길 수 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ FlatBox{listOf("근로 기록" to "출퇴근, 근무 시간, 예상 일당","확인 기록과 사진" to "동료와 서로 찍은 사진, 위험 신고","위치" to "출근 확인과 긴급 상황에서만 써요","움직임 센서" to "이상 신호 전후의 짧은 구간만 저장해요","마이크" to "말로 답하고 신고할 때만 듣고, 녹음은 저장하지 않아요","상황 영상" to "도움을 요청하면 소리 없이 30초 찍어 이 폰에만 저장해요","사진 속 얼굴" to "폰 안에서 자동으로 가리고 밖으로 보내지 않아요").forEachIndexed{i,(title,detail)->if(i>0)HorizontalDivider(color=Line);Column(Modifier.padding(vertical=12.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=22.sp,color=Muted)}}}
+ SLCard(color=OkSoft){Text("내가 할 수 있는 일",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 언제든 내 기록을 보고 내보낼 수 있어요\n· 사업주는 내 기록을 지울 수 없어요\n· 위험 신고는 이름을 숨길 수 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  if(preview)SmallNote("체험 모드의 기록과 사진은 이 기기에만 저장돼요. 실제 현장에 전송되지 않습니다.")
  NoteText("119 버튼은 전화 화면을 열어요. 실제 통화 연결이나 신고 접수를 증명하지 않아요.")
 }
@@ -345,6 +345,6 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 @Composable fun GuideSheet(){
  ScreenHead("안전 감지\n이용 안내")
  FlatBox{listOf("1. 폰을 몸에 지니고 계세요","2. 작업을 시작할 때 감시를 켜요","3. 충격과 움직임 감소는 위험의 '추정'이에요. 모든 사고를 알아내지는 못해요","4. 알림이 오면 먼저 내 안전을 확보하세요").forEachIndexed{i,text->if(i>0)HorizontalDivider(color=Line);Text(text,Modifier.padding(vertical=12.dp),fontSize=16.sp,lineHeight=24.sp,color=Ink)}}
- SLCard(color=DangerSoft){Text("실제로 위험하다면",fontSize=17.sp,fontWeight=FontWeight.ExtraBold,color=Ink);Text("앱에서 확인하기보다 119에 먼저 연락하세요. 앱은 119에 대신 신고하지 않아요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard(color=DangerSoft){Text("실제로 위험하다면",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("앱에서 확인하기보다 119에 먼저 연락하세요. 앱은 119에 대신 신고하지 않아요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  NoteText("감시 중에는 배터리를 사용해요. 잠금·절전 동작은 기기마다 다를 수 있어요.")
 }
