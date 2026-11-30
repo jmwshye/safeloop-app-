@@ -11,6 +11,7 @@ android {
  defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") } }
  androidResources { noCompress += "tflite" }
  buildFeatures { compose = true; buildConfig = true }
+ sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
  val apiUrl = providers.gradleProperty("SAFELOOP_API_URL").orNull
  fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
  buildTypes {
@@ -28,6 +29,7 @@ dependencies {
   }
  }
  testImplementation("junit:junit:4.13.2")
+ testImplementation("com.google.code.gson:gson:2.10.1")
  testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
  testImplementation("androidx.compose.ui:ui-test-junit4")
  debugImplementation("androidx.compose.ui:ui-test-manifest")
@@ -42,6 +44,8 @@ dependencies {
  implementation("androidx.compose.ui:ui-tooling-preview")
  debugImplementation("androidx.compose.ui:ui-tooling")
  androidTestImplementation("androidx.test.ext:junit:1.2.1")
+ androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+ androidTestImplementation("androidx.compose.ui:ui-test-junit4")
  androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
  implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
  implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
