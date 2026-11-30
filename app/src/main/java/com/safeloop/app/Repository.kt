@@ -51,7 +51,13 @@ class Repository(context: Context) {
     suspend fun logout() {
         val ending = sessions.read()
         if (ending == null) { withContext(NonCancellable + Dispatchers.IO) { clearLocal() }; return }
-        try { json("DELETE", "/push-devices/${deviceIdFor(ending.user.uid)}", expected = OfflineIdentity(ending.user.uid, ending.id, siteId)) }
+        val expected = OfflineIdentity(ending.user.uid, ending.id, siteId)
+        // 로그아웃한 사람의 마지막 위치를 서버에 남기지 않는다. 실패해도 로그아웃은 계속한다.
+        prefs.getString("attendanceId", null)?.let { shift ->
+            try { json("DELETE", "/attendances/$shift/location", expected = expected) }
+            catch (_: ApiException) { } catch (_: IOException) { }
+        }
+        try { json("DELETE", "/push-devices/${deviceIdFor(ending.user.uid)}", expected = expected) }
         catch (_: IOException) { /* Local logout must work while offline. */ }
         finally { withContext(NonCancellable + Dispatchers.IO) { clearLocal(ending.token) } }
     }

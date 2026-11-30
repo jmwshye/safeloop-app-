@@ -5,6 +5,8 @@ import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.hardware.*
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.*
 import androidx.core.content.ContextCompat
@@ -15,7 +17,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.math.sqrt
 
-class SafetyService : Service(), SensorEventListener {
+open class SafetyService : Service(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val detector = MotionDetector()
@@ -30,8 +32,11 @@ class SafetyService : Service(), SensorEventListener {
     private var monitorSession: String? = null
     private var monitorSite = ""
     private var monitorUid: String? = null
+    protected val locations = LocationOutbox()
+    private var locationListener: LocationListener? = null
+    private var locationShared = false
     private val prefs by lazy { getSharedPreferences("safeloop", MODE_PRIVATE) }
-    override fun onBind(intent: Intent?) = null
+    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -39,12 +44,11 @@ class SafetyService : Service(), SensorEventListener {
         nm.createNotificationChannel(NotificationChannel("monitor", "안전 감시 상태", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel("alerts", "안전 확인 요청", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) })
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val stop = PendingIntent.getService(this, 2, Intent(this, SafetyService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 2, Intent(this, javaClass).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, "monitor").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("안전고리 · 움직임 감시 중").setContentText("휴대폰을 몸에 휴대하세요.")
             .setOngoing(true).setContentIntent(open).addAction(0, "감시 종료", stop).build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(101, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(101, notification)
+        startMonitorForeground(notification)
         val repo = Repository(this)
         monitorSession = repo.sessionId
         monitorSite = repo.siteId
@@ -52,16 +56,78 @@ class SafetyService : Service(), SensorEventListener {
         if (!prefs.getBoolean("previewMonitoring", false) && (monitorSession == null || monitorSite.isBlank())) {
             notifySelf(null, "현장에 로그인한 뒤 감시를 시작해 주세요."); stopSelf(); return
         }
-        sensors = getSystemService(SENSOR_SERVICE) as SensorManager
-        val sensor = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (sensor == null) { notifySelf(null, "가속도 센서가 없어 감시를 시작할 수 없습니다."); stopSelf(); return }
-        raw = sensor.type == Sensor.TYPE_ACCELEROMETER
-        settlingUntil = SystemClock.elapsedRealtime() + 2000
-        if (!sensors.registerListener(this, sensor, 20000)) { notifySelf(null, "센서 등록에 실패했습니다."); stopSelf(); return }
-        sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        if (!startMotionInput()) { stopSelf(); return }
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeLoop:MotionMonitoring").apply { acquire() }
         prefs.edit().putBoolean("monitoring", true).apply()
-        if (!prefs.getBoolean("previewMonitoring", false)) scope.launch { heartbeat() }
+        if (!prefs.getBoolean("previewMonitoring", false)) {
+            scope.launch { heartbeat() }
+            // 위치를 얻지 못해도 움직임 감시는 그대로 계속한다.
+            startLocationInput()
+            scope.launch { shareLocation() }
+        }
+    }
+
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun startMonitorForeground(notification: Notification) {
+        if (Build.VERSION.SDK_INT < 34) { startForeground(101, notification); return }
+        val special = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        // 화면이 잠긴 뒤에도 위치를 갱신하려면 위치 유형이 필요하다. 권한이 없으면 감시만 시작한다.
+        if (hasLocationPermission()) {
+            try { startForeground(101, notification, special or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION); return }
+            catch (_: SecurityException) { } catch (_: IllegalArgumentException) { }
+        }
+        startForeground(101, notification, special)
+    }
+
+    private fun fixOf(location: Location): LocationFix? {
+        if (!location.hasAccuracy()) return null
+        val ageMs = (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000
+        if (ageMs < 0) return null
+        return LocationFix(location.latitude, location.longitude, location.accuracy.toDouble(), System.currentTimeMillis() - ageMs).takeIf { it.valid }
+    }
+
+    /** 측정 설정은 고정한다. 비교 실험에서 바꾸는 값은 서버 전송 간격뿐이다. */
+    protected open fun startLocationInput() {
+        if (!hasLocationPermission()) return
+        try {
+            val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+            val listener = LocationListener { location -> fixOf(location)?.let(locations::offer) }
+            val providers = manager.getProviders(true).filter { it == LocationManager.GPS_PROVIDER || it == LocationManager.NETWORK_PROVIDER }
+            for (provider in providers) manager.requestLocationUpdates(provider, 2000L, 0f, listener, Looper.getMainLooper())
+            if (providers.isNotEmpty()) locationListener = listener
+        } catch (_: SecurityException) { } catch (_: IllegalArgumentException) { }
+    }
+
+    private suspend fun shareLocation() {
+        val repo = Repository(this)
+        while (scope.isActive) {
+            if (repo.sessionId != monitorSession || repo.siteId != monitorSite) return
+            val id = prefs.getString("attendanceId", null)
+            val fix = locations.next()
+            if (id != null && fix != null) {
+                try { repo.request("PUT", "/attendances/$id/location", fix.body()); locations.sent(fix); locationShared = true }
+                catch (error: ApiException) {
+                    // 위치를 받지 않는 서버에서는 전송을 멈춘다. 서버는 지정 동료·같은 구역 순으로 대체 호출한다.
+                    if (error.status == 404) return
+                    if (!error.retryable) locations.sent(fix)
+                } catch (_: IOException) { /* 다음 주기에 그때의 최신 측정값을 보낸다. */ }
+            }
+            delay(locationSendSeconds(prefs.getInt("locationSendSeconds", DEFAULT_LOCATION_SEND_SECONDS)) * 1000L)
+        }
+    }
+
+    protected open fun startMotionInput(): Boolean {
+        sensors = getSystemService(SENSOR_SERVICE) as SensorManager
+        val sensor = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (sensor == null) { notifySelf(null, "가속도 센서가 없어 감시를 시작할 수 없습니다."); return false }
+        raw = sensor.type == Sensor.TYPE_ACCELEROMETER
+        settlingUntil = SystemClock.elapsedRealtime() + 2000
+        if (!sensors.registerListener(this, sensor, 20000)) { notifySelf(null, "센서 등록에 실패했습니다."); return false }
+        sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        return true
     }
 
     private suspend fun heartbeat() {
@@ -95,14 +161,18 @@ class SafetyService : Service(), SensorEventListener {
             return
         }
         val v = DoubleArray(3) { i -> val value = event.values[i].toDouble(); if (raw) { gravity[i] = 0.8 * gravity[i] + 0.2 * value; value - gravity[i] } else value }
-        if (now < settlingUntil || v.any { !it.isFinite() }) return
+        if (now >= settlingUntil) processLinearAcceleration(event.timestamp / 1_000_000, v, now)
+    }
+
+    protected fun processLinearAcceleration(measuredAtMs: Long, v: DoubleArray, now: Long) {
+        if (v.any { !it.isFinite() }) return
         val accelerationG = sqrt(v.sumOf { it * it }) / 9.80665
         if (now - lastSampleAt >= 50) { samples.addLast(now to accelerationG); lastSampleAt = now }
         while (samples.isNotEmpty() && (now - samples.first().first > 15000 || samples.size > 300)) samples.removeFirst()
         val wasTracking = detector.tracking
         val lastWindow = detector.lastWindow
         // 화면 작업으로 센서 값이 몰려 와도 측정된 시각으로 판단한다.
-        val detected = detector.sample(event.timestamp / 1_000_000, v[0], v[1], v[2], highRisk = prefs.getString("highRiskTask", null) != null)
+        val detected = detector.sample(measuredAtMs, v[0], v[1], v[2], highRisk = prefs.getString("highRiskTask", null) != null)
         if (BuildConfig.DEBUG) {
             if (accelerationG >= 1.5 && now - lastPeakLogAt >= 300) { lastPeakLogAt = now; android.util.Log.d("SafetyMotion", "peak %.1fG".format(java.util.Locale.ROOT, accelerationG)) }
             if (!wasTracking && detector.tracking) android.util.Log.d("SafetyMotion", "impact %.1fG, watching %dms".format(java.util.Locale.ROOT, accelerationG, MotionDetector.WATCH_MS))
@@ -134,7 +204,7 @@ class SafetyService : Service(), SensorEventListener {
         val body = mutableMapOf<String, Any?>("siteId" to monitorSite, "requestId" to requestId, "source" to "abnormal_movement", "detectedAt" to detectedAt.toString(), "sensorWindow" to window)
         prefs.getString("attendanceId", null)?.let { body["attendanceId"] = it }
         peakG?.let { body["peakG"] = it }
-        lastLocation()?.let { body["location"] = it }
+        (locations.recent(System.currentTimeMillis())?.body() ?: lastLocation())?.let { body["location"] = it }
         prefs.edit().putString("pendingSignal", org.json.JSONObject(body).toString()).putString("signalSession", monitorSession)
             .putString("signalSite", monitorSite).putString("signalAttendance",body["attendanceId"] as? String)
             .putLong("signalAt", detectedAt.toEpochMilli()).commit()
@@ -163,12 +233,11 @@ class SafetyService : Service(), SensorEventListener {
     }
 
     private fun lastLocation(): Map<String, Any>? {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+        if (!hasLocationPermission()) return null
         return try {
             val manager = getSystemService(LOCATION_SERVICE) as LocationManager
             val location = manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..120_000_000_000L }.maxByOrNull { it.elapsedRealtimeNanos } ?: return null
-            if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 0f..100000f || !location.latitude.isFinite() || !location.longitude.isFinite() || location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) null
-            else mapOf("latitude" to location.latitude, "longitude" to location.longitude, "accuracyMeters" to location.accuracy.toDouble())
+            fixOf(location)?.body()
         } catch (_: SecurityException) { null }
     }
     private fun notifySelf(call: String?, body: String, localId: String? = null) {
@@ -183,6 +252,13 @@ class SafetyService : Service(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     override fun onDestroy() {
         if (::sensors.isInitialized) sensors.unregisterListener(this)
+        locationListener?.let { listener -> runCatching { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(listener) } }
+        // 감시를 끄면 마지막 위치가 다음 호출 선정에 쓰이지 않게 지운다. 실패해도 서버에서 15초 뒤 만료된다.
+        val shift = prefs.getString("attendanceId", null)
+        if (locationShared && shift != null) {
+            val app = applicationContext
+            CoroutineScope(Dispatchers.IO).launch { runCatching { Repository(app).request("DELETE", "/attendances/$shift/location") } }
+        }
         wakeLock?.let { if (it.isHeld) it.release() }
         prefs.edit().putBoolean("monitoring", false).apply()
         scope.cancel(); super.onDestroy()

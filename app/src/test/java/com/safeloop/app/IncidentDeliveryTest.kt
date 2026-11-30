@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IncidentDeliveryTest {
+    @Test fun polledCallIsConfirmedOnceAndOnlyForItsRecipient() {
+        fun call(id: String, vararg people: CallRecipient, status: String = "pending") = WorkerCall(id = id, subject = "worker", status = status, recipients = people.toList())
+        val calls = listOf(
+            call("new", CallRecipient("me", "", "nearby", "queued"), CallRecipient("other", "", "foreman", "queued")),
+            call("pushed", CallRecipient("me", "", "buddy", "sent", receivedAt = 1L)),
+            call("declined", CallRecipient("me", "", "zone", "queued", declinedAt = 2L)),
+            call("not-mine", CallRecipient("other", "", "buddy", "queued")),
+            call("closed", CallRecipient("me", "", "buddy", "queued"), status = "closed"),
+        )
+        assertEquals(listOf("new"), receiptsDue(calls, "me", emptySet()))
+        assertEquals(emptyList<String>(), receiptsDue(calls, "me", setOf("me:new")))
+        // 같은 폰에서 계정이 바뀌면 그 계정 몫은 따로 알린다.
+        assertEquals(listOf("new", "not-mine"), receiptsDue(calls, "other", setOf("me:new")))
+    }
     @Test fun sharedPhoneRequiresBothRecipientAndSiteForLatePushes() {
         assertTrue(pushBelongsTo("worker-A", "site", "worker-A", "site"))
         assertFalse(pushBelongsTo("worker-A", "site", "worker-B", "site"))
