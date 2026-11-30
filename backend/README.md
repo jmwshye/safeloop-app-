@@ -27,7 +27,7 @@ npm run start:dev
 ```
 
 - `db:migrate`: `drizzle/`의 변경 파일을 순서대로 적용
-- 현재 변경 파일: `0000_auth` ~ `0003_site_workflows`
+- 현재 변경 파일: `0000_auth` ~ `0006_location_calls`
 - 이미 적용한 변경: 건너뛰기
 
 상태 확인 주소: `http://127.0.0.1:3000/health`

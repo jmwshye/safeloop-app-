@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -42,6 +43,22 @@ export class WorkActionsController {
     @Body() body: unknown,
   ) {
     return this.work.device(r.user.id, id(value), inputFor(deviceSchema, body));
+  }
+  @Put(':id/location')
+  location(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') value: string,
+    @Body() body: unknown,
+  ) {
+    return this.work.location(
+      r.user.id,
+      id(value),
+      inputFor(locationSchema, body),
+    );
+  }
+  @Delete(':id/location')
+  clearLocation(@Req() r: AuthenticatedRequest, @Param('id') value: string) {
+    return this.work.clearLocation(r.user.id, id(value));
   }
   @Put(':id/high-risk')
   highRisk(

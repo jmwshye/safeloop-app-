@@ -55,6 +55,8 @@ export const incidents = pgTable(
     source: incidentSource('source').notNull(),
     status: incidentStatus('status').notNull(),
     location: jsonb('location').$type<EmergencyLocation>(),
+    // 폰이 좌표를 측정한 시각. 서버 수신 시각으로 대신하지 않는다.
+    locationCapturedAt: time('location_captured_at'),
     peakG: doublePrecision('peak_g'),
     sensorWindow: jsonb('sensor_window').$type<SensorSample[]>(),
     createdAt: time('created_at').notNull(),
@@ -120,8 +122,16 @@ export const incidentRecipients = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id),
-    role: text('role', { enum: ['buddy', 'foreman', 'zone'] }).notNull(),
+    role: text('role', {
+      enum: ['buddy', 'foreman', 'zone', 'nearby'],
+    }).notNull(),
+    // 이 사람을 고른 근거. 반장과 이전 버전 기록은 비어 있다.
+    basis: text('basis', {
+      enum: ['distance', 'distance_uncertain', 'location_unavailable'],
+    }),
+    distanceMeters: doublePrecision('distance_meters'),
     requestedAt: time('requested_at').notNull(),
+    deliveryUnconfirmedAt: time('delivery_unconfirmed_at'),
     sentAt: time('sent_at'),
     receivedAt: time('received_at'),
     openedAt: time('opened_at'),

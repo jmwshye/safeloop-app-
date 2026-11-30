@@ -9,6 +9,8 @@ export const createIncidentSchema = z.strictObject({
       latitude: z.number().min(-90).max(90),
       longitude: z.number().min(-180).max(180),
       accuracyMeters: z.number().min(0).max(100000),
+      // 좌표를 측정한 시각. 없으면 거리순 선정에 쓰지 않고 대체 호출한다.
+      capturedAt: z.iso.datetime({ offset: true }).optional(),
     })
     .optional(),
   detectedAt: z.iso.datetime({ offset: true }).optional(),

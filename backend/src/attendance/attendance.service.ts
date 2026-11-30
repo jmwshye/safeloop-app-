@@ -9,6 +9,7 @@ import {
   attendances,
   safetyReviews,
   shiftDevices,
+  shiftLocations,
   siteMemberships,
   sites,
 } from '../database/schema.js';
@@ -282,6 +283,10 @@ export class AttendanceService {
         .where(owned)
         .returning();
       await tx.delete(shiftDevices).where(eq(shiftDevices.attendanceId, id));
+      // 퇴근한 사람의 마지막 위치를 다음 호출 선정에 쓰지 않는다.
+      await tx
+        .delete(shiftLocations)
+        .where(eq(shiftLocations.attendanceId, id));
       if (site) {
         // Reassign an active peer; retain the departing worker's historical buddy.
         const [remaining] = await tx
