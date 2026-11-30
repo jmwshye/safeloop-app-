@@ -50,7 +50,7 @@ import androidx.compose.ui.window.DialogProperties
  Surface(Modifier.fillMaxSize(),color=CanvasColor){Box(Modifier.fillMaxSize().safeDrawingPadding()){
   Scaffold(containerColor=CanvasColor,contentWindowInsets=WindowInsets(0,0,0,0),snackbarHost={SnackbarHost(snackbar)},topBar={
    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    BrandMark();Text("안전고리",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink)
+    BrandMark();Text("안전고리",Modifier.weight(1f).hideWhenClipped(),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink,maxLines=1,softWrap=false)
     if(state.preview)SLPill("체험 모드",amber=true)
     if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
@@ -69,7 +69,7 @@ import androidx.compose.ui.window.DialogProperties
    if(controller.busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Brand,trackColor=BrandSoft)
    key(page){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     when(page){
-     WorkerPage.TODAY->HomePage(state,controller.now,::open,::navigate,actions.monitor,actions.checkLocation,skippedTasks,{skippedShift=state.todayShift?.id},pinned=true)
+     WorkerPage.TODAY->HomePage(state,{controller.now},::open,::navigate,actions.monitor,actions.checkLocation,skippedTasks,{skippedShift=state.todayShift?.id},pinned=true)
      WorkerPage.REPORT->ReportPage(state,controller.busy,actions,controller::submitRisk,::open,controller::loadMoreRisks)
      WorkerPage.RECORDS->RecordsPage(state,{sheet="export"},::open,controller::loadMonth,controller::loadDay,controller::loadMoreTimeline,recordTimeline)
      WorkerPage.SITE->SitePage(actions.siteScan,actions,state.preview,state.zone)

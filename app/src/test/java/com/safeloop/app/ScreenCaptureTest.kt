@@ -98,9 +98,9 @@ class ScreenCaptureTest {
         SiteShot("c", "", 3000, 2, "동측", 45f, 0f, 1012.6f), SiteShot("d", "", 4000, 2, "동측", 135f, 0f, 1012.6f), SiteShot("e", "", 5000, 2, "동측", 225f, 0f, 1012.6f),
         SiteShot("f", "", 6000, 2, "서측", 300f, 0f, 1012.6f), SiteShot("g", "", 7000, 3, "계단", 0f, 0f, 1012.2f))
     private val siteModel = SiteModel(siteShots)
-    @Test fun site() = shot("7-1-site") { SiteContent(siteModel, siteModel.guess(1012.62f, null, null, null), SitePose(52f, -5f, 1012.6f), 2, "동측", {}, {}, true, {}, {}) }
-    @Test fun siteEmpty() = shot("7-1-site-empty") { SiteContent(SiteModel(emptyList()), null, SitePose(), 1, "설비 작업", {}, {}, true, {}, {}) }
-    @Test fun siteLarge() = shot("large-7-1-site", 1.5f) { SiteContent(siteModel, siteModel.guess(1012.62f, null, null, null), SitePose(52f, -5f, 1012.6f), 2, "동측", {}, {}, true, {}, {}) }
+    @Test fun site() = shot("7-1-site") { SiteContent(siteModel, siteModel.guess(1012.62f, null, null, null), { SitePose(52f, -5f, 1012.6f) }, 2, "동측", {}, {}, true, {}, {}) }
+    @Test fun siteEmpty() = shot("7-1-site-empty") { SiteContent(SiteModel(emptyList()), null, { SitePose() }, 1, "설비 작업", {}, {}, true, {}, {}) }
+    @Test fun siteLarge() = shot("large-7-1-site", 1.5f) { SiteContent(siteModel, siteModel.guess(1012.62f, null, null, null), { SitePose(52f, -5f, 1012.6f) }, 2, "동측", {}, {}, true, {}, {}) }
     @Test fun profileLarge() = shot("large-6-1-profile", 1.5f) { ProfilePage(base, {}, {}) }
     @Test fun afterLarge() = shot("large-today-after", 1.5f) { HomePage(working.checkout().copy(events = events, calls = listOf(own.copy(status = "closed")))) }
     @Test fun riskListLarge() = shot("large-4-2-risks", 1.5f) { ReportPage(base, false, actions, { _, _, _, _, _, _, _ -> }, {}) }
