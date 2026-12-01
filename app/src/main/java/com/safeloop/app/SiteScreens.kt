@@ -1,6 +1,5 @@
 package com.safeloop.app
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -38,21 +36,25 @@ fun compassLabel(heading: Float) = COMPASS[headingSector(heading)]
 @Composable
 fun SitePage(store: SiteScanStore?, actions: WorkerActions, preview: Boolean, defaultZone: String) {
     SecureWhileVisible()
-    val pose by rememberSitePose()
+    // 나침반 값은 1초에 여러 번 바뀐다. 여기서 읽지 않고 방향 칸과 버튼을 누를 때만 읽어 탭 전체가 다시 그려지지 않게 한다.
+    val poseState = rememberSitePose()
+    val pose = { poseState.value }
     var floor by rememberSaveable { mutableIntStateOf(store?.lastFloor ?: 1) }
     var zone by rememberSaveable { mutableStateOf(store?.lastZone?.ifBlank { null } ?: defaultZone.substringAfter("·").trim().ifBlank { defaultZone }) }
     if (store != null) {
         LaunchedEffect(Unit) { store.refreshLocation() }
-        LaunchedEffect(pose.pressure?.let { (it * 20).roundToInt() }, store.shots.size) { store.updateGuess(pose.pressure) }
+        LaunchedEffect(store) {
+            snapshotFlow { pose().pressure?.let { (it * 20).roundToInt() } to store.shots.size }.collect { store.updateGuess(pose().pressure) }
+        }
         OnCameraResult(actions, "site_scan", store.pendingId.orEmpty()) { result -> result.path?.let { store.addShot(result.subject, it) } }
     }
     SiteContent(store?.model ?: SiteModel(emptyList()), store?.guess, pose, floor, zone, { floor = it }, { zone = it }, preview,
-        onCapture = { if (store != null) actions.capture("site_scan", store.beginShot(floor, zone, pose)) },
+        onCapture = { if (store != null) actions.capture("site_scan", store.beginShot(floor, zone, pose())) },
         onDelete = { id -> store?.remove(id) })
 }
 
 @Composable
-fun SiteContent(model: SiteModel, guess: LocationGuess?, pose: SitePose, floor: Int, zone: String, onFloor: (Int) -> Unit, onZone: (String) -> Unit,
+fun SiteContent(model: SiteModel, guess: LocationGuess?, pose: () -> SitePose, floor: Int, zone: String, onFloor: (Int) -> Unit, onZone: (String) -> Unit,
                 preview: Boolean, onCapture: () -> Unit, onDelete: (String) -> Unit) {
     ScreenTitle("현장 지도")
     NoteText("여러 각도에서 찍을수록 현장 모형이 또렷해져요. 사람이 아니라 구조물과 통로를 찍어요.")
@@ -90,7 +92,7 @@ fun SiteContent(model: SiteModel, guess: LocationGuess?, pose: SitePose, floor: 
     var custom by rememberSaveable { mutableStateOf(false) }
     PickRow(known + "직접 입력", if (custom) known.size else known.indexOf(zone).coerceAtLeast(0)) { if (it == known.size) custom = true else { custom = false; onZone(known[it]) } }
     if (custom) SLField("구역 이름", zone, onZone, "예: 동측 계단")
-    FlatCard(listOf("지금 방향" to (pose.heading?.let { "${compassLabel(it)} ${it.roundToInt()}°" } ?: "읽는 중"), "기압" to (pose.pressure?.let { "%.1f hPa".format(java.util.Locale.ROOT, it) } ?: "센서 없음")))
+    PoseCard(pose)
     SLButton("현장 사진 찍기", onCapture, enabled = zone.isNotBlank(), icon = "camera")
     NoteText("한 자리에서 네 방향으로 한 장씩 찍고, 다음 자리로 옮겨요. 얼굴은 자동으로 가려요.")
     if (model.shots.isNotEmpty()) {
@@ -116,6 +118,13 @@ fun SiteContent(model: SiteModel, guess: LocationGuess?, pose: SitePose, floor: 
     }
 }
 
+/** 지금 방향과 기압. 센서 값이 바뀌면 이 칸만 다시 그린다. */
+@Composable
+private fun PoseCard(pose: () -> SitePose) {
+    val p = pose()
+    FlatCard(listOf("지금 방향" to (p.heading?.let { "${compassLabel(it)} ${it.roundToInt()}°" } ?: "읽는 중"), "기압" to (p.pressure?.let { "%.1f hPa".format(java.util.Locale.ROOT, it) } ?: "센서 없음")))
+}
+
 /** 현장 탭이 보이는 동안 화면 캡처·녹화와 최근 앱 미리보기를 막는다. 현장 사진이 모이면 도면이 되기 때문이다. */
 @Composable
 private fun SecureWhileVisible() {
@@ -130,9 +139,9 @@ private fun SecureWhileVisible() {
 
 @Composable
 private fun SiteThumb(path: String) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 8 }) }.getOrNull() }
+    val photo = rememberPhoto(path, 8)
     Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(NeutralFill), contentAlignment = Alignment.Center) {
-        if (bitmap != null) Image(bitmap.asImageBitmap(), "현장 사진", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else SLIcon("camera", Modifier.size(20.dp), Muted)
+        when (photo) { is androidx.compose.ui.graphics.ImageBitmap -> Image(photo, "현장 사진", Modifier.fillMaxSize(), contentScale = ContentScale.Crop); PhotoLoading -> Unit; else -> SLIcon("camera", Modifier.size(20.dp), Muted) }
     }
 }
 
@@ -143,10 +152,14 @@ fun SiteView(model: SiteModel, guess: LocationGuess?, modifier: Modifier = Modif
     val floors = model.floors.ifEmpty { listOf(1) }
     val base = floors.first()
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    // 끌어서 돌릴 때는 그리기만 다시 한다. 글자 배치와 판 크기는 모형이 바뀔 때만 계산한다.
+    val labels = remember(floors, measurer) { floors.associateWith { measurer.measure(floorLabel(it), androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Muted, fontWeight = FontWeight.SemiBold)) } }
+    val hint = remember(measurer) { measurer.measure("사진을 찍으면 이 판 위에 지점이 쌓여요", androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Muted)) }
+    val half = remember(model) { (model.stations.maxOfOrNull { maxOf(kotlin.math.abs(it.x), kotlin.math.abs(it.y)) } ?: 0.0).coerceAtLeast(6.0) + 4 }
+    val stationsByFloor = remember(model) { model.stations.groupBy { it.shot.floor } }
     Canvas(modifier.fillMaxWidth().height(230.dp).background(Color(0xFFF7F7F4), RoundedCornerShape(12.dp))
         .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); yaw = (yaw + drag.x / 4f) % 360f }}) {
-        // 판 크기: 그 층 지점들이 들어가는 정사각형. 최소 10m
-        val half = (model.stations.maxOfOrNull { maxOf(kotlin.math.abs(it.x), kotlin.math.abs(it.y)) } ?: 0.0).coerceAtLeast(6.0) + 4
+        // 판 크기(half): 그 층 지점들이 들어가는 정사각형. 최소 10m
         val corners = floors.flatMap { f -> val z = (f - base) * FLOOR_METERS; listOf(-half to -half, half to -half, half to half, -half to half).map { (x, y) -> projectPoint(x, y, z, yaw.toDouble()) } }
         val minX = corners.minOf { it.first }; val maxX = corners.maxOf { it.first }
         val minY = corners.minOf { it.second }; val maxY = corners.maxOf { it.second }
@@ -160,10 +173,10 @@ fun SiteView(model: SiteModel, guess: LocationGuess?, modifier: Modifier = Modif
             val mine = guess?.floor == f
             drawPath(path, if (mine) BrandSoft else Color.White.copy(alpha = .85f))
             drawPath(path, if (mine) Brand else Color(0xFFC9CBC4), style = Stroke(width = (if (mine) 2 else 1).dp.toPx()))
-            val label = measurer.measure(floorLabel(f), androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Muted, fontWeight = FontWeight.SemiBold))
+            val label = labels.getValue(f)
             val corner = plate[3]
             drawText(label, topLeft = Offset(corner.x - label.size.width - 4.dp.toPx(), corner.y - label.size.height / 2))
-            model.stations.filter { it.shot.floor == f }.forEach { station ->
+            stationsByFloor[f].orEmpty().forEach { station ->
                 val center = at(station.x, station.y, z)
                 station.shot.heading?.let { h -> val rad = Math.toRadians(h.toDouble()); val tip = at(station.x + 2.6 * sin(rad), station.y + 2.6 * cos(rad), z); drawLine(Muted, center, tip, 1.5.dp.toPx()) }
                 val highlighted = mine && guess?.zone == station.shot.zone
@@ -172,7 +185,6 @@ fun SiteView(model: SiteModel, guess: LocationGuess?, modifier: Modifier = Modif
             }
         }
         if (model.shots.isEmpty()) {
-            val hint = measurer.measure("사진을 찍으면 이 판 위에 지점이 쌓여요", androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Muted))
             drawText(hint, topLeft = Offset((size.width - hint.size.width) / 2, size.height * .42f))
         }
     }

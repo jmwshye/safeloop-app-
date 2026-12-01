@@ -31,13 +31,13 @@ data class WorkerActions(
 )
 
 // 오늘 탭은 상태마다 화면이 하나다 (와이어프레임 7장). 호출 카드는 모든 상태에서 맨 위.
-@Composable fun HomePage(s:WorkerState,now:Long=System.currentTimeMillis(),onSheet:(String)->Unit={},onPage:(WorkerPage)->Unit={},onMonitoring:(Boolean)->Unit={},onLocation:()->Unit={},skippedTasks:Boolean=false,onSkip:()->Unit={},pinned:Boolean=false){
+@Composable fun HomePage(s:WorkerState,now:()->Long={System.currentTimeMillis()},onSheet:(String)->Unit={},onPage:(WorkerPage)->Unit={},onMonitoring:(Boolean)->Unit={},onLocation:()->Unit={},skippedTasks:Boolean=false,onSkip:()->Unit={},pinned:Boolean=false,highRiskCheck:Boolean=false){
  s.activeCalls.forEach{CallSummary(it,s.uid){onSheet("call:${it.id}")}}
  when{
   s.todayShift==null->TodayBeforeWork(s,onSheet,onLocation)
   s.currentShift==null->TodayAfterWork(s,onSheet)
   showsTasks(s,skippedTasks)->TodayTasks(s,{route->{onSheet(route)}},onSkip)
-  else->TodayWorking(s,now,onSheet,onMonitoring)
+  else->TodayWorking(s,now,onSheet,onMonitoring,highRiskCheck)
  }
  if(!pinned)TodayAction(s,skippedTasks,onSheet,onPage)
 }
@@ -92,10 +92,14 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
  Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text(s.buddyZone,fontSize=14.sp,color=Muted)};SLPill(peerLabel(s.peerStatus),amber=!s.peerChecked)}
 }}
 internal fun peerLabel(status:String)=when(status){"photo_confirmed"->"사진 교차 확인";"statement_only"->"사진 없는 확인";"mismatch"->"불일치";else->"촬영 전"}
+// 1초마다 바뀌는 근무 시간은 이 칸에서만 읽어, 오늘 탭 전체가 매초 다시 그려지지 않게 한다.
+@Composable private fun WorkSummary(s:WorkerState,next:WorkPrompt?,now:()->Long){FlatCard(listOfNotNull("근무 시간" to durationText(s.currentShift!!.start,now()),"안전 동료" to "${s.buddyName} · ${if(s.peerChecked)peerLabel(s.peerStatus) else s.buddyState}",next?.let{"다음 확인" to clockText(it.dueAt)}))}
 internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/60000).coerceAtLeast(0);return "${minutes/60}시간 ${minutes%60}분"}
 
 // 2-1 오늘 · 작업 중. 고위험·미휴대 상태는 맨 위 카드가 바뀐다.
-@Composable private fun TodayWorking(s:WorkerState,now:Long,onSheet:(String)->Unit,onMonitoring:(Boolean)->Unit){
+@Composable private fun TodayWorking(s:WorkerState,now:()->Long,onSheet:(String)->Unit,onMonitoring:(Boolean)->Unit,highRiskCheck:Boolean=false){
+ // 2-5 고위험 작업을 시작하고 한참 지나면 끝났는지 묻는다. 답하기 전까지 맨 위에 남는다.
+ if(highRiskCheck&&s.highRiskTask!=null)SLCard(color=PaleAmber){Text("고위험 작업 끝나셨나요?",fontSize=18.sp,fontWeight=FontWeight.Bold,color=Amber);DetailRow("진행 중",highRiskLabel(s.highRiskTask));DetailRow("시작 시각",clockText(s.highRiskStartedAt));SLButton("답하기",{onSheet("high-risk-check")})}
  s.prompts.filter{it.state=="pending"}.forEach{prompt->SLCard(color=PaleAmber){Text("안전 상태를 확인해 주세요",fontSize=18.sp,fontWeight=FontWeight.Bold,color=Amber);DetailRow("요청 시각",clockText(prompt.dueAt));SLButton("현재 상태 응답",{onSheet("prompt:${prompt.id}")})}}
  if(s.prompts.any{it.state=="unverified"})SmallNote("응답하지 않은 확인 요청 · 안전 미확인",amber=true)
  when{
@@ -105,8 +109,10 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
   else->SLCard(color=BrandSoft){Text("움직임 감시가 꺼져 있어요",fontSize=21.sp,fontWeight=FontWeight.Bold,color=Ink);Text("켜면 강한 충격 뒤 움직임이 줄었을 때 본인 확인을 요청해요. 사고로 단정하지 않아요.",fontSize=15.sp,lineHeight=23.sp,color=Ink);SLButton("감시 켜기",{onMonitoring(true)},icon="activity")}
  }
  val next=s.prompts.firstOrNull{it.state=="scheduled"}
- FlatCard(listOfNotNull("근무 시간" to durationText(s.currentShift!!.start,now),"안전 동료" to "${s.buddyName} · ${if(s.peerChecked)peerLabel(s.peerStatus) else s.buddyState}",next?.let{"다음 확인" to clockText(it.dueAt)}))
+ WorkSummary(s,next,now)
  if(s.checkCount<3||!s.peerChecked)SLCard(Modifier.clickable{onSheet(if(s.checkCount<3)"checklist" else "peer")}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text("남은 작업 전 확인",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("3가지 확인 ${s.checkCount}/3 · 동료 ${peerLabel(s.peerStatus)}",fontSize=14.sp,color=Muted)};SLIcon("chevron",Modifier.size(20.dp),Muted)}}
+ // 2-4 지금 하는 작업을 말로 남긴다. 녹음은 이 폰에만 저장한다.
+ SLCard{Text("지금 하는 작업 말하기",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("말로 남기면 내 기록이 되고, 고위험 작업이면 감시가 더 민감해져요. 녹음은 이 폰에만 저장돼요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("말로 작업 남기기",{onSheet("task-voice")},secondary=true,icon="mic")}
  if(s.highRiskTask==null)SLCard{Text("비계·사다리·개구부 작업이에요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고위험 작업으로 켜면 감시가 더 민감해져요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("고위험 작업 시작",{onSheet("high-risk")},secondary=true)}
  else if(!s.monitoring)SLCard(color=PaleAmber){Text("고위험 작업 중이지만 움직임 감시가 꺼져 있어요.",fontSize=15.sp,color=Amber);SLButton("고위험 작업 끝내기",{onSheet("high-risk")},secondary=true)}
  SLCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("움직임 감시",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Switch(s.monitoring,onMonitoring,colors=SwitchDefaults.colors(checkedTrackColor=Brand))};HorizontalDivider(color=Line);Row(Modifier.fillMaxWidth().clickable{onSheet("carried")}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("기기 휴대 상태",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);SLPill(when(s.deviceState){"carried"->"휴대 중";"not_carried"->"미휴대";else->"확인 안 됨"},amber=!s.carried)}}
@@ -123,7 +129,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("예상 일당",fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
   Text("실제 지급액과 다를 수 있어요.",fontSize=14.sp,color=Muted)
  }
- safetyTemperature(s.work,s.events).todayGain.takeIf{it>0}?.let{SLPill("오늘 안전 온도 +%.1f°C".format(java.util.Locale.ROOT,it),brand=true)}
+ remember(s.work,s.events){safetyTemperature(s.work,s.events)}.todayGain.takeIf{it>0}?.let{SLPill("오늘 안전 온도 +%.1f°C".format(java.util.Locale.ROOT,it),brand=true)}
  s.calls.filter{it.status=="closed"}.take(3).forEach{CallSummary(it,s.uid){onSheet("call:${it.id}")}}
  SLCard{if(s.events.isEmpty())EmptyState("records","오늘 남은 기록이 없어요","출근과 안전 확인이 여기에 쌓여요.")else s.events.take(4).forEach{EventRow(it,s.preview)}}
 }
@@ -209,8 +215,8 @@ private fun riskStatusLabel(risk:WorkerRisk)=when(risk.status){"verified"->"재�
 
 @Composable fun ProfilePage(s:WorkerState,onSheet:(String)->Unit,onSettings:()->Unit){
  ScreenTitle("내 정보")
- SLCard {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.name,52);Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(s.name,fontSize=21.sp,fontWeight=FontWeight.Bold,color=Ink);Text(listOf(s.job,s.zone).filter{it.isNotBlank()}.joinToString(" · "),fontSize=14.sp,lineHeight=20.sp,color=Muted);Row{SLPill(if(s.preview)"체험 모드" else "현장 연결",amber=s.preview)}}};TemperatureSummary(safetyTemperature(s.work,s.events)){onSheet("temperature")}}
- SLCard {MenuRow("person","내 작업 정보","직종 · 작업 구역 · 예상 일당"){onSheet("profile")};HorizontalDivider(color=Line);MenuRow("link",if(s.preview)"실제 현장 연결하기" else "나의 현장",if(s.preview)"관리자의 참여 코드로 시작하세요" else "${s.site} · ${s.code}"){onSheet(if(s.preview)"connect" else "site")};HorizontalDivider(color=Line);MenuRow("bell","알림 설정","긴급 호출을 놓치지 않도록"){onSettings()};HorizontalDivider(color=Line);MenuRow("shield","기록과 개인정보","수집하는 정보와 내 열람 권한"){onSheet("privacy")};HorizontalDivider(color=Line);MenuRow("info","안전 감지 이용 안내","휴대 위치 · 감지의 한계"){onSheet("guide")}}
+ SLCard {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.name,52);Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(s.name,fontSize=21.sp,fontWeight=FontWeight.Bold,color=Ink);Text(listOf(s.job,s.zone).filter{it.isNotBlank()}.joinToString(" · "),fontSize=14.sp,lineHeight=20.sp,color=Muted);Row{SLPill(if(s.preview)"체험 모드" else "현장 연결",amber=s.preview)}}};TemperatureSummary(remember(s.work,s.events){safetyTemperature(s.work,s.events)}){onSheet("temperature")}}
+ SLCard {MenuRow("person","내 작업 정보","직종 · 작업 구역 · 예상 일당"){onSheet("profile")};HorizontalDivider(color=Line);MenuRow("link",if(s.preview)"실제 현장 연결하기" else "나의 현장",if(s.preview)"관리자의 참여 코드로 시작하세요" else "${s.site} · ${s.code}"){onSheet(if(s.preview)"connect" else "site")};HorizontalDivider(color=Line);MenuRow("bell","알림 설정","긴급 호출을 놓치지 않도록"){onSettings()};HorizontalDivider(color=Line);MenuRow("shield","기록과 개인정보","수집하는 정보와 내 열람 권한"){onSheet("privacy")};HorizontalDivider(color=Line);MenuRow("mic","내 작업 음성 기록","이 폰에만 있는 녹음 · 나만 들을 수 있어요"){onSheet("task-voices")};HorizontalDivider(color=Line);MenuRow("info","안전 감지 이용 안내","휴대 위치 · 감지의 한계"){onSheet("guide")}}
  if(s.preview){SectionHeading("앱 체험 도구");SLCard {Text("실제 센서 감시와 앱의 확인 흐름을 시험할 수 있어요. 아래 시험 신호는 다른 사람에게 전송되지 않습니다.",fontSize=14.sp,lineHeight=22.sp,color=Muted);MenuRow("activity","본인 확인 알림 체험","15초 응답 대기와 무응답 흐름"){onSheet("simulate-self")};HorizontalDivider(color=Line);MenuRow("people","동료 현장 확인 체험","수락 → 도착 → 상태 확인 → 마무리"){onSheet("simulate-peer")};HorizontalDivider(color=Line);MenuRow("clock","작업 중 안전 확인 체험","휴식 복귀 때 한 번 묻는 화면"){onSheet("simulate-checkin")};TextButton({onSheet("reset")}){Text("체험 기록 초기화",fontSize=14.sp,color=Muted)}}}
  else SLCard {MenuRow("logout","연결을 종료하고 체험 모드로","서버 기록은 그대로 보존됩니다"){onSheet("disconnect")}}
  Text("기록의 첫 번째 주인은 나예요.",Modifier.fillMaxWidth(),fontSize=14.sp,color=Muted,textAlign=TextAlign.Center)

@@ -44,7 +44,9 @@ class SiteScanStore(app: Application) : AndroidViewModel(app) {
         if (kept.size != stored.size) save(kept)
         return kept
     }
-    val model get() = SiteModel(shots)
+    // 사진 목록이 바뀔 때만 모형을 다시 계산한다(화면이 다시 그려질 때마다 계산하지 않음).
+    private var cached: Pair<List<SiteShot>, SiteModel>? = null
+    val model: SiteModel get() { val now = shots; cached?.let { if (it.first === now) return it.second }; return SiteModel(now).also { cached = now to it } }
     var guess by mutableStateOf<LocationGuess?>(null)
         private set
     var lastFloor by mutableIntStateOf(prefs.getInt("lastFloor", 1))

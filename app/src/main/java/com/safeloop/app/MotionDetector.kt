@@ -7,8 +7,10 @@ class MotionDetector {
   const val WATCH_MS=3000L
   /** 센서 값이 빠져도 이만큼은 실제로 지켜봐야 판단한다. 지켜보는 시간의 약 70% */
   const val MIN_OBSERVED_MS=2000L
-  /** 한 번 감지한 뒤 다시 감지하지 않는 시간 */
+  /** 한 번 감지한 뒤 다시 감지하지 않는 시간. 넘어질 때 폰이 튀며 생기는 충격으로 호출이 겹치지 않게 한다. */
   const val COOLDOWN_MS=20000L
+  /** 본인이 괜찮다고 답한 뒤 다시 감지하기까지의 시간. 폰을 다시 집어 드는 충격만 거른다. 실기기 확인 전 가정값. */
+  const val ANSWER_GAP_MS=5000L
  }
  private var impactAt:Long?=null
  var lastDetectedPeakG:Double=0.0;private set
@@ -21,6 +23,8 @@ class MotionDetector {
  val tracking get()=impactAt!=null
  /** 마지막으로 끝난 관찰 결과. 폰 시험 기록용 */
  var lastWindow:String?=null;private set
+ /** 본인이 "괜찮아"라고 답했다. 남은 대기를 줄여 ANSWER_GAP_MS 뒤부터 다시 감지한다. 대기가 이미 끝났으면 바꾸지 않는다. */
+ fun answeredSafe(){val last=lastAt?:return;cooldownUntil=minOf(cooldownUntil,last+ANSWER_GAP_MS)}
  fun sample(at:Long,x:Double,y:Double,z:Double,highRisk:Boolean=false):Boolean {
   if(!x.isFinite()||!y.isFinite()||!z.isFinite())return false
   val previous=lastAt

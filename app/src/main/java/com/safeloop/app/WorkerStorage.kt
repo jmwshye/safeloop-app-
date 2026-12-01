@@ -7,7 +7,10 @@ import org.json.JSONObject
 /** Preview records stay on this device. Connected records are authoritative only on the server. */
 class WorkerStorage(context:Context) {
  private val prefs=context.getSharedPreferences("worker-preview-v2",Context.MODE_PRIVATE)
- fun load():WorkerState=runCatching{
+ // 기록을 JSON으로 바꾸는 일은 화면 스레드 밖 한 줄짜리 작업자에서 순서대로 한다. 읽기 전에는 남은 저장을 기다린다.
+ private val writer=java.util.concurrent.Executors.newSingleThreadExecutor{Thread(it,"preview-save").apply{isDaemon=true}}
+ fun load():WorkerState{writer.submit{}.get();return read()}
+ private fun read():WorkerState=runCatching{
   val text=prefs.getString("state",null)?:return WorkerState.preview()
   val j=JSONObject(text)
   WorkerState(name=j.getString("name"),job=j.optString("job","설비 작업자"),wageKnown=j.optBoolean("wageKnown",true),deviceState=j.optString("deviceState",if(j.optBoolean("carried",true))"carried" else "not_carried"),peerStatus=j.optString("peerStatus","pending"),highRiskTask=j.stringOrNull("highRiskTask"),highRiskStartedAt=j.longOrNull("highRiskStartedAt"),
@@ -20,7 +23,8 @@ class WorkerStorage(context:Context) {
    events=j.getJSONArray("events").objects().map{WorkerEvent(it.getString("id"),it.getString("title"),it.getString("detail"),it.getLong("time"),it.optBoolean("estimate"),hash=it.optString("hash"))},
    calls=j.getJSONArray("calls").objects().map{WorkerCall(it.getString("id"),it.getString("subject"),it.getString("subjectName"),it.getString("zone"),it.getString("stage"),it.getString("status"),it.getLong("deadline"),it.stringOrNull("acceptedBy"),it.longOrNull("arrivedAt"),it.stringOrNull("photo"),it.stringOrNull("resolution"),serverStatus=it.optString("serverStatus"),observation=it.stringOrNull("observation"),workerResponse=it.stringOrNull("workerResponse"),createdAt=it.optLong("createdAt"),respondedAt=it.longOrNull("respondedAt"),peakG=it.doubleOrNull("peakG"),dropMeters=it.doubleOrNull("dropMeters"))})
  }.getOrElse{WorkerState.preview()}
- fun save(s:WorkerState){if(!s.preview)return
+ fun save(s:WorkerState){if(s.preview)writer.execute{write(s)}}
+ private fun write(s:WorkerState){
   val j=JSONObject().put("name",s.name).put("job",s.job).put("wageKnown",s.wageKnown).put("peerStatus",s.peerStatus).put("highRiskTask",s.highRiskTask).put("zone",s.zone).put("wage",s.wage).put("carried",s.carried).put("deviceState",s.deviceState).put("monitoring",s.monitoring).put("peerChecked",s.peerChecked).put("checks",JSONArray(s.checks))
   j.put("highRiskStartedAt",s.highRiskStartedAt).put("emergencyPush",s.emergencyPush).put("sitePush",s.sitePush)
   j.put("peerEvidence",JSONArray(s.peerEvidence.map{JSONObject().put("checker",it.checkerId).put("subject",it.subjectAttendanceId).put("outcome",it.outcome).put("time",it.checkedAt).put("photo",it.photo)}))
