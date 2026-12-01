@@ -63,6 +63,8 @@ class Repository(context: Context) {
         prefs.edit().remove("nestSiteId").remove("localCallId").remove("localAlert").remove("ackAlert")
             .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt").remove("highRiskTask").putBoolean("monitoring", false).commit()
         for (folder in listOf("nest-media", "verification")) java.io.File(context.cacheDir, folder).deleteRecursively()
+        // 지금 하는 작업 말하기 녹음은 이 계정·현장의 것이므로 로그아웃·계정 만료 때 함께 지운다.
+        runCatching { TaskVoiceVault(context).wipe() }
     }
     suspend fun request(method: String, path: String, body: Map<String, Any?>? = null): Map<String, Any?> = json(method, path, body)
     suspend fun get(path: String): Map<String, Any?> = request("GET", path)

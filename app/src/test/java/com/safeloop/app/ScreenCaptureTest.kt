@@ -69,6 +69,13 @@ class ScreenCaptureTest {
     @Test fun peerMismatch() = shot("1-6-mismatch") { PeerSheet(working.copy(peerStatus = "mismatch"), false, actions, {}, {}) { _, _ -> } }
     @Test fun peerDone() = shot("1-7-done") { PeerSheet(done, false, actions, {}, {}) { _, _ -> } }
     @Test fun highRisk() = shot("2-2-high-risk") { HighRiskSheet(working, false) {} }
+    @Test fun taskVoice() = shot("2-4-task-voice") { TaskVoiceSheet(done, { _, _, _ -> }) {} }
+    @Test fun highRiskCheck() = shot("2-5-high-risk-check") { HighRiskCheckSheet(done.copy(highRiskTask = "ladder", highRiskStartedAt = 1000), false) {} }
+    @Test fun highRiskCheckLarge() = shot("large-2-5-high-risk-check", 1.5f) { HighRiskCheckSheet(done.copy(highRiskTask = "ladder", highRiskStartedAt = 1000), false) {} }
+    @Test fun highRiskCheckCard() = shot("2-5-high-risk-check-card") { HomePage(done.copy(highRiskTask = "ladder", highRiskStartedAt = 1000), highRiskCheck = true) }
+    @Test fun taskVoices() = shot("6-5-task-voices") {
+        TaskVoiceListSheet(listOf(TaskVoiceNote("a", 1_796_090_000_000, "ladder", "preview", 6_000, true), TaskVoiceNote("b", 1_796_080_000_000, null, "preview", 4_000, false)), { java.io.File("x") }) {}
+    }
     @Test fun checkIn() = shot("2-3-check-in") { PromptSheet(WorkPrompt("p", "break_return", 1000, "pending"), false) {} }
     @Test fun ack() = shot("3-2-ack") { AckSheet(own.copy(status = "closed", respondedAt = 2000)) {} }
     @Test fun calling() = shot("3-3-calling") { CallSheet(own, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> } }

@@ -61,6 +61,12 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  var feedback by mutableStateOf<String?>(null)
  var openCallId by mutableStateOf<String?>(null)
  var requestedRoute by mutableStateOf<String?>(null)
+ // 지금 하는 작업 말하기: 녹음은 이 폰에만 암호화해서 둔다. 서버로 보내지 않는다.
+ private val taskVault by lazy{TaskVoiceVault(app)}
+ var taskVoices by mutableStateOf<List<TaskVoiceNote>>(emptyList());private set
+ /** 고위험 작업 "끝나셨나요?"에 답할 차례인가. 답하기 전까지 오늘 탭에 카드로 남는다. */
+ var highRiskCheckPending by mutableStateOf(false);private set
+ private var checkShownFor:Long?=null
  private val preferencesListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
   if(key=="signalFailed"&&!state.preview&&monitoringPrefs.getBoolean("signalFailed",false))requestedRoute="call-failed"
   if(key=="localCallId"&&!state.preview)monitoringPrefs.getString("localCallId",null)?.let{openCall(it)}
@@ -80,7 +86,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    val expired=state.calls.filter{it.stage=="self"&&it.status=="pending"&&now>=it.deadline}.map{it.id}
    if(expired.isNotEmpty()){update(state.copy(calls=state.calls.map{if(it.id in expired)it.copy(stage="peer")else it}));event("본인 응답 시간 종료","동료 확인 대기 · 체험 기록",true);notifyPreview("안전 확인이 필요해요","체험: 동료 확인 대기 단계입니다.",expired.first())}
    if(state.currentShift!=null)tickPrompts()
-  };delay(1000)}}
+  };checkHighRisk();delay(1000)}}
  }
  private fun tickPrompts(){val next=advancePrompts(state.prompts,now);if(next==state.prompts)return
   val before=state.prompts.associateBy{it.id};update(state.copy(prompts=next))
@@ -173,6 +179,35 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(state.preview){require(state.currentShift!=null);val prompt=WorkPrompt(UUID.randomUUID().toString(),if(task==null)"high_risk_end" else "high_risk_start",now,"pending");update(state.copy(highRiskTask=task,highRiskStartedAt=task?.let{now},prompts=state.prompts+prompt));event("고위험 작업",task?.let(::highRiskLabel)?:"종료")}
   else{repository.request("PUT","/attendances/${shiftId()}/high-risk",mapOf("task" to task));changed()};monitoringPrefs.edit().putString("highRiskTask",task).apply()
  }
+ /** 고위험 작업을 시작하고 정해진 시간이 지나면 "끝나셨나요?"를 한 번 띄우고 알림을 보낸다. 1초마다 부른다. */
+ private fun checkHighRisk(){
+  val due=highRiskCheckDue(state.highRiskStartedAt,monitoringPrefs.getLong("highRiskAnswerAt",0L).takeIf{it>0})
+  val open=due!=null&&state.highRiskTask!=null&&state.currentShift!=null&&now>=due
+  if(open!=highRiskCheckPending)highRiskCheckPending=open
+  if(open&&checkShownFor!=due){checkShownFor=due;requestedRoute="high-risk-check";notifyHighRiskCheck()}
+ }
+ fun answerHighRiskCheck(answer:EndAnswer){when(answer){
+  EndAnswer.ENDED->{monitoringPrefs.edit().remove("highRiskAnswerAt").apply();highRiskCheckPending=false;highRisk(null)}
+  EndAnswer.CONTINUING->{monitoringPrefs.edit().putLong("highRiskAnswerAt",now).apply();highRiskCheckPending=false;if(state.preview)event("고위험 작업 계속",highRiskLabel(state.highRiskTask)+" · 본인 응답");feedback="${HIGH_RISK_RECHECK_MS/60_000}분 뒤에 다시 물어볼게요."}
+  EndAnswer.UNKNOWN->feedback="잘 못 알아들었어요. 버튼으로 골라 주세요."
+ }}
+ private fun notifyHighRiskCheck(){
+  val nm=app.getSystemService(NotificationManager::class.java)
+  nm.createNotificationChannel(NotificationChannel("checks","작업 중 확인",NotificationManager.IMPORTANCE_DEFAULT))
+  val open=PendingIntent.getActivity(app,7301,Intent(app,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  runCatching{nm.notify(7301,NotificationCompat.Builder(app,"checks").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle((if(state.preview)"[체험] " else "")+"고위험 작업 끝나셨나요?").setContentText(highRiskLabel(state.highRiskTask)+" · 버튼이나 말로 답해 주세요.").setContentIntent(open).setAutoCancel(true).build())}
+ }
+ fun loadTaskVoices(){val owner=captureScope;viewModelScope.launch{taskVoices=withContext(Dispatchers.IO){runCatching{taskVault.list(owner)}.getOrDefault(emptyList())}}}
+ /** 녹음을 이 폰에만 저장하고, 고위험 작업이면 기존 고위험 작업 모드를 켠다. 말한 글자는 저장하지 않는다. */
+ fun keepTaskVoice(pcm:ByteArray,task:String?,heardOnDevice:Boolean){val owner=captureScope;viewModelScope.launch{
+  val saved=withContext(Dispatchers.IO){runCatching{taskVault.save(pcm,task,owner,heardOnDevice)}.getOrNull()}
+  if(saved==null){feedback="녹음을 저장하지 못했어요.";return@launch}
+  if(state.preview)event("작업 음성 기록",taskVoiceLabel(task)+" · 이 폰에만 저장")
+  taskVoices=withContext(Dispatchers.IO){runCatching{taskVault.list(owner)}.getOrDefault(emptyList())}
+  if(task!=null&&state.currentShift!=null&&state.highRiskTask!=task)highRisk(task)
+  feedback=if(task!=null)"녹음을 이 폰에만 저장하고 고위험 작업으로 기록했어요." else "녹음을 이 폰에만 저장했어요."
+ }}
+ suspend fun playableTaskVoice(note:TaskVoiceNote)=withContext(Dispatchers.IO){taskVault.playable(note)}
  fun answerPrompt(id:String,answer:String)=action {
   if(state.preview){
    update(state.copy(prompts=state.prompts.map{if(it.id==id)it.copy(state="answered",response=answer)else it}))
@@ -315,7 +350,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    photoCache.clear();requestIds.clear();finishOnboarding()
   }
  }
- fun resetPreview(){if(!state.preview)return;app.stopService(Intent(app,SafetyService::class.java));update(WorkerState.preview());feedback="체험 기록을 초기화했어요."}
+ fun resetPreview(){if(!state.preview)return;app.stopService(Intent(app,SafetyService::class.java));update(WorkerState.preview());runCatching{taskVault.wipe()};taskVoices=emptyList();feedback="체험 기록을 초기화했어요."}
  fun emergency(incidentId:String?=null){if(state.preview){event("119 전화 화면 열기","실제 통화·접수 여부는 확인하지 않음");incidentId?.let{id->update(state.copy(calls=state.calls.map{if(it.id==id)it.copy(dialTimes=it.dialTimes+now)else it}))};return};if(!repository.hasSession||repository.siteId.isBlank()){feedback="전화 화면을 열었지만 로그인·현장 연결을 확인할 수 없어 기록은 저장하지 못했어요.";return};val activeId=incidentId?.takeUnless{id->state.calls.any{it.id==id&&it.status=="closed"}}
   val path=if(activeId==null)"$sitePath/dial-intents" else "/incidents/$activeId/dial-intent"
   runCatching{repository.queueRequest(if(activeId==null)"POST" else "PUT",path,mapOf("requestId" to UUID.randomUUID().toString(),"openedAt" to Instant.now().toString()))}.onFailure{feedback="전화 화면은 열었지만 기록 저장을 예약하지 못했어요."}}
