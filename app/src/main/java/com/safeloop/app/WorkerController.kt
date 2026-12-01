@@ -258,7 +258,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    response.startsWith("finish:")->{val body=mutableMapOf<String,Any?>("reason" to response.substringAfter(':'));if(localPhoto!=null)body["photoId"]=upload(localPhoto,"incident_scene");repository.request("PUT","$path/resolution",body)}
    else->error("지원하지 않는 응답입니다.")
   };rememberCall(result.obj("incident"));viewModelScope.launch{changed()}}
-  answeredSensorAlert(callId,response,state.preview,monitoringPrefs.getString("localAlert",null),monitoringPrefs.getString("localCallId",null))?.let{monitoringPrefs.edit().putString("ackAlert",it).apply();app.getSystemService(NotificationManager::class.java).cancel(103)}
+  answeredSensorAlert(callId,response,state.preview,monitoringPrefs.getString("localAlert",null),monitoringPrefs.getString("localCallId",null))?.let{val edit=monitoringPrefs.edit().putString("ackAlert",it);if(response=="safe")edit.putLong("safeAnswerAt",System.currentTimeMillis());edit.apply();app.getSystemService(NotificationManager::class.java).cancel(103)}
   if(response=="safe")requestedRoute="ack:$callId"
   if(response=="help")requestedRoute="call:$callId"
   app.getSystemService(NotificationManager::class.java).cancel(callId.hashCode());feedback="응답을 저장했어요."

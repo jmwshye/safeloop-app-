@@ -61,6 +61,7 @@ class SafetyService : Service(), SensorEventListener {
         sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeLoop:MotionMonitoring").apply { acquire() }
         prefs.edit().putBoolean("monitoring", true).apply()
+        prefs.registerOnSharedPreferenceChangeListener(safeAnswer)
         if (!prefs.getBoolean("previewMonitoring", false)) scope.launch { heartbeat() }
     }
 
@@ -181,7 +182,11 @@ class SafetyService : Service(), SensorEventListener {
             .addAction(0, "상태 확인", open).addAction(0, "119 전화 화면", dial).setFullScreenIntent(open, true).setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM).setAutoCancel(true).build()) }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    /** 본인이 "괜찮아"라고 답하면 20초를 다 기다리지 않고 5초 뒤부터 다시 감지한다. 센서 값과 같은 화면 스레드에서 불린다. */
+    private val safeAnswer = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "safeAnswerAt") detector.answeredSafe() }
+
     override fun onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(safeAnswer)
         if (::sensors.isInitialized) sensors.unregisterListener(this)
         wakeLock?.let { if (it.isHeld) it.release() }
         prefs.edit().putBoolean("monitoring", false).apply()
