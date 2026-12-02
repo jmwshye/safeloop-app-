@@ -46,6 +46,8 @@ object SafetyAlarm {
     @Synchronized fun beacon(context: Context, durationMs: Long = 60_000, voice: String? = null) {
         stop()
         val app = context.applicationContext
+        // 시끄러운 현장에서 사이렌은 묻히고 낮에는 손전등이 보이지 않는다. 찾기는 동료 화면의 블루투스·GPS로 한다.
+        if (!Features.FINDING_BEACON) { if (voice != null) SafetySpeech.say(app, voice); return }
         vibrate(app)
         if (voice != null) SafetySpeech.say(app, voice)
         ringAfter(app, if (voice != null && SafetySpeech.enabled(app)) VOICE_MS else 0)

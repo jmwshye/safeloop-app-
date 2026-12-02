@@ -75,6 +75,6 @@ fun altitudeDropMeters(samples: List<Pair<Long, Float>>, now: Long): Double? {
     return drop.takeIf { it.isFinite() && it >= 0.5 && it < 100 }?.let { Math.round(it * 10) / 10.0 }
 }
 
-/** 보고서에 적는 충격 설명. 센서가 없으면 추정이라는 말만 남긴다. */
-fun impactDetail(call: WorkerCall): String = listOfNotNull("시스템이 추정", call.peakG?.let { "최대 %.1fG".format(java.util.Locale.ROOT, it) },
-    call.dropMeters?.let { "약 %.1fm 아래로 이동".format(java.util.Locale.ROOT, it) }).joinToString(" · ")
+/** 보고서에 적는 충격 설명. 센서가 없으면 추정이라는 말만 남긴다. v1 판정이 있으면 높이는 판정의 범위로만 보인다. */
+fun impactDetail(call: WorkerCall): String = listOfNotNull("시스템이 추정", call.assessment, call.peakG?.let { "최대 %.1fG".format(java.util.Locale.ROOT, it) },
+    call.dropMeters?.takeIf { call.assessment == null }?.let { "약 %.1fm 아래로 이동".format(java.util.Locale.ROOT, it) }).joinToString(" · ")

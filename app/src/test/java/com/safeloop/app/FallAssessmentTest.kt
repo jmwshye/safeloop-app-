@@ -1,0 +1,129 @@
+package com.safeloop.app
+
+import org.junit.Assert.*
+import org.junit.Test
+
+/** 만든 센서 흐름으로 v1 판정·기록 파일·재생 평가를 확인한다. 실제 넘어짐 성능을 보여 주는 시험이 아니다. */
+class FallAssessmentTest {
+    private val g = 9.80665
+
+    /** 충격(0ms) 앞 10초~뒤 3.5초. 20ms 간격 가속도, 200ms 간격 기압. */
+    private fun trace(
+        freeFallMs: Long = 0, pressureDropM: Double? = null, near: Boolean? = null, lux: Double? = null,
+        screenOnAt: Long? = null, stillAfter: Boolean = true, rawGap: LongRange? = null, pressureNoise: Double = 0.0,
+    ): List<SensorTrace.Sample> {
+        val out = mutableListOf<SensorTrace.Sample>()
+        near?.let { out += SensorTrace.Sample(-15_000, SensorTrace.PROXIMITY, if (it) 0.0 else 5.0) }
+        lux?.let { out += SensorTrace.Sample(-15_000, SensorTrace.LIGHT, it) }
+        out += SensorTrace.Sample(-15_000, SensorTrace.SCREEN, 0.0)
+        screenOnAt?.let { out += SensorTrace.Sample(it, SensorTrace.SCREEN, 1.0) }
+        for (t in -10_000L..3_500L step 20) {
+            val impact = t in 0L..20L
+            val linear = when { impact -> 4.0 * g; t > 20 && !stillAfter -> if ((t / 100) % 2 == 0L) 6.0 else 0.5; else -> 0.1 }
+            out += SensorTrace.Sample(t, SensorTrace.LINEAR, linear)
+            if (rawGap != null && t in rawGap) continue
+            val raw = when { impact -> 4.0 * g; t in -freeFallMs until 0L -> 0.3; else -> g }
+            out += SensorTrace.Sample(t, SensorTrace.RAW, 0.0, 0.0, raw)
+        }
+        if (pressureDropM != null) for (t in -10_000L..3_500L step 200) {
+            val base = 1000.0 + if (t >= 0) pressureDropM / 8.3 else 0.0
+            out += SensorTrace.Sample(t, SensorTrace.PRESSURE, base + if ((t / 200) % 2 == 0L) pressureNoise else -pressureNoise)
+        }
+        return out.sortedBy { it.at }
+    }
+
+    private fun judge(samples: List<SensorTrace.Sample>, proximityMax: Double? = 5.0) = FallAssessment.classify(FallAssessment.features(samples, proximityMax, 0, 3_000))
+
+    @Test fun pressureDropInPocketIsHeightDropWithRange() {
+        val a = judge(trace(pressureDropM = 3.0, near = true, lux = 2.0))
+        assertEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertEquals(3.0, a.features.pressureDropM!!, 0.05)
+        assertEquals(2.0, a.dropRangeM!!.start, 0.01)
+        assertEquals(4.0, a.dropRangeM!!.endInclusive, 0.01)
+        assertTrue(a.summary.startsWith("시스템 추정"))
+    }
+
+    @Test fun longFreeFallOnBodyWithoutBarometerIsHeightDrop() {
+        val a = judge(trace(freeFallMs = 700, near = true, lux = 1.0))
+        assertEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertEquals(680.0, a.features.freeFallMs!!.toDouble(), 20.0)
+        // ½gt², t≈0.68초 → 약 2.3m. 범위로만 보인다.
+        assertTrue(a.dropRangeM!!.start <= 2.3 && a.dropRangeM!!.endInclusive >= 2.3)
+    }
+
+    @Test fun dropFromHandWhileUsingScreenIsPhoneSeparated() {
+        val a = judge(trace(freeFallMs = 450, near = false, lux = 300.0, screenOnAt = -1_500))
+        assertEquals(FallKind.PHONE_SEPARATED, a.kind)
+        assertNull("폰만 떨어진 높이는 사람의 높이가 아니다", a.dropRangeM)
+    }
+
+    @Test fun shortFreeFallInHandIsNotPhoneSeparated() {
+        assertNotEquals(FallKind.PHONE_SEPARATED, judge(trace(freeFallMs = 100, near = false, lux = 300.0, screenOnAt = -1_000)).kind)
+    }
+
+    @Test fun pocketImpactWithoutFallIsOnBody() {
+        val a = judge(trace(near = true, lux = 3.0, pressureDropM = 0.2))
+        assertEquals(FallKind.ON_BODY, a.kind)
+        assertNull(a.dropRangeM)
+    }
+
+    @Test fun brightNearReadingIsNotPocket() {
+        assertEquals(false, judge(trace(near = true, lux = 500.0)).features.inPocket)
+    }
+
+    @Test fun missingSensorsGiveUnknown() {
+        val a = judge(trace().filter { it.channel != SensorTrace.SCREEN }, proximityMax = null)
+        assertEquals(FallKind.UNKNOWN, a.kind)
+        assertNull(a.features.near)
+        assertNull(a.features.screenOnBefore)
+    }
+
+    @Test fun barometerNoiseIsNotHeight() {
+        val a = judge(trace(pressureDropM = 0.0, pressureNoise = 0.05, near = true, lux = 1.0))
+        assertEquals(FallKind.ON_BODY, a.kind)
+    }
+
+    @Test fun screenTurnedOnLongBeforeImpactStillCountsWhileOn() {
+        assertEquals(true, judge(trace(near = false, lux = 200.0, screenOnAt = -8_000)).features.screenOnBefore)
+    }
+
+    @Test fun sensorGapIsNotCountedAsFreeFall() {
+        val a = judge(trace(freeFallMs = 700, near = true, lux = 1.0, rawGap = -500L..-300L))
+        assertTrue("빠진 구간 뒤 짧은 저가속만 남는다", a.features.freeFallMs!! < 300)
+    }
+
+    @Test fun traceKeepsLastStateAfterOldSamplesDrop() {
+        val t = SensorTrace(keepMs = 1_000)
+        t.add(0, SensorTrace.PROXIMITY, 0.0)
+        for (at in 100L..5_000L step 100) t.add(at, SensorTrace.LINEAR, 0.1)
+        assertEquals(0.0, t.stateAt(SensorTrace.PROXIMITY, 5_000)!!.x, 0.0)
+        assertEquals(SensorTrace.PROXIMITY, t.window(4_500, 5_000).first().channel)
+    }
+
+    @Test fun fileRoundTripAndReplayMatchLiveDetection() {
+        val samples = trace(freeFallMs = 700, near = true, lux = 1.0)
+        val text = TraceFile.encode(linkedMapOf("detected" to "true", "highRisk" to "false", "proximityMaxCm" to "5.0"), samples.map { it.copy(at = it.at + 50_000) }, 50_000)
+        val decoded = TraceFile.decode(text)
+        assertEquals(samples.size, decoded.samples.size)
+        assertEquals(5.0, decoded.proximityMaxCm!!, 0.0)
+        val result = TraceReplay.run(decoded)
+        assertTrue(result.detected)
+        assertEquals(FallKind.HEIGHT_DROP, result.assessment!!.kind)
+    }
+
+    @Test fun replayDoesNotCallWhenMovementContinues() {
+        val text = TraceFile.encode(mapOf("detected" to "false"), trace(stillAfter = false), 0)
+        assertFalse(TraceReplay.run(TraceFile.decode(text)).detected)
+    }
+
+    @Test fun summaryCountsMissesAndFalseCalls() {
+        val hit = TraceReplay.Result(true, null)
+        val miss = TraceReplay.Result(false, null)
+        val s = TraceReplay.summarize(listOf(TraceSituation.FALL to hit, TraceSituation.FALL to miss, TraceSituation.DAILY to hit, TraceSituation.PHONE_DROP to miss, null to hit))
+        assertEquals(2, s.falls); assertEquals(1, s.misses); assertEquals(2, s.others); assertEquals(1, s.othersCalled); assertEquals(1, s.unlabeled)
+    }
+
+    @Test fun rejectsOtherFiles() {
+        assertThrows(IllegalArgumentException::class.java) { TraceFile.decode("t,ch,x,y,z\n0,L,1,2,3") }
+    }
+}
