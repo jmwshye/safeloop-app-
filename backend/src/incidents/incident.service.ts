@@ -18,6 +18,7 @@ import {
 import { DatabaseService } from '../database.service.js';
 import {
   attendances,
+  shiftLocations,
   siteMemberships,
   sites,
   users,
@@ -33,6 +34,7 @@ import {
 } from '../database/incident-schema.js';
 import { PushSender } from '../notifications/push-sender.js';
 import { appendEvent, bindPhoto, siteAccess } from '../records/records.js';
+import { chooseCandidate, type Selection } from './candidate-selection.js';
 import { IncidentError } from './incident.errors.js';
 import type {
   CreateIncidentInput,
@@ -47,6 +49,8 @@ type Push = typeof incidentPushes.$inferSelect;
 const selfWait = 15_000;
 const responderWait = 30_000;
 const verificationWait = 120_000;
+// 호출 뒤 이 시간 안에 상대 앱의 수신 확인이 없으면 다음 후보를 추가로 부른다.
+const receiptWait = 10_000;
 // Keep server evidence time distinct from when the phone observed an event.
 function eventTime(value: string | undefined, now: Date, since?: Date) {
   const time = value ? new Date(value) : now;
@@ -189,7 +193,10 @@ export class IncidentService {
         userId: incidentRecipients.userId,
         name: users.name,
         role: incidentRecipients.role,
+        basis: incidentRecipients.basis,
+        distanceMeters: incidentRecipients.distanceMeters,
         requestedAt: incidentRecipients.requestedAt,
+        deliveryUnconfirmedAt: incidentRecipients.deliveryUnconfirmedAt,
         sentAt: incidentRecipients.sentAt,
         receivedAt: incidentRecipients.receivedAt,
         openedAt: incidentRecipients.openedAt,
@@ -222,7 +229,7 @@ export class IncidentService {
       .where(eq(emergencyDialIntents.incidentId, c.id))
       .orderBy(asc(emergencyDialIntents.openedAt));
     // Past movements never enter the manager's history or exported incident data.
-    const { location, sensorWindow, ...evidence } = c;
+    const { location, locationCapturedAt, sensorWindow, ...evidence } = c;
     const notices = await tx
       .select({
         userId: incidentPushes.userId,
@@ -260,10 +267,14 @@ export class IncidentService {
     return {
       ...evidence,
       worker,
-      recipients,
+      // 거리는 위치에서 나온 값이라 좌표와 같은 범위에서만 보여 준다.
+      recipients: showPosition
+        ? recipients
+        : recipients.map((r) => ({ ...r, distanceMeters: null })),
       dialIntents,
       notices,
       location: showPosition ? location : null,
+      locationCapturedAt: showPosition ? locationCapturedAt : null,
       sensorWindow: !report && viewer === c.workerId ? sensorWindow : null,
     };
   }
@@ -318,11 +329,19 @@ export class IncidentService {
     userId: string,
     role: Recipient['role'],
     now: Date,
+    picked?: Selection,
   ) {
     if (userId === c.workerId) return;
     const inserted = await tx
       .insert(incidentRecipients)
-      .values({ incidentId: c.id, userId, role, requestedAt: now })
+      .values({
+        incidentId: c.id,
+        userId,
+        role,
+        requestedAt: now,
+        basis: picked?.basis,
+        distanceMeters: picked?.distanceMeters,
+      })
       .onConflictDoNothing()
       .returning({ id: incidentRecipients.id });
     if (inserted.length) await this.notify(tx, c, userId, 'alert', now);
@@ -333,17 +352,19 @@ export class IncidentService {
       escalatedAt: now,
       nextCallAt: new Date(now.getTime() + responderWait),
     });
-    if (
-      c.buddyId &&
-      c.buddyId !== c.foremanId &&
-      (await this.onShift(tx, c, c.buddyId, now))
-    )
-      await this.invite(tx, next, c.buddyId, 'buddy', now);
+    const picked = await this.callNext(tx, next, now, false);
     await this.invite(tx, next, c.foremanId, 'foreman', now);
-    await this.log(tx, next, 'contacts_requested', null);
+    await this.log(
+      tx,
+      next,
+      'contacts_requested',
+      null,
+      picked ? { recipientId: picked.userId, basis: picked.basis } : {},
+    );
     return next;
   }
-  private async nextCandidate(tx: Tx, c: Call, now: Date) {
+  // 근무 중이고 지금 대응할 수 있으며 아직 부르지 않은 사람 가운데 한 명을 골라 호출한다.
+  private async callNext(tx: Tx, c: Call, now: Date, record = true) {
     const alreadyInvited = tx
       .select({ id: incidentRecipients.id })
       .from(incidentRecipients)
@@ -365,8 +386,12 @@ export class IncidentService {
           ),
         ),
       );
-    const [candidate] = await tx
-      .select({ userId: attendances.userId })
+    const rows = await tx
+      .select({
+        userId: attendances.userId,
+        zone: attendances.zone,
+        fix: shiftLocations,
+      })
       .from(attendances)
       .innerJoin(
         siteMemberships,
@@ -375,31 +400,95 @@ export class IncidentService {
           eq(siteMemberships.userId, attendances.userId),
         ),
       )
+      .leftJoin(shiftLocations, eq(shiftLocations.attendanceId, attendances.id))
       .where(
         and(
           eq(attendances.siteId, c.siteId),
-          eq(attendances.zone, c.zone),
           isNull(attendances.highRiskTask),
           lte(attendances.checkedInAt, now),
           isNull(attendances.checkedOutAt),
           ne(attendances.userId, c.workerId),
+          ne(attendances.userId, c.foremanId),
           notExists(alreadyInvited),
           notExists(busy),
         ),
       )
-      .orderBy(asc(attendances.checkedInAt), asc(attendances.id))
-      .limit(1);
-    if (!candidate) {
+      .orderBy(asc(attendances.checkedInAt), asc(attendances.id));
+    const picked = chooseCandidate(
+      c.location && c.locationCapturedAt
+        ? {
+            ...c.location,
+            capturedAt: c.locationCapturedAt,
+            detectedAt: c.createdAt,
+          }
+        : null,
+      rows.map((row) => ({
+        userId: row.userId,
+        zone: row.zone,
+        isBuddy: row.userId === c.buddyId,
+        fix: row.fix,
+      })),
+      c.zone,
+      now,
+    );
+    if (!picked) return null;
+    await this.invite(tx, c, picked.userId, picked.role, now, picked);
+    if (record)
+      await this.log(
+        tx,
+        c,
+        picked.basis !== 'location_unavailable'
+          ? 'nearby_requested'
+          : picked.role === 'buddy'
+            ? 'buddy_requested'
+            : 'zone_requested',
+        null,
+        { recipientId: picked.userId, basis: picked.basis },
+      );
+    return picked;
+  }
+  private async nextCandidate(tx: Tx, c: Call, now: Date) {
+    if (!(await this.callNext(tx, c, now))) {
       if (c.status !== 'unanswered')
         await this.log(tx, c, 'no_responder', null);
       return this.change(tx, c, { status: 'unanswered', nextCallAt: null });
     }
-    await this.invite(tx, c, candidate.userId, 'zone', now);
-    await this.log(tx, c, 'zone_requested', null, {
-      recipientId: candidate.userId,
-    });
     return this.change(tx, c, {
       status: 'calling',
+      nextCallAt: new Date(now.getTime() + responderWait),
+    });
+  }
+  // 수신 확인이 없다고 실패로 단정하지 않는다. 기존 호출은 그대로 두고 한 명을 더 부른다.
+  private async flagSilent(tx: Tx, c: Call, now: Date) {
+    const silent = await tx
+      .update(incidentRecipients)
+      .set({ deliveryUnconfirmedAt: now })
+      .where(
+        and(
+          eq(incidentRecipients.incidentId, c.id),
+          isNull(incidentRecipients.receivedAt),
+          isNull(incidentRecipients.openedAt),
+          isNull(incidentRecipients.acceptedAt),
+          isNull(incidentRecipients.declinedAt),
+          isNull(incidentRecipients.deliveryUnconfirmedAt),
+          lte(
+            incidentRecipients.requestedAt,
+            new Date(now.getTime() - receiptWait),
+          ),
+        ),
+      )
+      .returning({
+        userId: incidentRecipients.userId,
+        role: incidentRecipients.role,
+      });
+    for (const r of silent)
+      await this.log(tx, c, 'delivery_unconfirmed', null, {
+        recipientId: r.userId,
+      });
+    // 반장은 상황 공유 대상이라 미확인이어도 후보를 늘리지 않는다.
+    if (!silent.some((r) => r.role !== 'foreman')) return null;
+    if (!(await this.callNext(tx, c, now))) return null;
+    return this.change(tx, c, {
       nextCallAt: new Date(now.getTime() + responderWait),
     });
   }
@@ -469,6 +558,10 @@ export class IncidentService {
       await this.log(tx, c, 'worker_unanswered', null);
       return this.startCalls(tx, c, now);
     }
+    if (c.status === 'calling') {
+      const widened = await this.flagSilent(tx, c, now);
+      if (widened) return widened;
+    }
     if (c.status === 'calling' && c.nextCallAt && c.nextCallAt <= now) {
       await this.log(tx, c, 'response_delayed', null);
       return this.nextCandidate(tx, c, now);
@@ -489,6 +582,23 @@ export class IncidentService {
       if (inserted.length) await this.log(tx, c, 'verification_overdue', null);
     }
     return c;
+  }
+  private position(
+    input: CreateIncidentInput['location'],
+    detected: Date,
+    now: Date,
+  ) {
+    if (!input || now.getTime() - detected.getTime() > 120_000) return {};
+    const { capturedAt, ...location } = input;
+    const measured = capturedAt ? new Date(capturedAt) : null;
+    // 시각이 맞지 않는 좌표 때문에 구조 요청을 거절하지 않는다. 거리 선정에서만 제외한다.
+    return {
+      location,
+      locationCapturedAt:
+        measured && measured.getTime() - now.getTime() <= 10_000
+          ? measured
+          : null,
+    };
   }
   async open(tx: Tx, userId: string, input: CreateIncidentInput) {
     const now = this.now();
@@ -605,10 +715,7 @@ export class IncidentService {
           workerDueAt: manual ? null : new Date(detected.getTime() + selfWait),
           workerResponse: manual ? 'help_needed' : null,
           workerRespondedAt: manual ? now : null,
-          location:
-            now.getTime() - detected.getTime() <= 120_000
-              ? input.location
-              : undefined,
+          ...this.position(input.location, detected, now),
           peakG: input.peakG,
           sensorWindow: input.sensorWindow,
         })
@@ -1176,6 +1283,28 @@ export class IncidentService {
             lte(incidents.workerDueAt, now),
           ),
           and(eq(incidents.status, 'calling'), lte(incidents.nextCallAt, now)),
+          and(
+            eq(incidents.status, 'calling'),
+            exists(
+              db
+                .select({ id: incidentRecipients.id })
+                .from(incidentRecipients)
+                .where(
+                  and(
+                    eq(incidentRecipients.incidentId, incidents.id),
+                    isNull(incidentRecipients.receivedAt),
+                    isNull(incidentRecipients.openedAt),
+                    isNull(incidentRecipients.acceptedAt),
+                    isNull(incidentRecipients.declinedAt),
+                    isNull(incidentRecipients.deliveryUnconfirmedAt),
+                    lte(
+                      incidentRecipients.requestedAt,
+                      new Date(now.getTime() - receiptWait),
+                    ),
+                  ),
+                ),
+            ),
+          ),
           and(
             inArray(incidents.status, ['responding', 'arrived']),
             sql`(

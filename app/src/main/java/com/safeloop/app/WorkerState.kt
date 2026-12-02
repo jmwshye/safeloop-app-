@@ -35,7 +35,9 @@ data class WorkerEvent(val id:String,val title:String,val detail:String,val time
 data class WorkerRisk(val id:String,val title:String,val zone:String,val note:String,val category:String="기타",val status:String="open",val photo:String?=null,val time:Long=System.currentTimeMillis(),val anonymous:Boolean=true,val beforePhotoId:String?=null,val afterPhotoId:String?=null,val afterPhoto:String?=null,val fixerName:String?=null,val verifierName:String?=null,val fixedAt:Long?=null,val verifiedAt:Long?=null,val canRecheck:Boolean=false)
 data class WorkPrompt(val id:String,val kind:String,val dueAt:Long,val state:String,val response:String?=null)
 data class PeerEvidence(val checkerId:String,val subjectAttendanceId:String,val outcome:String,val checkedAt:Long,val photoId:String?=null,val photo:String?=null)
-data class CallRecipient(val id:String,val name:String,val role:String,val delivery:String,val receivedAt:Long?=null,val openedAt:Long?=null,val acceptedAt:Long?=null,val declinedAt:Long?=null)
+data class CallRecipient(val id:String,val name:String,val role:String,val delivery:String,val receivedAt:Long?=null,val openedAt:Long?=null,val acceptedAt:Long?=null,val declinedAt:Long?=null,val unconfirmedAt:Long?=null)
+/** 내게 온 진행 중 호출 가운데 서버에 수신이 아직 기록되지 않았고, 이 앱도 아직 알리지 않은 것. */
+fun receiptsDue(calls:List<WorkerCall>,uid:String,confirmed:Set<String>)=calls.filter{call->call.status!="closed"&&"$uid:${call.id}" !in confirmed&&call.recipients.any{it.id==uid&&it.receivedAt==null&&it.declinedAt==null}}.map{it.id}
 data class SiteChoice(val id:String,val name:String,val code:String,val foreman:String)
 data class WorkerCall(
  val id:String,val subject:String="preview-self",val subjectName:String="김민수",val zone:String="2층 · 설비 작업",

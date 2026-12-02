@@ -43,6 +43,13 @@
       "when": 1793672303611,
       "tag": "0005_photo_original",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795959625350,
+      "tag": "0006_location_calls",
+      "breakpoints": true
     }
   ]
 }

@@ -169,8 +169,8 @@ private val WarnInk=Color(0xFF5E3A00)
  if(s.preview)GhostButton("체험: 호출 실패 화면 보기",onFailed)
 }
 @Composable private fun CallRow(name:String,role:String,status:String){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Column(Modifier.weight(1f)){Text(name,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(role,fontSize=14.sp,color=Muted)};SLPill(status,neutral=status!="수락")}}
-private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";else->"같은 구역 동료"}
-private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";r.delivery=="sent"->"발송 · 수신 미확인";r.delivery=="unavailable"->"발송 불가";r.delivery=="failed"->"발송 실패";r.delivery=="cancelled"->"발송 취소";else->"발송 대기"}
+private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";"nearby"->"가까운 동료";else->"같은 구역 동료"}
+private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";r.unconfirmedAt!=null->"전달 미확인";r.delivery=="sent"->"발송 · 수신 미확인";r.delivery=="unavailable"->"발송 불가";r.delivery=="failed"->"발송 실패";r.delivery=="cancelled"->"발송 취소";else->"발송 대기"}
 
 @Composable private fun IncomingCall(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,actions:WorkerActions,onFailed:()->Unit,onRespond:(String,String?)->Unit){
  val invited=s.preview||c.recipients.any{it.id==s.uid&&it.declinedAt==null};val context=LocalContext.current

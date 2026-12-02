@@ -6,6 +6,7 @@ import {
   peerChecks,
   safetyReviews,
   shiftDevices,
+  shiftLocations,
   siteMemberships,
   users,
   workPrompts,
@@ -14,7 +15,7 @@ import { IncidentService } from '../incidents/incident.service.js';
 import { appendEvent, bindPhoto } from '../records/records.js';
 import { enqueueNotice } from '../records/notices.js';
 import { denySite, requireSiteForeman } from '../sites/site-access.js';
-import type { DeviceInput, PeerInput } from './attendance.schemas.js';
+import type { DeviceInput, Fix, PeerInput } from './attendance.schemas.js';
 import { addPrompt, conflict, lockSite } from './shift-operations.js';
 import { workDateAt } from './work-time.js';
 
@@ -84,6 +85,62 @@ export class WorkflowService {
         .returning();
       return { device: deviceStatus(current, now) };
     });
+  }
+
+  // 근무 중 최신 위치 한 건만 보관한다. 동료 호출 선정에만 쓰고 다른 응답에 싣지 않는다.
+  async location(userId: string, id: string, input: Fix) {
+    return this.database.db.transaction(async (tx) => {
+      const [shift] = await tx
+        .select()
+        .from(attendances)
+        .where(and(eq(attendances.id, id), eq(attendances.userId, userId)))
+        .for('no key update');
+      if (!shift) throw new NotFoundException();
+      ensureActive(shift);
+      const now = new Date();
+      const capturedAt = new Date(input.capturedAt);
+      if (capturedAt.valueOf() - now.valueOf() > 10_000)
+        conflict('LOCATION_TIME_INVALID', '위치 측정 시각을 확인해 주세요.');
+      const [prior] = await tx
+        .select()
+        .from(shiftLocations)
+        .where(eq(shiftLocations.attendanceId, id));
+      // 늦게 도착한 과거 위치나 같은 좌표의 재전송은 새 위치로 취급하지 않는다.
+      if (prior && capturedAt <= prior.capturedAt)
+        return {
+          location: {
+            capturedAt: prior.capturedAt,
+            receivedAt: prior.receivedAt,
+          },
+        };
+      const values = {
+        latitude: input.latitude,
+        longitude: input.longitude,
+        accuracyMeters: input.accuracyMeters,
+        capturedAt,
+        receivedAt: now,
+      };
+      await tx
+        .insert(shiftLocations)
+        .values({ attendanceId: id, ...values })
+        .onConflictDoUpdate({
+          target: shiftLocations.attendanceId,
+          set: values,
+        });
+      return { location: { capturedAt, receivedAt: now } };
+    });
+  }
+
+  // 감시 종료·로그아웃 때 앱이 호출한다. 퇴근한 근무에도 다시 호출할 수 있다.
+  async clearLocation(userId: string, id: string) {
+    const db = this.database.db;
+    const [shift] = await db
+      .select({ id: attendances.id })
+      .from(attendances)
+      .where(and(eq(attendances.id, id), eq(attendances.userId, userId)));
+    if (!shift) throw new NotFoundException();
+    await db.delete(shiftLocations).where(eq(shiftLocations.attendanceId, id));
+    return { location: null };
   }
 
   async context(userId: string, id: string) {

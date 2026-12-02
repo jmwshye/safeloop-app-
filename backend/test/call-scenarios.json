@@ -1,0 +1,466 @@
+[
+  {
+    "id": "nearest-first",
+    "title": "거리 차이가 분명하면 지정 동료보다 가까운 사람을 먼저 호출",
+    "people": [
+      { "name": "buddy", "buddy": true, "at": 80 },
+      { "name": "near", "zone": "B", "at": 6 },
+      { "name": "mid", "at": 40 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["near", 15, "distance"]],
+      "distance": { "near": 6 },
+      "roles": { "near": "nearby" },
+      "foremanAt": 15,
+      "status": "calling"
+    }
+  },
+  {
+    "id": "tie-nearest-over-buddy",
+    "title": "거리 차이가 오차 범위 안이어도 지정 동료보다 가까운 사람, 근거는 불확실",
+    "people": [
+      { "name": "buddy", "buddy": true, "at": 14 },
+      { "name": "near", "zone": "B", "at": 6 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["near", 15, "distance_uncertain"]],
+      "distance": { "near": 6 },
+      "roles": { "near": "nearby" },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "tie-nearest-over-zone",
+    "title": "순위가 불확실해도 같은 구역 동료보다 가까운 사람, 거절하면 그다음 가까운 순",
+    "people": [
+      { "name": "buddy", "buddy": true, "at": 90 },
+      { "name": "near", "zone": "B", "at": 6 },
+      { "name": "same", "at": 12 }
+    ],
+    "actions": [{ "t": 16, "who": "near", "do": "decline" }],
+    "end": 20,
+    "expect": {
+      "calls": [
+        ["near", 15, "distance_uncertain"],
+        ["same", 16, "distance"]
+      ],
+      "roles": { "near": "nearby", "same": "zone" },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "old-app-no-time",
+    "title": "사건 좌표에 측정 시각이 없으면(이전 앱) 지정 동료로 대체",
+    "origin": { "noTime": true },
+    "people": [
+      { "name": "buddy", "buddy": true, "at": 80 },
+      { "name": "near", "zone": "B", "at": 6 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["buddy", 15, "location_unavailable"]],
+      "status": "calling"
+    }
+  },
+  {
+    "id": "origin-coarse",
+    "title": "사건 좌표 오차가 25m면 거리 비교 없이 대체 호출",
+    "origin": { "accuracy": 25 },
+    "people": [
+      { "name": "buddy", "buddy": true, "at": 80 },
+      { "name": "near", "zone": "B", "at": 6 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["buddy", 15, "location_unavailable"]],
+      "status": "calling"
+    }
+  },
+  {
+    "id": "origin-stale",
+    "title": "사건 좌표가 감지 20초 전 측정값이면 대체 호출",
+    "origin": { "ageMs": 20000 },
+    "people": [
+      { "name": "buddy", "buddy": true, "at": 80 },
+      { "name": "near", "zone": "B", "at": 6 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["buddy", 15, "location_unavailable"]],
+      "status": "calling"
+    }
+  },
+  {
+    "id": "no-gps-zone-order",
+    "title": "위치 권한이 아무도 없고 지정 동료도 없으면 같은 구역을 출근 순으로, 거절이 이어지면 후보 소진",
+    "origin": null,
+    "people": [
+      { "name": "z1" },
+      { "name": "z2" },
+      { "name": "other", "zone": "B" }
+    ],
+    "actions": [
+      { "t": 16, "who": "z1", "do": "decline" },
+      { "t": 17, "who": "z2", "do": "decline" }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [
+        ["z1", 15, "location_unavailable"],
+        ["z2", 16, "location_unavailable"]
+      ],
+      "status": "unanswered"
+    }
+  },
+  {
+    "id": "interval-30s-stale-near",
+    "title": "30초 전송: 가까운 사람의 위치가 20초 전 값이면 제외되고 더 먼 사람이 호출됨",
+    "people": [
+      { "name": "buddy", "buddy": true, "at": null },
+      { "name": "near", "zone": "B", "at": 6, "every": 30000, "phase": -5000 },
+      { "name": "far", "zone": "B", "at": 50 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["far", 15, "distance"]],
+      "distance": { "far": 50 },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "interval-30s-all-stale",
+    "title": "30초 전송: 모든 동료 위치가 만료되면 지정 동료로 대체",
+    "people": [
+      {
+        "name": "buddy",
+        "buddy": true,
+        "at": 80,
+        "every": 30000,
+        "phase": -5000
+      },
+      { "name": "near", "zone": "B", "at": 6, "every": 30000, "phase": -5000 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["buddy", 15, "location_unavailable"]],
+      "status": "calling"
+    }
+  },
+  {
+    "id": "high-risk-excluded",
+    "title": "가장 가까운 사람이 고위험 작업 중이면 제외",
+    "people": [
+      { "name": "near", "at": 6, "highRisk": true },
+      { "name": "mid", "at": 40 },
+      { "name": "buddy", "buddy": true, "at": 80 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["mid", 15, "distance"]],
+      "roles": { "mid": "zone" },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "buddy-high-risk",
+    "title": "지정 동료가 고위험 작업 중이고 위치가 없으면 같은 구역 동료를 호출",
+    "origin": null,
+    "people": [
+      { "name": "buddy", "buddy": true, "highRisk": true },
+      { "name": "z1" }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["z1", 15, "location_unavailable"]],
+      "roles": { "z1": "zone" },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "in-distress-excluded",
+    "title": "가장 가까운 사람이 자기 사건의 당사자면 제외",
+    "people": [
+      { "name": "near", "at": 6, "distress": true },
+      { "name": "mid", "at": 40 }
+    ],
+    "end": 20,
+    "expect": { "calls": [["mid", 15, "distance"]], "status": "calling" }
+  },
+  {
+    "id": "checked-out-excluded",
+    "title": "퇴근한 사람은 위치가 가까워도 제외",
+    "people": [
+      { "name": "near", "at": 6, "off": true },
+      { "name": "mid", "at": 40 }
+    ],
+    "end": 20,
+    "expect": { "calls": [["mid", 15, "distance"]], "status": "calling" }
+  },
+  {
+    "id": "decline-chain",
+    "title": "거절할 때마다 남은 사람 중 가장 가까운 순으로, 모두 거절하면 대응자 미확보",
+    "people": [
+      { "name": "p1", "zone": "B", "at": 10 },
+      { "name": "p2", "zone": "B", "at": 30 },
+      { "name": "p3", "zone": "B", "at": 55 },
+      { "name": "buddy", "buddy": true, "at": 90 }
+    ],
+    "actions": [
+      { "t": 16, "who": "p1", "do": "decline" },
+      { "t": 17, "who": "p2", "do": "decline" },
+      { "t": 18, "who": "p3", "do": "decline" },
+      { "t": 19, "who": "buddy", "do": "decline" }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [
+        ["p1", 15, "distance"],
+        ["p2", 16, "distance"],
+        ["p3", 17, "distance"],
+        ["buddy", 18, "distance"]
+      ],
+      "status": "unanswered"
+    }
+  },
+  {
+    "id": "silent-chain-late-accept",
+    "title": "아무도 수신 확인을 안 하면 10초마다 한 명씩 추가, 먼저 부른 사람이 늦게 수락해도 성공",
+    "people": [
+      { "name": "p1", "zone": "B", "at": 10 },
+      { "name": "p2", "zone": "B", "at": 30 },
+      { "name": "p3", "zone": "B", "at": 55 }
+    ],
+    "actions": [{ "t": 50, "who": "p1", "do": "accept" }],
+    "end": 52,
+    "expect": {
+      "calls": [
+        ["p1", 15, "distance"],
+        ["p2", 25, "distance"],
+        ["p3", 35, "distance"]
+      ],
+      "unconfirmed": [
+        ["p1", 25],
+        ["p2", 35],
+        ["p3", 45]
+      ],
+      "status": "responding",
+      "responder": "p1"
+    }
+  },
+  {
+    "id": "received-but-no-accept",
+    "title": "수신은 확인됐지만 수락이 없으면 10초가 아니라 30초 뒤에 다음 후보, 끝까지 없으면 대응자 미확보",
+    "people": [
+      { "name": "p1", "zone": "B", "at": 10 },
+      { "name": "p2", "zone": "B", "at": 30 }
+    ],
+    "actions": [{ "t": 16, "who": "p1", "do": "receipt" }],
+    "end": 76,
+    "expect": {
+      "calls": [
+        ["p1", 15, "distance"],
+        ["p2", 45, "distance"]
+      ],
+      "unconfirmed": [["p2", 55]],
+      "status": "unanswered"
+    }
+  },
+  {
+    "id": "triple-accept",
+    "title": "세 명이 동시에 수락해도 대응자는 한 명",
+    "people": [
+      { "name": "p1", "zone": "B", "at": 10 },
+      { "name": "p2", "zone": "B", "at": 30 },
+      { "name": "p3", "zone": "B", "at": 55 }
+    ],
+    "actions": [{ "t": 36, "who": ["p1", "p2", "p3"], "do": "accept" }],
+    "end": 38,
+    "expect": {
+      "calls": [
+        ["p1", 15, "distance"],
+        ["p2", 25, "distance"],
+        ["p3", 35, "distance"]
+      ],
+      "accepts": [{ "t": 36, "ok": 1, "of": 3 }],
+      "status": "responding"
+    }
+  },
+  {
+    "id": "responder-leaves",
+    "title": "수락한 사람이 퇴근하면 대응자를 비우고 다음 가까운 사람 호출",
+    "people": [
+      { "name": "p1", "zone": "B", "at": 10 },
+      { "name": "p2", "zone": "B", "at": 30 }
+    ],
+    "actions": [
+      { "t": 16, "who": "p1", "do": "accept" },
+      { "t": 20, "who": "p1", "do": "checkout" }
+    ],
+    "end": 22,
+    "expect": {
+      "calls": [
+        ["p1", 15, "distance"],
+        ["p2", 21, "distance"]
+      ],
+      "status": "calling",
+      "responder": null
+    }
+  },
+  {
+    "id": "worker-okay-in-time",
+    "title": "15초 안에 본인이 괜찮다고 하면 아무도 호출하지 않음",
+    "people": [{ "name": "near", "zone": "B", "at": 6 }],
+    "actions": [{ "t": 10, "do": "okay" }],
+    "end": 20,
+    "expect": { "calls": [], "foremanAt": null, "status": "closed" }
+  },
+  {
+    "id": "worker-help-early",
+    "title": "15초를 기다리지 않고 본인이 도움을 요청하면 그 즉시 거리순 호출",
+    "people": [
+      { "name": "near", "zone": "B", "at": 6 },
+      { "name": "buddy", "buddy": true, "at": 80 }
+    ],
+    "actions": [{ "t": 5, "do": "help" }],
+    "end": 10,
+    "expect": {
+      "calls": [["near", 5, "distance"]],
+      "foremanAt": 5,
+      "status": "calling"
+    }
+  },
+  {
+    "id": "worker-okay-late",
+    "title": "동료 호출이 시작된 뒤의 '괜찮아요'는 기록만 하고 현장 확인은 계속",
+    "people": [{ "name": "near", "zone": "B", "at": 6 }],
+    "actions": [{ "t": 20, "do": "okay" }],
+    "end": 22,
+    "expect": { "calls": [["near", 15, "distance"]], "status": "calling" }
+  },
+  {
+    "id": "manual-help",
+    "title": "직접 도움 요청은 본인 확인 없이 바로 거리순 호출",
+    "source": "manual_help",
+    "people": [
+      { "name": "near", "zone": "B", "at": 6 },
+      { "name": "buddy", "buddy": true, "at": 80 }
+    ],
+    "end": 5,
+    "expect": {
+      "calls": [["near", 0, "distance"]],
+      "foremanAt": 0,
+      "status": "calling"
+    }
+  },
+  {
+    "id": "moving-colleague",
+    "title": "감지 뒤 멀리 이동한 사람은 최신 위치로 다시 비교",
+    "people": [
+      {
+        "name": "mover",
+        "zone": "B",
+        "at": 6,
+        "moves": [{ "t": 5, "at": 70 }]
+      },
+      { "name": "steady", "zone": "B", "at": 30 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["steady", 15, "distance"]],
+      "distance": { "steady": 30 },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "foreman-only",
+    "title": "현장에 반장뿐이면 반장에게만 공유되고 45초에 대응자 미확보",
+    "people": [],
+    "end": 46,
+    "expect": { "calls": [], "foremanAt": 15, "status": "unanswered" }
+  },
+  {
+    "id": "foreman-nearest",
+    "title": "반장이 3m 옆에 있어도 거리 비교 대상이 아님(현재 동작)",
+    "people": [
+      { "name": "foreman", "foreman": true, "at": 3 },
+      { "name": "near", "zone": "B", "at": 40 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["near", 15, "distance"]],
+      "foremanAt": 15,
+      "status": "calling"
+    }
+  },
+  {
+    "id": "clock-skew",
+    "title": "폰 시계가 20초 빠르거나 14초 느리면 가까워도 거리 비교에서 빠짐",
+    "people": [
+      { "name": "fast", "zone": "B", "at": 6, "skewMs": 20000 },
+      { "name": "slow", "zone": "B", "at": 10, "skewMs": -14000 },
+      { "name": "ok", "zone": "B", "at": 40 }
+    ],
+    "end": 20,
+    "expect": {
+      "calls": [["ok", 15, "distance"]],
+      "distance": { "ok": 40 },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "coarse-colleague",
+    "title": "동료 위치 오차가 18m면 가까워도 제외",
+    "people": [
+      { "name": "near", "zone": "B", "at": 6, "accuracy": 18 },
+      { "name": "mid", "zone": "B", "at": 40, "accuracy": 8 }
+    ],
+    "end": 20,
+    "expect": { "calls": [["mid", 15, "distance"]], "status": "calling" }
+  },
+  {
+    "id": "buddy-without-gps",
+    "title": "지정 동료가 위치를 안 보내면 120m 떨어진 측정된 동료가 먼저 호출됨",
+    "people": [
+      { "name": "buddy", "buddy": true, "at": null },
+      { "name": "far", "zone": "B", "at": 120 }
+    ],
+    "actions": [{ "t": 16, "who": "far", "do": "decline" }],
+    "end": 20,
+    "expect": {
+      "calls": [
+        ["far", 15, "distance"],
+        ["buddy", 16, "location_unavailable"]
+      ],
+      "distance": { "far": 120 },
+      "status": "calling"
+    }
+  },
+  {
+    "id": "crowd-13",
+    "title": "13명 현장: 가장 가까운 사람부터, 간격이 촘촘한 구간은 순위 불확실로 표시",
+    "people": [{ "name": "near", "zone": "B", "at": 3 }],
+    "crowd": { "count": 12, "from": 20, "step": 7 },
+    "end": 36,
+    "expect": {
+      "calls": [
+        ["near", 15, "distance"],
+        ["w1", 25, "distance_uncertain"],
+        ["w2", 35, "distance_uncertain"]
+      ],
+      "status": "calling"
+    }
+  },
+  {
+    "id": "late-high-risk",
+    "title": "호출 직전에 고위험 작업을 시작한 가까운 사람은 제외",
+    "people": [
+      { "name": "near", "zone": "B", "at": 6 },
+      { "name": "mid", "zone": "B", "at": 40 }
+    ],
+    "actions": [{ "t": 12, "who": "near", "do": "highRisk" }],
+    "end": 20,
+    "expect": { "calls": [["mid", 15, "distance"]], "status": "calling" }
+  }
+]

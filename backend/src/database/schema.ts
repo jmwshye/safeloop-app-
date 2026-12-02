@@ -179,6 +179,27 @@ export const shiftDevices = pgTable(
   ],
 );
 
+// 근무 한 건당 최신 위치 한 건. 이동 이력은 남기지 않는다.
+export const shiftLocations = pgTable(
+  'shift_locations',
+  {
+    attendanceId: uuid('attendance_id')
+      .primaryKey()
+      .references(() => attendances.id, { onDelete: 'cascade' }),
+    latitude: doublePrecision('latitude').notNull(),
+    longitude: doublePrecision('longitude').notNull(),
+    accuracyMeters: doublePrecision('accuracy_meters').notNull(),
+    capturedAt: timestamp('captured_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check(
+      'shift_locations_range',
+      sql`${t.latitude} BETWEEN -90 AND 90 AND ${t.longitude} BETWEEN -180 AND 180 AND ${t.accuracyMeters} >= 0`,
+    ),
+  ],
+);
+
 export const safetyReviews = pgTable('safety_reviews', {
   attendanceId: uuid('attendance_id')
     .primaryKey()

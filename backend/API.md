@@ -249,6 +249,18 @@
 - **요청** `state`는 `carried`(휴대) 또는 `not_carried`(미휴대). `observedAt`은 측정 시각.
 - **응답** `device.state`와 `device.lastSeenAt`. 5분간 새 신호가 없으면 `unverified`.
 
+**근무 중 위치 전송** · `PUT /attendances/{id}/location`
+
+- **요청** `latitude`, `longitude`, `accuracyMeters`, 폰이 측정한 시각 `capturedAt`. 근무 중인 본인 출근 기록에만 가능
+- **저장** 출근 기록별 최신 위치 한 건. 이미 저장된 값보다 `capturedAt`이 같거나 이른 요청은 저장하지 않고 기존 시각을 그대로 응답
+- **응답** `location.capturedAt`(저장된 측정 시각), `location.receivedAt`(서버 수신 시각). 좌표는 응답하지 않음
+- **오류** 서버 시각보다 10초 넘게 앞선 `capturedAt`은 `409 LOCATION_TIME_INVALID`, 퇴근한 기록은 `409 SHIFT_NOT_ACTIVE`
+- **용도** 긴급 호출의 동료 선정에만 사용. 다른 응답·기록·보고서에 싣지 않음. 위치를 보내지 않는 앱도 대체 호출로 동작
+
+**위치 삭제** · `DELETE /attendances/{id}/location`
+
+- 감시 종료·로그아웃 때 호출. 응답 `{"location":null}`. 퇴근 시에는 서버가 자동 삭제
+
 **고위험 작업 시작·종료** · `PUT /attendances/{id}/high-risk`
 
 - **시작** `task` · `scaffold`(비계) / `ladder`(사다리) / `opening`(개구부) / `aerial_lift`(고소작업대)
@@ -278,7 +290,7 @@
 
 | 선택 필드 | 보낼 값 |
 | --- | --- |
-| `location` | 사건 당시 `latitude`, `longitude`, `accuracyMeters`. 출근용 `capturedAt`은 제외 |
+| `location` | 사건 당시 `latitude`, `longitude`, `accuracyMeters`, 좌표 측정 시각 `capturedAt`(선택). `capturedAt`이 없으면 거리순 선정에 쓰지 않고 대체 호출 |
 | `detectedAt` · `attendanceId` | 충격을 감지한 원래 시각(ISO 8601)과 당시 출근 ID. 오프라인 재시도 시 같은 값 사용 |
 | `peakG` | 최대 가속도(g) |
 | `sensorWindow` | 충격 전후 15초의 `offsetMs`·`accelerationG` 표본, 최대 300개 |
@@ -296,15 +308,23 @@
 **상세** · `GET /incidents/{id}`
 
 - **응답** `incident` · 당사자 `worker`, 구역 `zone`, 수락자 `responderId`, 수신자 `recipients[]`
-- **위치** 생성 시 기록한 `location`. 미제공·권한 밖·사건 종료 후에는 `null`
+- **위치** 생성 시 기록한 `location`과 측정 시각 `locationCapturedAt`. 미제공·권한 밖·사건 종료 후에는 `null`
 
 | `incident.status` | 의미 |
 | --- | --- |
 | `awaiting_worker` | `workerDueAt`까지 15초간 당사자 응답 대기. 직접 도움 요청은 이 단계를 건너뜀 |
-| `calling` | 근무 중인 지정 동료와 반장 호출. 30초 무응답 시 같은 구역 동료 한 명씩 확대(고위험 작업·다른 사건 대응 중인 대체 동료 제외) |
+| `calling` | 대응 가능한 동료 한 명과 반장 호출. 30초간 수락이 없거나 10초간 수신 확인이 없으면 다음 후보 한 명 추가. 기존 호출은 유지 |
 | `unanswered` | 수락자가 없고 추가로 호출할 동료가 없음. 기존 초대는 수락 가능 |
 | `responding` · `arrived` | 수락자가 이동 중 · 현장 도착 |
 | `closed` | 사건 종료. `resolution`과 `closedAt`에 종료 사유와 시각 |
+
+**동료 선정** · 단층 현장 기준. 수치는 실험용 초기 기준
+
+- **후보** 같은 현장에서 근무 중인 사람. 당사자·반장·고위험 작업 중·다른 사건 당사자나 대응자·이미 호출한 사람 제외
+- **거리순** 사건 좌표가 감지 시각 ±15초 이내 측정·오차 10m 이하이고, 후보 좌표가 선정 시점 기준 15초 이내 측정·오차 10m 이하일 때 Haversine 직선거리가 가장 가까운 사람
+- **순위 불확실** 후보의 측정 오차와 측정 뒤 이동 가능량(초당 1.4m)을 더해도 순위가 갈리지 않는 사람이 둘 이상이어도 보고된 거리가 가장 짧은 사람을 고르고, 근거만 `distance_uncertain`으로 남김
+- **대체 호출** 사건 좌표를 쓸 수 없거나 측정된 후보가 없으면 지정 동료 → 같은 구역 근무자(출근 순). 새 좌표를 기다리지 않음
+- **후보 소진** `unanswered`
 
 **당사자 응답** · `PUT /incidents/{id}/worker-response`
 
@@ -323,7 +343,11 @@
 
 | `recipients[]` 필드 | 시각의 의미 |
 | --- | --- |
+| `role` | `buddy`(지정 동료) / `zone`(같은 구역) / `nearby`(그 밖의 가까운 동료) / `foreman`(반장) |
+| `basis` | 선정 근거. `distance`(거리 기준) / `distance_uncertain`(거리 기준이지만 다음 후보와의 차이가 오차 범위 안) / `location_unavailable`(위치 미확인 대체). 반장은 `null` |
+| `distanceMeters` | 선정 당시 직선거리(m). 좌표를 볼 수 있는 사람에게 사건 진행 중에만 제공. 그 외 `null` |
 | `requestedAt` | 서버 호출 요청 |
+| `deliveryUnconfirmedAt` | 호출 후 10초간 수신·열람·수락·거절이 없어 `전달 미확인`으로 표시한 시각. 발송 실패 확정이 아니며 이후 `receivedAt`이 기록될 수 있음 |
 | `sentAt` | FCM 접수 |
 | `receivedAt` | 단말 수신 확인 |
 | `openedAt` | 사용자 열람 확인 |
