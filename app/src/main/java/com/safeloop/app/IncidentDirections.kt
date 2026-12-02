@@ -1,39 +1,216 @@
 package com.safeloop.app
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Looper
+import android.os.SystemClock
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-// 3-5. Relative bearing on the device; querying this screen never uploads the responder's position.
+/**
+ * 3-5 방향 화면. 위쪽이 내가 폰을 들고 보는 방향이고, 부채꼴이 그 방향이다. 폰을 돌리면 판이 돌고 걸으면 거리가 줄어든다.
+ * 내 위치는 이 폰에서만 쓴다. 이 화면 때문에 서버로 보내지 않는다. 방향과 거리는 시스템 추정이다.
+ */
 @Composable
-fun IncidentDirections(call: WorkerCall, locate: ((Location?) -> Unit) -> Unit) {
-    var here by remember(call.id) { mutableStateOf<Location?>(null) }
-    var attempted by remember(call.id) { mutableStateOf(false) }
-    SLButton("내 위치에서 거리 확인", { locate { here = it; attempted = true } }, secondary = true)
-    val position = here
-    if (position == null) {
-        if (attempted) SmallNote("내 위치를 확인하지 못했어요. 동료의 작업 구역을 확인해 주세요.", amber = true)
+fun IncidentDirections(call: WorkerCall, preview: Boolean, locate: ((Location?) -> Unit) -> Unit) {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(hasLocation(context)) }
+    var first by remember(call.id) { mutableStateOf<Location?>(null) }
+    var failed by remember(call.id) { mutableStateOf(false) }
+    // 처음 한 번은 앱의 위치 요청(권한 안내 포함)으로 읽고, 그 뒤로는 화면이 보이는 동안 2초마다 다시 읽는다.
+    LaunchedEffect(call.id) { locate { first = it; failed = it == null; granted = hasLocation(context) } }
+    val live by rememberLiveLocation(granted)
+    val here = live ?: first
+    val heading by rememberHeading()
+    // 체험 모드에는 실제 동료 위치가 없다. 처음 잡은 내 위치에서 북동쪽 25m에 가상으로 두고, 그 뒤로는 옮기지 않는다.
+    var anchor by remember(call.id) { mutableStateOf<Location?>(null) }
+    LaunchedEffect(here != null) { if (anchor == null) anchor = here }
+    val target = remember(call.id, call.latitude, call.longitude, preview, anchor) {
+        val lat = call.latitude; val lng = call.longitude
+        when {
+            lat != null && lng != null -> lat to lng
+            // 건물 안에서는 위치 오차가 25m를 넘기 쉽다. 가상 위치는 오차의 2배 이상(최대 150m) 떨어뜨려 방향이 보이게 한다.
+            preview -> anchor?.let { Direction.offset(it.latitude, it.longitude, 45.0, Direction.previewMeters(it.takeIf { l -> l.hasAccuracy() }?.accuracy)) }
+            else -> null
+        }
+    }
+    val virtual = call.latitude == null && preview
+
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SLPill("시스템이 추정", amber = true, estimate = true)
+        if (virtual) SLPill("체험 · 가상 위치", neutral = true)
+    }
+    if (call.latitude == null && !preview) {
+        SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.", amber = true)
         return
     }
-    val distance = FloatArray(2)
-    Location.distanceBetween(position.latitude, position.longitude, call.latitude ?: return, call.longitude ?: return, distance)
-    DetailRow("직선 거리", "약 ${distance[0].toInt()}m")
-    Text("상대 위치 · 위쪽이 북쪽 · 파랑은 내 위치, 빨강은 동료 위치")
-    Canvas(Modifier.fillMaxWidth().height(128.dp).background(BrandSoft)) {
-        val angle = Math.toRadians(distance[1].toDouble())
-        val radius = if (distance[0] < 1) 0f else size.minDimension * .35f
-        val target = Offset(center.x + sin(angle).toFloat() * radius, center.y - cos(angle).toFloat() * radius)
-        drawLine(Muted, center, target, 2.dp.toPx())
-        drawCircle(Brand, 9.dp.toPx(), center)
-        drawCircle(Danger, 6.dp.toPx(), target)
+    if (here == null || target == null) {
+        // 한 번 읽기에 실패해도 계속 읽는 중이면 기다린다. 권한이 없을 때만 실패로 보인다.
+        if (failed && !granted) SmallNote("내 위치를 확인하지 못했어요. 동료의 작업 구역을 확인해 주세요.", amber = true)
+        else SmallNote("내 위치를 찾는 중이에요. 건물 안에서는 오래 걸릴 수 있어요.")
+        return
     }
-    SmallNote("기기 위치 오차가 있어요. 안전한 접근 경로를 현장에서 확인하세요.")
+    val result = FloatArray(2)
+    Location.distanceBetween(here.latitude, here.longitude, target.first, target.second, result)
+    val meters = result[0]
+    val bearing = (result[1] + 360) % 360
+    val accuracy = here.takeIf { it.hasAccuracy() }?.accuracy?.plus(call.accuracy?.toFloat() ?: 0f)
+    val reliable = Direction.directionReliable(meters, accuracy)
+    val rel = heading?.let { Direction.relative(bearing, it) }
+
+    DirectionBoard(call.id, heading, bearing, meters, here.takeIf { it.hasAccuracy() }?.accuracy, call.accuracy?.toFloat())
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(Direction.distanceText(meters, accuracy), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Text(when {
+            !reliable -> "방향이 정확하지 않아요. 주변을 직접 살펴 주세요"
+            rel == null -> "나침반이 없어요 · 위쪽이 북쪽"
+            else -> Direction.turnText(rel)
+        }, fontSize = 17.sp, color = if (rel != null && Direction.ahead(rel) && reliable) Brand else Muted)
+    }
+    NoteText("지도 위쪽이 북쪽이에요. 파란 점이 나, 빨간 점이 ${call.subjectName} 님이고, 하늘색 부채꼴이 내가 보는 방향이에요. 위치 오차가 있어요. 실제 길과 위험은 현장에서 확인하세요.")
+}
+
+/**
+ * 지도처럼 위쪽이 북쪽으로 고정된 판. 동료(빨강)는 가운데에 고정되고, 내 점(파랑)이 걸은 만큼 움직인다.
+ * 내 점에 붙은 하늘색 부채꼴이 폰이 가리키는 방향으로 돈다. 가까워지면 내 점이 빨강 쪽으로 다가간다.
+ */
+@Composable
+private fun DirectionBoard(callId: String, heading: Float?, bearing: Float, meters: Float, myAccuracy: Float?, targetAccuracy: Float?) {
+    // 동료에서 본 내 위치(m). 동쪽 +x, 북쪽 +y
+    val back = Math.toRadians(((bearing + 180) % 360).toDouble())
+    val east by animateFloatAsState((meters * sin(back)).toFloat(), tween(1_500), label = "east")
+    val north by animateFloatAsState((meters * cos(back)).toFloat(), tween(1_500), label = "north")
+    // 판 가장자리까지의 거리(m). 처음 거리로 정하고, 내가 판 밖으로 나갈 때만 넓힌다. 그래야 다가가는 것이 보인다.
+    var span by remember(callId) { mutableFloatStateOf(0f) }
+    LaunchedEffect(meters) { if (span == 0f || meters > span * .85f) span = maxOf(meters * 1.35f, 30f) }
+    // 나침반 값은 이미 부드럽게 했다. 여기서 다시 애니메이션하면 359°→1°에서 한 바퀴 돈다.
+    val cone = heading ?: 0f
+    BoxWithConstraints(Modifier.fillMaxWidth().height(300.dp).background(MapGround, RoundedCornerShape(14.dp)).border(1.dp, Line, RoundedCornerShape(14.dp))) {
+        val density = LocalDensity.current
+        val half = with(density) { (minOf(maxWidth, maxHeight) / 2 - 24.dp).toPx() }
+        val px = if (span > 0f) half / span else 1f
+        // 격자: 판 크기에 맞는 보기 좋은 간격(5·10·20·50·100·200m)
+        val step = listOf(5f, 10f, 20f, 50f, 100f, 200f).first { it * px >= with(density) { 48.dp.toPx() } || it == 200f }
+        Canvas(Modifier.fillMaxSize()) {
+            if (span <= 0f) return@Canvas
+            var g = center.x % (step * px); while (g < size.width) { drawLine(GridLine, Offset(g, 0f), Offset(g, size.height), 1f); g += step * px }
+            g = center.y % (step * px); while (g < size.height) { drawLine(GridLine, Offset(0f, g), Offset(size.width, g), 1f); g += step * px }
+            // 축척 막대
+            val barY = size.height - 16.dp.toPx(); val barX = 16.dp.toPx()
+            drawLine(Muted, Offset(barX, barY), Offset(barX + step * px, barY), 2.dp.toPx())
+            val target = center
+            val me = Offset(center.x + east * px, center.y - north * px)
+            targetAccuracy?.let { drawCircle(Danger.copy(alpha = .10f), (it * px).coerceIn(14.dp.toPx(), size.minDimension / 2), target) }
+            myAccuracy?.let { drawCircle(Brand.copy(alpha = .10f), (it * px).coerceIn(14.dp.toPx(), size.minDimension / 2), me) }
+            drawLine(Muted, me, target, 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
+            // 동료: 가운데 고정
+            drawCircle(Color.White, 11.dp.toPx(), target)
+            drawCircle(Danger, 8.dp.toPx(), target)
+            // 내가 보는 방향: 하늘색 부채꼴(내비 앱처럼 점에 붙어 돈다)
+            if (heading != null) {
+                val reach = 72.dp.toPx()
+                drawArc(Brush.radialGradient(listOf(Sky.copy(alpha = .75f), Sky.copy(alpha = 0f)), me, reach), cone - 90f - Direction.CONE_DEG / 2, Direction.CONE_DEG, true,
+                    Offset(me.x - reach, me.y - reach), Size(reach * 2, reach * 2))
+            }
+            drawCircle(Color.White, 10.dp.toPx(), me)
+            drawCircle(Brand, 7.dp.toPx(), me)
+        }
+        Text("N ↑", Modifier.align(Alignment.TopEnd).padding(10.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Muted)
+        Text("${step.toInt()}m", Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 20.dp), fontSize = 12.sp, color = Muted)
+    }
+}
+
+private val MapGround = Color(0xFFF1F3F5)
+private val GridLine = Color(0xFFE1E5EA)
+private val Sky = Color(0xFF4FA3F7)
+
+private fun hasLocation(context: Context) =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+/** 화면이 보이는 동안 2초마다 위치를 읽는다. GPS가 10초 안에 잡혔으면 기지국·와이파이 위치로 덮지 않는다. */
+@Composable
+private fun rememberLiveLocation(granted: Boolean): State<Location?> {
+    val context = LocalContext.current
+    val location = remember { mutableStateOf<Location?>(null) }
+    DisposableEffect(granted) {
+        val manager = context.getSystemService(LocationManager::class.java)
+        var gpsAt = 0L
+        val listener = LocationListener { fix ->
+            val now = SystemClock.elapsedRealtime()
+            if (fix.provider == LocationManager.GPS_PROVIDER) gpsAt = now else if (now - gpsAt < 10_000) return@LocationListener
+            if (fix.latitude.isFinite() && fix.longitude.isFinite()) location.value = fix
+        }
+        if (granted) runCatching {
+            for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                if (manager.isProviderEnabled(provider)) manager.requestLocationUpdates(provider, 2_000L, 0f, listener, Looper.getMainLooper())
+            }
+        }
+        onDispose { runCatching { manager.removeUpdates(listener) } }
+    }
+    return location
+}
+
+/** 폰이 가리키는 방향(북쪽 0°). 세워 들면 카메라 쪽 방향으로 바꿔 읽는다. 나침반이 없으면 null */
+@Composable
+private fun rememberHeading(): State<Float?> {
+    val context = LocalContext.current
+    val heading = remember { mutableStateOf<Float?>(null) }
+    DisposableEffect(Unit) {
+        val manager = context.getSystemService(SensorManager::class.java)
+        val rotation = FloatArray(9); val remapped = FloatArray(9); val orientation = FloatArray(3)
+        var lastAt = 0L
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastAt < 60) return
+                lastAt = now
+                SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                SensorManager.getOrientation(rotation, orientation)
+                // 폰을 거의 세워 들면 눕힌 기준의 방향이 흔들린다. 화면 뒤쪽(카메라) 방향으로 다시 계산한다.
+                if (abs(Math.toDegrees(orientation[1].toDouble())) > 60) {
+                    SensorManager.remapCoordinateSystem(rotation, SensorManager.AXIS_X, SensorManager.AXIS_Z, remapped)
+                    SensorManager.getOrientation(remapped, orientation)
+                }
+                val next = ((Math.toDegrees(orientation[0].toDouble()) + 360) % 360).toFloat()
+                heading.value = Direction.smooth(heading.value, next)
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        val sensor = manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: manager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+        sensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+        onDispose { manager.unregisterListener(listener) }
+    }
+    return heading
 }

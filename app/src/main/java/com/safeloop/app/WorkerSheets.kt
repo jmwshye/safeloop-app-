@@ -192,8 +192,8 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 @Composable private fun GoingToCall(c:WorkerCall,s:WorkerState,busy:Boolean,actions:WorkerActions,onRespond:(String,String?)->Unit){
  SLPill("수락했어요 ${clockText(c.acceptedAt)}")
  ScreenHead("${c.subjectName} 님에게\n가는 중이에요")
- if(c.latitude!=null&&c.longitude!=null){IncidentDirections(c,actions.locate);SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")}
- else if(s.preview)SiteSketch(c.subjectName)
+ // 3-5 방향 화면: 동료 위치가 있거나 체험 모드면 나침반 부채꼴과 거리를 보여 준다.
+ if((c.latitude!=null&&c.longitude!=null)||s.preview){IncidentDirections(c,s.preview,actions.locate);if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")}
  else SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  FlatCard(listOf("위치" to c.zone,"책임자" to if(s.preview)"체험 · 실제 전송 안 됨" else c.observationNotice?:"알림 전달 확인 중"))
  SLButton("도착했어요",{onRespond("arrived",null)},enabled=!busy,large=true)
