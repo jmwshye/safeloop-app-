@@ -36,6 +36,14 @@ open class SafetyService : Service(), SensorEventListener {
     private var locationListener: LocationListener? = null
     private var locationShared = false
     private val prefs by lazy { getSharedPreferences("safeloop", MODE_PRIVATE) }
+    /** 충격 앞뒤를 다시 보기 위한 센서 값. v1 판정과 감지 시험 기록에 쓴다. */
+    private val trace = SensorTrace()
+    private var screenWatched = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            trace.add(SystemClock.elapsedRealtime(), SensorTrace.SCREEN, if (intent.action == Intent.ACTION_SCREEN_ON) 1.0 else 0.0)
+        }
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -57,8 +65,12 @@ open class SafetyService : Service(), SensorEventListener {
             notifySelf(null, "현장에 로그인한 뒤 감시를 시작해 주세요."); stopSelf(); return
         }
         if (!startMotionInput()) { stopSelf(); return }
+        trace.add(SystemClock.elapsedRealtime(), SensorTrace.SCREEN, if (getSystemService(PowerManager::class.java).isInteractive) 1.0 else 0.0)
+        ContextCompat.registerReceiver(this, screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenWatched = true
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeLoop:MotionMonitoring").apply { acquire() }
         prefs.edit().putBoolean("monitoring", true).apply()
+        prefs.registerOnSharedPreferenceChangeListener(safeAnswer)
         if (!prefs.getBoolean("previewMonitoring", false)) {
             scope.launch { heartbeat() }
             // 위치를 얻지 못해도 움직임 감시는 그대로 계속한다.
@@ -127,6 +139,10 @@ open class SafetyService : Service(), SensorEventListener {
         settlingUntil = SystemClock.elapsedRealtime() + 2000
         if (!sensors.registerListener(this, sensor, 20000)) { notifySelf(null, "센서 등록에 실패했습니다."); return false }
         sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        // v1 판정: 자유낙하는 중력 포함 가속도로, 주머니 속은 근접·밝기로, 손에 들고 있었는지는 화면 켜짐으로 본다.
+        if (!raw) sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, 20000) }
+        sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let { trace.proximityMaxCm = it.maximumRange.toDouble(); sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         return true
     }
 
@@ -155,28 +171,46 @@ open class SafetyService : Service(), SensorEventListener {
     }
     override fun onSensorChanged(event: SensorEvent) {
         val now = SystemClock.elapsedRealtime()
-        if (event.sensor.type == Sensor.TYPE_PRESSURE) {
-            pressure.addLast(now to event.values[0])
-            while (pressure.isNotEmpty() && now - pressure.first().first > 20_000) pressure.removeFirst()
-            return
+        // 센서가 잰 시각. 화면 작업으로 값이 몰려 와도 이 시각으로 판단한다.
+        val at = event.timestamp / 1_000_000
+        when (event.sensor.type) {
+            Sensor.TYPE_PRESSURE -> {
+                pressure.addLast(now to event.values[0])
+                while (pressure.isNotEmpty() && now - pressure.first().first > 20_000) pressure.removeFirst()
+                trace.add(at, SensorTrace.PRESSURE, event.values[0].toDouble())
+                return
+            }
+            Sensor.TYPE_PROXIMITY -> { trace.add(at, SensorTrace.PROXIMITY, event.values[0].toDouble()); return }
+            Sensor.TYPE_LIGHT -> { trace.add(at, SensorTrace.LIGHT, event.values[0].toDouble()); return }
+            Sensor.TYPE_ACCELEROMETER -> {
+                trace.add(at, SensorTrace.RAW, event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
+                if (!raw) return
+            }
         }
         val v = DoubleArray(3) { i -> val value = event.values[i].toDouble(); if (raw) { gravity[i] = 0.8 * gravity[i] + 0.2 * value; value - gravity[i] } else value }
-        if (now >= settlingUntil) processLinearAcceleration(event.timestamp / 1_000_000, v, now)
+        if (now >= settlingUntil) processLinearAcceleration(at, v, now)
     }
 
-    protected fun processLinearAcceleration(measuredAtMs: Long, v: DoubleArray, now: Long) {
+    protected fun processLinearAcceleration(at: Long, v: DoubleArray, now: Long) {
         if (v.any { !it.isFinite() }) return
+        trace.add(at, SensorTrace.LINEAR, v[0], v[1], v[2])
         val accelerationG = sqrt(v.sumOf { it * it }) / 9.80665
         if (now - lastSampleAt >= 50) { samples.addLast(now to accelerationG); lastSampleAt = now }
         while (samples.isNotEmpty() && (now - samples.first().first > 15000 || samples.size > 300)) samples.removeFirst()
         val wasTracking = detector.tracking
         val lastWindow = detector.lastWindow
         // 화면 작업으로 센서 값이 몰려 와도 측정된 시각으로 판단한다.
-        val detected = detector.sample(measuredAtMs, v[0], v[1], v[2], highRisk = prefs.getString("highRiskTask", null) != null)
+        val lastImpact = detector.lastImpactAt
+        val highRisk = prefs.getString("highRiskTask", null) != null
+        val detected = detector.sample(at, v[0], v[1], v[2], highRisk = highRisk)
+        // 충격 관찰이 끝났다(감지 여부와 무관). 3G 넘는 충격에서만 생기므로 드물다.
+        val assessment = if (detector.lastImpactAt != lastImpact) FallAssessment.of(trace, detector.lastImpactAt, at) else null
+        if (assessment != null && TraceStore.enabled(this)) saveTrace(detected, highRisk, at, assessment)
         if (BuildConfig.DEBUG) {
             if (accelerationG >= 1.5 && now - lastPeakLogAt >= 300) { lastPeakLogAt = now; android.util.Log.d("SafetyMotion", "peak %.1fG".format(java.util.Locale.ROOT, accelerationG)) }
             if (!wasTracking && detector.tracking) android.util.Log.d("SafetyMotion", "impact %.1fG, watching %dms".format(java.util.Locale.ROOT, accelerationG, MotionDetector.WATCH_MS))
             if (detector.lastWindow != lastWindow) android.util.Log.d("SafetyMotion", detector.lastWindow.orEmpty())
+            if (assessment != null) android.util.Log.d("SafetyMotion", "v1 ${assessment.toJson()}")
         }
         if (!detected) return
         if (prefs.getString("pendingSignal", null) != null && prefs.getString("signalSession", null) == monitorSession &&
@@ -184,10 +218,13 @@ open class SafetyService : Service(), SensorEventListener {
         val detectedAt = Instant.now()
         val localId = UUID.randomUUID().toString()
         SafetyAlarm.start(this, voice = SafetySpeech.SELF_CHECK)
-        prefs.edit().putString("localAlert", localId).remove("localCallId").remove("signalFailed").apply()
+        // v1 판정은 이 폰에만 남긴다. 서버 요청 형식에 판정 칸이 생기기 전에는 보내지 않는다.
+        prefs.edit().putString("localAlert", localId).remove("localCallId").remove("signalFailed")
+            .putString("lastAssessment", assessment?.toJson()?.put("alert", localId)?.toString()).apply()
         if (prefs.getBoolean("previewMonitoring", false)) {
             prefs.edit().putLong("previewSignalAt", System.currentTimeMillis()).putString("previewSignalId", localId)
-                .putFloat("previewSignalPeak", detector.lastDetectedPeakG.toFloat()).putFloat("previewSignalDrop", altitudeDropMeters(pressure.toList(), now)?.toFloat() ?: 0f).apply()
+                .putFloat("previewSignalPeak", detector.lastDetectedPeakG.toFloat()).putFloat("previewSignalDrop", altitudeDropMeters(pressure.toList(), now)?.toFloat() ?: 0f)
+                .putString("previewSignalAssessment", assessment?.detail).apply()
             notifySelf(null, "움직임 변화가 감지되었습니다. 15초 안에 확인해 주세요. · 체험 모드", localId)
             scope.launch { delay(15000); if (prefs.getString("ackAlert", null) != localId) { notifySelf(null, "체험: 동료 확인 대기 단계입니다. 실제 알림은 전송하지 않습니다.", localId); SafetyAlarm.beacon(this@SafetyService, voice = SafetySpeech.CALLING) } }
             return
@@ -232,6 +269,15 @@ open class SafetyService : Service(), SensorEventListener {
         }
     }
 
+    /** 감지 시험 기록: 충격 10초 전부터 관찰이 끝난 지금까지. 파일 쓰기는 화면 스레드 밖에서 한다. */
+    private fun saveTrace(detected: Boolean, highRisk: Boolean, at: Long, assessment: FallAssessment) {
+        val impact = detector.lastImpactAt
+        val samples = trace.window(impact - 10_000, at)
+        val meta = linkedMapOf("detected" to detected.toString(), "highRisk" to highRisk.toString(), "proximityMaxCm" to (trace.proximityMaxCm?.toString() ?: ""),
+            "window" to detector.lastWindow.orEmpty(), "kind" to assessment.kind.name, "assessment" to assessment.toJson().toString(), "device" to Build.MODEL)
+        scope.launch { runCatching { TraceStore.save(this@SafetyService, TraceFile.encode(meta, samples, impact)) } }
+    }
+
     private fun lastLocation(): Map<String, Any>? {
         if (!hasLocationPermission()) return null
         return try {
@@ -250,7 +296,12 @@ open class SafetyService : Service(), SensorEventListener {
             .addAction(0, "상태 확인", open).addAction(0, "119 전화 화면", dial).setFullScreenIntent(open, true).setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM).setAutoCancel(true).build()) }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    /** 본인이 "괜찮아"라고 답하면 20초를 다 기다리지 않고 5초 뒤부터 다시 감지한다. 센서 값과 같은 화면 스레드에서 불린다. */
+    private val safeAnswer = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "safeAnswerAt") detector.answeredSafe() }
+
     override fun onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(safeAnswer)
+        if (screenWatched) runCatching { unregisterReceiver(screenReceiver) }
         if (::sensors.isInitialized) sensors.unregisterListener(this)
         locationListener?.let { listener -> runCatching { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(listener) } }
         // 감시를 끄면 마지막 위치가 다음 호출 선정에 쓰이지 않게 지운다. 실패해도 서버에서 15초 뒤 만료된다.

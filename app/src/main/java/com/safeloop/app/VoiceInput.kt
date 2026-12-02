@@ -30,7 +30,9 @@ import androidx.core.content.ContextCompat
  * 폰의 음성 인식으로 듣는다. 녹음을 저장하지 않고 글자만 넘겨받는다.
  * 인식 서비스나 권한이 없으면 아무 일도 하지 않으므로 화면과 버튼은 그대로 동작한다.
  */
-class VoiceListener(context: Context, private val continuous: Boolean, private val onPartial: (String) -> Unit, private val onDone: (String) -> Unit = {}, private val onHeard: (List<String>) -> Unit = {}, private val onSettled: (List<String>) -> Unit = {}, private val onGap: () -> Unit = {}) {
+class VoiceListener(context: Context, private val continuous: Boolean, private val onPartial: (String) -> Unit, private val onDone: (String) -> Unit = {}, private val onHeard: (List<String>) -> Unit = {}, private val onSettled: (List<String>) -> Unit = {}, private val onGap: () -> Unit = {},
+    /** true면 인터넷으로 소리를 보내지 않는 폰 안 인식기만 쓴다. 없으면 듣지 않는다. 작업 내용처럼 밖으로 나가면 안 되는 말에 쓴다. */
+    private val onDevice: Boolean = false) {
     private val app = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -45,11 +47,14 @@ class VoiceListener(context: Context, private val continuous: Boolean, private v
 
     fun start(delayMs: Long = 0) {
         log("start active=$active available=${available(app)} mic=${hasMicrophone(app)} delay=$delayMs")
-        if (active || !available(app) || !hasMicrophone(app)) return
+        if (active || !(if (onDevice) availableOnDevice(app) else available(app)) || !hasMicrophone(app)) return
         active = true
         heard = ""
         settledText = ""
-        recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(app).apply { setRecognitionListener(callback) } }.getOrNull()
+        recognizer = runCatching {
+            (if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(app) else SpeechRecognizer.createSpeechRecognizer(app))
+                .apply { setRecognitionListener(callback) }
+        }.getOrNull()
         if (recognizer == null) { active = false; return }
         handler.postDelayed(listen, delayMs)
     }
@@ -130,6 +135,8 @@ class VoiceListener(context: Context, private val continuous: Boolean, private v
     companion object {
         private val ANSWER_WORDS = listOf("괜찮아", "괜찮아요", "도와줘", "도와주세요", "살려주세요")
         fun available(context: Context) = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+        /** 인터넷 없이 폰 안에서 알아듣는 인식기가 있는가 (Android 12 이상 + 폰 안 언어 팩) */
+        fun availableOnDevice(context: Context) = Build.VERSION.SDK_INT >= 31 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
         fun hasMicrophone(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 }

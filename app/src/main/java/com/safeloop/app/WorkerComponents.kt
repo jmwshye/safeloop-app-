@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -115,6 +116,12 @@ private fun cardEdge(color:Color)=when(color){Color.White->Line;BrandSoft->Color
 @Composable fun GhostButton(text:String,onClick:()->Unit,enabled:Boolean=true,color:Color=Brand){TextButton(onClick,Modifier.fillMaxWidth().heightIn(min=48.dp),enabled=enabled){Text(text,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=color)}}
 // 맞물린 두 고리. 작업자와 동료가 서로를 잡고 있다는 뜻
 @Composable fun BrandRings(modifier:Modifier=Modifier,ringA:Color=Color(0xFFFFC20E),ringB:Color=Brand){Canvas(modifier){val r=size.height*.37f;val w=size.height*.13f;val y=size.height/2;drawCircle(ringA,r,Offset(size.width/2-r*.46f,y),style=Stroke(w));drawCircle(ringB,r,Offset(size.width/2+r*.46f,y),style=Stroke(w))}}
+/** 한 줄에 다 들어가지 않으면 잘린 글자 대신 아무것도 그리지 않는다. 큰 글자에서 상단 제목이 `안/전`처럼 잘리지 않게 한다. */
+fun Modifier.hideWhenClipped():Modifier=layout{measurable,constraints->
+ val placeable=measurable.measure(constraints.copy(minWidth=0,maxWidth=androidx.compose.ui.unit.Constraints.Infinity))
+ if(placeable.width<=constraints.maxWidth)layout(maxOf(placeable.width,constraints.minWidth),placeable.height){placeable.placeRelative(0,0)}
+ else layout(constraints.minWidth,0){}
+}
 @Composable fun BrandMark(size:Int=28){Box(Modifier.size(size.dp).background(Brand,RoundedCornerShape((size*.3f).dp)),contentAlignment=Alignment.Center){BrandRings(Modifier.size(width=(size*.86f).dp,height=(size*.62f).dp),ringB=Color.White)}}
 @Composable fun SLField(label:String,value:String,onValue:(String)->Unit,placeholder:String="",singleLine:Boolean=true,modifier:Modifier=Modifier){Column(verticalArrangement=Arrangement.spacedBy(6.dp),modifier=modifier){Text(label,fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);OutlinedTextField(value,onValue,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),placeholder={Text(placeholder,fontSize=17.sp,color=Color(0xFF667384))},singleLine=singleLine,minLines=if(singleLine)1 else 3,shape=RoundedCornerShape(12.dp),colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=Line,focusedBorderColor=Brand,unfocusedContainerColor=Color.White,focusedContainerColor=Color.White),textStyle=MaterialTheme.typography.bodyLarge.copy(fontSize=17.sp,color=Ink))}}
 @Composable fun ScreenHead(title:String,lead:String?=null){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,fontSize=25.sp,lineHeight=33.sp,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.6).sp);if(lead!=null)Text(lead,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
@@ -149,7 +156,18 @@ private fun cardEdge(color:Color)=when(color){Color.White->Line;BrandSoft->Color
  SLIcon("chevron",Modifier.size(17.dp),Muted)
 }}
 @Composable fun EmptyState(icon:String,title:String,detail:String){Column(Modifier.fillMaxWidth().padding(vertical=22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){Box(Modifier.size(48.dp).background(CanvasColor,CircleShape),contentAlignment=Alignment.Center){SLIcon(icon,tint=Muted)};Text(title,fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=21.sp,color=Muted)}}
-@Composable fun PhotoPreview(path:String,modifier:Modifier=Modifier){val bitmap=remember(path){BitmapFactory.decodeFile(path,BitmapFactory.Options().apply{inSampleSize=3})};if(bitmap!=null)Image(bitmap.asImageBitmap(),"촬영한 현장 주변 사진",modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp)),contentScale=ContentScale.Crop)}
+/** 사진 파일은 화면 스레드 밖에서 읽는다. 읽는 중이면 [PhotoLoading], 읽지 못하면 null이다. */
+object PhotoLoading
+@Composable fun rememberPhoto(path:String,sample:Int):Any?=produceState<Any?>(PhotoLoading,path,sample){
+ value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{BitmapFactory.decodeFile(path,BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()}.getOrNull()}
+}.value
+@Composable fun PhotoPreview(path:String,modifier:Modifier=Modifier){
+ val shape=modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))
+ when(val photo=rememberPhoto(path,3)){
+  is androidx.compose.ui.graphics.ImageBitmap->Image(photo,"촬영한 현장 주변 사진",shape,contentScale=ContentScale.Crop)
+  PhotoLoading->Box(shape.background(NeutralFill))
+ }
+}
 @Composable fun PhotoCapture(path:String?,title:String="현장 사진 촬영",hint:String="위험 위치와 주변이 잘 보이게 찍어 주세요.",onCapture:()->Unit){if(path!=null){PhotoPreview(reviewPathOf(path));NoteText("기록에 저장할 때 얼굴은 자동으로 가려요.");TextButton(onCapture,Modifier.fillMaxWidth()){SLIcon("camera",Modifier.size(16.dp));Spacer(Modifier.width(6.dp));Text("사진 다시 촬영",fontSize=14.sp)}}else Surface(Modifier.fillMaxWidth().height(160.dp).clickable(onClick=onCapture),color=CanvasColor,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Line)){
  Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Box(Modifier.size(44.dp).background(BrandSoft,CircleShape),contentAlignment=Alignment.Center){SLIcon("camera")};Spacer(Modifier.height(10.dp));Text(title,fontSize=15.sp,fontWeight=FontWeight.Bold,color=Brand);Spacer(Modifier.height(5.dp));Text(hint,fontSize=13.sp,color=Muted)}
 }}

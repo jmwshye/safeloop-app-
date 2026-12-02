@@ -50,7 +50,7 @@ import androidx.compose.ui.window.DialogProperties
  Surface(Modifier.fillMaxSize(),color=CanvasColor){Box(Modifier.fillMaxSize().safeDrawingPadding()){
   Scaffold(containerColor=CanvasColor,contentWindowInsets=WindowInsets(0,0,0,0),snackbarHost={SnackbarHost(snackbar)},topBar={
    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    BrandMark();Text("안전고리",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink)
+    BrandMark();Text("안전고리",Modifier.weight(1f).hideWhenClipped(),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink,maxLines=1,softWrap=false)
     if(state.preview)SLPill("체험 모드",amber=true)
     if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
@@ -59,7 +59,7 @@ import androidx.compose.ui.window.DialogProperties
    if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate)
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)
-   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
+   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
     SLIcon(destination.icon,tint=if(page==destination)Brand else Muted)
     Text(destination.label,fontSize=13.sp,fontWeight=if(page==destination)FontWeight.Bold else FontWeight.Medium,color=if(page==destination)Brand else Muted)
    }}}
@@ -69,7 +69,7 @@ import androidx.compose.ui.window.DialogProperties
    if(controller.busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Brand,trackColor=BrandSoft)
    key(page){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     when(page){
-     WorkerPage.TODAY->HomePage(state,controller.now,::open,::navigate,actions.monitor,actions.checkLocation,skippedTasks,{skippedShift=state.todayShift?.id},pinned=true)
+     WorkerPage.TODAY->HomePage(state,{controller.now},::open,::navigate,actions.monitor,actions.checkLocation,skippedTasks,{skippedShift=state.todayShift?.id},pinned=true,highRiskCheck=controller.highRiskCheckPending)
      WorkerPage.REPORT->ReportPage(state,controller.busy,actions,controller::submitRisk,::open,controller::loadMoreRisks)
      WorkerPage.RECORDS->RecordsPage(state,{sheet="export"},::open,controller::loadMonth,controller::loadDay,controller::loadMoreTimeline,recordTimeline)
      WorkerPage.SITE->SitePage(actions.siteScan,actions,state.preview,state.zone)
@@ -111,6 +111,9 @@ import androidx.compose.ui.window.DialogProperties
     if(risk!=null)RiskDetailSheet(risk,controller,actions) else SmallNote("신고 정보를 불러오고 있어요.")
    }
    activeSheet=="high-risk"->HighRiskSheet(state,controller.busy){controller.highRisk(it);sheet=null}
+   activeSheet=="task-voice"->TaskVoiceSheet(state,controller::keepTaskVoice){sheet=null}
+   activeSheet=="high-risk-check"->if(state.highRiskTask==null)SmallNote("고위험 작업이 이미 끝났어요.") else HighRiskCheckSheet(state,controller.busy){answer->controller.answerHighRiskCheck(answer);if(answer!=EndAnswer.UNKNOWN)sheet=null}
+   activeSheet=="task-voices"->{LaunchedEffect(Unit){controller.loadTaskVoices()};TaskVoiceListSheet(controller.taskVoices,{controller.playableTaskVoice(it)}){controller.feedback=it}}
    activeSheet=="carried"->{SmallNote("기기를 몸에 휴대하지 않으면 움직임 감지가 불가능해요.",amber=true);SLButton(if(state.carried)"기기를 휴대하지 않아요" else "지금 몸에 휴대하고 있어요",{controller.setCarried(!state.carried);sheet=null},enabled=!controller.busy)}
    activeSheet.startsWith("prompt:")->PromptSheet(state.prompts.firstOrNull{it.id==activeSheet.removePrefix("prompt:")},controller.busy){answer->controller.answerPrompt(activeSheet.removePrefix("prompt:"),answer);sheet=null}
    activeSheet=="notifications"->{Row(verticalAlignment=Alignment.CenterVertically){Text("긴급 안전 확인",Modifier.weight(1f));Switch(state.emergencyPush,{controller.notificationPreferences(it,state.sitePush)},enabled=!controller.busy)};Row(verticalAlignment=Alignment.CenterVertically){Text("현장 점검·조치 알림",Modifier.weight(1f));Switch(state.sitePush,{controller.notificationPreferences(state.emergencyPush,it)},enabled=!controller.busy)};VoiceSetting();SituationSetting();SLButton("휴대폰 알림 권한 설정",actions.notificationSettings,secondary=true)}
@@ -120,6 +123,7 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="privacy"->PrivacySheet(state.preview)
    activeSheet=="temperature"->TemperatureSheet(safetyTemperature(state.work,state.events),state.preview)
    activeSheet=="guide"->GuideSheet()
+   activeSheet=="traces"->TraceSheet{controller.feedback=it}
    activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록이 초기화됩니다. 실제 서버 기록에는 영향을 주지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();sheet=null})}
    activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 모드로 전환",{controller.usePreview();sheet=null})}
   }
@@ -135,7 +139,7 @@ private fun sheetTitle(route:String)=when{
  route.startsWith("risk:")->"위험 신고 상세"
  route.startsWith("prompt:")->"작업 중 확인"
  route.startsWith("event:")->"원본 기록과 정정"
- else->mapOf("attendance" to "오늘의 출근","checkout" to "퇴근","checklist" to "작업 전 확인","peer" to "작업 전 확인","profile" to "내 작업 정보","connect" to "실제 현장 연결","site" to "나의 현장","requests" to "안전 확인 알림","privacy" to "기록과 개인정보","temperature" to "나의 안전 온도","guide" to "안전 감지 이용 안내","reset" to "체험 기록 초기화","disconnect" to "현장 연결 종료","high-risk" to "고위험 작업","carried" to "기기 휴대 상태","notifications" to "알림 설정","export" to "기록 내보내기","corrections" to "정정 요청")[route]?:"안전고리"
+ else->mapOf("attendance" to "오늘의 출근","checkout" to "퇴근","checklist" to "작업 전 확인","peer" to "작업 전 확인","profile" to "내 작업 정보","connect" to "실제 현장 연결","site" to "나의 현장","requests" to "안전 확인 알림","privacy" to "기록과 개인정보","temperature" to "나의 안전 온도","guide" to "안전 감지 이용 안내","traces" to "감지 시험 기록","reset" to "체험 기록 초기화","disconnect" to "현장 연결 종료","high-risk" to "고위험 작업","task-voice" to "지금 하는 작업 말하기","high-risk-check" to "고위험 작업 확인","task-voices" to "내 작업 음성 기록","carried" to "기기 휴대 상태","notifications" to "알림 설정","export" to "기록 내보내기","corrections" to "정정 요청")[route]?:"안전고리"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
