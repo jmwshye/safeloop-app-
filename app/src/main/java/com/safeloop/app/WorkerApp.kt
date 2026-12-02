@@ -59,7 +59,7 @@ import androidx.compose.ui.window.DialogProperties
    if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate)
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)
-   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
+   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
     SLIcon(destination.icon,tint=if(page==destination)Brand else Muted)
     Text(destination.label,fontSize=13.sp,fontWeight=if(page==destination)FontWeight.Bold else FontWeight.Medium,color=if(page==destination)Brand else Muted)
    }}}

@@ -118,7 +118,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   state=state.copy(beforeLocation=status)
  }
  fun checkIn(location:Map<String,Any?>?=null)=action {
-  if(state.preview){update(state.attend().copy(prompts=scheduledPrompts(now)));event("출근 기록",state.zone)}
+  if(state.preview){update(state.attend().copy(prompts=if(Features.BREAK_CHECK_INS)scheduledPrompts(now) else emptyList()));event("출근 기록",state.zone)}
   else{repository.request("POST","/attendances",mapOf("siteId" to repository.siteId,"location" to location));changed()}
   feedback=if(location==null&&!state.preview)"출근을 저장했어요. 위치는 미확인으로 표시됩니다." else "출근을 저장했어요."
  }
@@ -181,6 +181,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  }
  /** 고위험 작업을 시작하고 정해진 시간이 지나면 "끝나셨나요?"를 한 번 띄우고 알림을 보낸다. 1초마다 부른다. */
  private fun checkHighRisk(){
+  if(!Features.TASK_VOICE)return
   val due=highRiskCheckDue(state.highRiskStartedAt,monitoringPrefs.getLong("highRiskAnswerAt",0L).takeIf{it>0})
   val open=due!=null&&state.highRiskTask!=null&&state.currentShift!=null&&now>=due
   if(open!=highRiskCheckPending)highRiskCheckPending=open
@@ -473,7 +474,7 @@ private fun Map<String,Any?>.text(key:String)=this[key]?.toString().orEmpty()
 private fun Map<String,Any?>.nullText(key:String)=this[key]?.toString()?.takeIf{it.isNotBlank()}
 private fun Map<String,Any?>.number(key:String)=this[key] as? Number
 /**
- * 감시 서비스는 ackAlert가 없으면 15초 뒤 사이렌·손전등을 켠다. 본인이 답한 신호를 돌려준다.
+ * 감시 서비스는 ackAlert가 없으면 15초 뒤 찾기 신호를 켠다(사이렌·손전등은 Features.FINDING_BEACON으로 꺼 두고 안내 음성만 낸다). 본인이 답한 신호를 돌려준다.
  * 체험 모드의 센서 신호는 서버를 거치지 않아 신호 id가 곧 호출 id다. 도움 요청은 앱이 직접 사이렌을 켜므로 서비스가 다시 켜지 않게 한다.
  * 서버 모드의 도움 요청은 서비스가 괜찮다는 응답으로 보내므로 표시하지 않는다.
  */
