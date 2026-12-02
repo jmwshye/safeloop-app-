@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -89,7 +90,7 @@ fun IncidentDirections(call: WorkerCall, preview: Boolean, locate: ((Location?) 
     val reliable = Direction.directionReliable(meters, accuracy)
     val rel = heading?.let { Direction.relative(bearing, it) }
 
-    DirectionBoard(call.id, heading, bearing, meters, here.takeIf { it.hasAccuracy() }?.accuracy, call.accuracy?.toFloat())
+    DirectionBoard(call.id, heading, here, target, here.takeIf { it.hasAccuracy() }?.accuracy, call.accuracy?.toFloat())
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(Direction.distanceText(meters, accuracy), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
         Text(when {
@@ -102,39 +103,45 @@ fun IncidentDirections(call: WorkerCall, preview: Boolean, locate: ((Location?) 
 }
 
 /**
- * 지도처럼 위쪽이 북쪽으로 고정된 판. 동료(빨강)는 가운데에 고정되고, 내 점(파랑)이 걸은 만큼 움직인다.
- * 내 점에 붙은 하늘색 부채꼴이 폰이 가리키는 방향으로 돈다. 가까워지면 내 점이 빨강 쪽으로 다가간다.
+ * 부지 그림. 위쪽이 북쪽으로 고정되고, 틀(부지)도 움직이지 않는다. 동료(빨강)는 사고가 난 자리에 찍히고,
+ * 나(파랑)는 걸은 만큼 움직여 빨강에 다가간다. 파랑에 붙은 하늘색 부채꼴이 폰이 가리키는 방향으로 돈다.
+ * 부지 테두리 자료가 아직 서버에 없어서, 지금은 처음 두 점을 담는 틀을 부지 대신 쓴다.
  */
 @Composable
-private fun DirectionBoard(callId: String, heading: Float?, bearing: Float, meters: Float, myAccuracy: Float?, targetAccuracy: Float?) {
-    // 동료에서 본 내 위치(m). 동쪽 +x, 북쪽 +y
-    val back = Math.toRadians(((bearing + 180) % 360).toDouble())
-    val east by animateFloatAsState((meters * sin(back)).toFloat(), tween(1_500), label = "east")
-    val north by animateFloatAsState((meters * cos(back)).toFloat(), tween(1_500), label = "north")
-    // 판 가장자리까지의 거리(m). 처음 거리로 정하고, 내가 판 밖으로 나갈 때만 넓힌다. 그래야 다가가는 것이 보인다.
-    var span by remember(callId) { mutableFloatStateOf(0f) }
-    LaunchedEffect(meters) { if (span == 0f || meters > span * .85f) span = maxOf(meters * 1.35f, 30f) }
+private fun DirectionBoard(callId: String, heading: Float?, here: Location, target: Pair<Double, Double>, myAccuracy: Float?, targetAccuracy: Float?) {
+    var frame by remember(callId, target) { mutableStateOf<Direction.Frame?>(null) }
+    // 틀은 처음 한 번 정한다. 내가 틀 밖으로 나갈 때만 두 점을 다시 담도록 넓힌다.
+    LaunchedEffect(here.latitude, here.longitude, target) {
+        val now = frame
+        if (now == null || !now.holds(here.latitude, here.longitude)) frame = Direction.frameFor(listOf(target, here.latitude to here.longitude))
+    }
+    val f = frame ?: return
+    val (targetE, targetN) = f.local(target.first, target.second)
+    val (hereE, hereN) = f.local(here.latitude, here.longitude)
+    val east by animateFloatAsState(hereE.toFloat(), tween(1_500), label = "east")
+    val north by animateFloatAsState(hereN.toFloat(), tween(1_500), label = "north")
+    val span = f.halfSpanM.toFloat()
     // 나침반 값은 이미 부드럽게 했다. 여기서 다시 애니메이션하면 359°→1°에서 한 바퀴 돈다.
     val cone = heading ?: 0f
-    BoxWithConstraints(Modifier.fillMaxWidth().height(300.dp).background(MapGround, RoundedCornerShape(14.dp)).border(1.dp, Line, RoundedCornerShape(14.dp))) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
-        val half = with(density) { (minOf(maxWidth, maxHeight) / 2 - 24.dp).toPx() }
+        val half = with(density) { (minOf(maxWidth, BoardHeight) / 2 - 24.dp).toPx() }
         val px = if (span > 0f) half / span else 1f
         // 격자: 판 크기에 맞는 보기 좋은 간격(5·10·20·50·100·200m)
         val step = listOf(5f, 10f, 20f, 50f, 100f, 200f).first { it * px >= with(density) { 48.dp.toPx() } || it == 200f }
+        Column {
+        Box(Modifier.fillMaxWidth().height(BoardHeight).clip(RoundedCornerShape(14.dp)).background(MapGround, RoundedCornerShape(14.dp)).border(1.dp, Line, RoundedCornerShape(14.dp))) {
         Canvas(Modifier.fillMaxSize()) {
             if (span <= 0f) return@Canvas
+            // 격자는 부지 틀에 붙어 있다(틀 가운데 기준).
             var g = center.x % (step * px); while (g < size.width) { drawLine(GridLine, Offset(g, 0f), Offset(g, size.height), 1f); g += step * px }
             g = center.y % (step * px); while (g < size.height) { drawLine(GridLine, Offset(0f, g), Offset(size.width, g), 1f); g += step * px }
-            // 축척 막대
-            val barY = size.height - 16.dp.toPx(); val barX = 16.dp.toPx()
-            drawLine(Muted, Offset(barX, barY), Offset(barX + step * px, barY), 2.dp.toPx())
-            val target = center
+            val target = Offset(center.x + targetE.toFloat() * px, center.y - targetN.toFloat() * px)
             val me = Offset(center.x + east * px, center.y - north * px)
             targetAccuracy?.let { drawCircle(Danger.copy(alpha = .10f), (it * px).coerceIn(14.dp.toPx(), size.minDimension / 2), target) }
             myAccuracy?.let { drawCircle(Brand.copy(alpha = .10f), (it * px).coerceIn(14.dp.toPx(), size.minDimension / 2), me) }
             drawLine(Muted, me, target, 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
-            // 동료: 가운데 고정
+            // 동료: 사고가 난 자리
             drawCircle(Color.White, 11.dp.toPx(), target)
             drawCircle(Danger, 8.dp.toPx(), target)
             // 내가 보는 방향: 하늘색 부채꼴(내비 앱처럼 점에 붙어 돈다)
@@ -147,10 +154,17 @@ private fun DirectionBoard(callId: String, heading: Float?, bearing: Float, mete
             drawCircle(Brand, 7.dp.toPx(), me)
         }
         Text("N ↑", Modifier.align(Alignment.TopEnd).padding(10.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Muted)
-        Text("${step.toInt()}m", Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 20.dp), fontSize = 12.sp, color = Muted)
+        }
+        // 축척은 판 밖에 둔다. 판 안에 두면 점이 모서리에 올 때 가린다.
+        Row(Modifier.padding(top = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(with(density) { (step * px).toDp() }).height(2.dp).background(Muted))
+            Text("  격자 한 칸 ${step.toInt()}m", fontSize = 12.sp, color = Muted)
+        }
+        }
     }
 }
 
+private val BoardHeight = 300.dp
 private val MapGround = Color(0xFFF1F3F5)
 private val GridLine = Color(0xFFE1E5EA)
 private val Sky = Color(0xFF4FA3F7)

@@ -41,6 +41,26 @@ class DirectionTest {
         assertTrue(Direction.directionReliable(Direction.previewMeters(40f).toFloat(), 40f))
     }
 
+    @Test fun frameHoldsBothPointsAndKeepsTargetWhereItHappened() {
+        val target = 37.5665 to 126.9780
+        val me = Direction.offset(target.first, target.second, 225.0, 80.0) // 동료에서 남서쪽 80m
+        val frame = Direction.frameFor(listOf(target, me))
+        assertTrue(frame.holds(target.first, target.second))
+        assertTrue(frame.holds(me.first, me.second))
+        // 빨강은 틀 가운데가 아니라 북동쪽에 있다.
+        val (e, n) = frame.local(target.first, target.second)
+        assertTrue(e > 10 && n > 10)
+        // 걸어서 동료 쪽으로 가도 틀은 그대로이고, 내 점만 다가간다.
+        val closer = Direction.offset(target.first, target.second, 225.0, 20.0)
+        assertTrue(frame.holds(closer.first, closer.second))
+        val (ce, cn) = frame.local(closer.first, closer.second)
+        assertEquals(20.0, Math.hypot(e - ce, n - cn), 0.5)
+    }
+
+    @Test fun frameHasMinimumSize() {
+        assertEquals(30.0, Direction.frameFor(listOf(37.5 to 127.0)).halfSpanM, 0.0)
+    }
+
     @Test fun smoothingCrossesNorthTheShortWay() {
         val s = Direction.smooth(350f, 10f, keep = 0.5f)
         assertEquals(0f, if (s > 180) s - 360 else s, 0.01f)
