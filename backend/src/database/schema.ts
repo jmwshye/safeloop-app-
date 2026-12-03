@@ -5,6 +5,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -173,6 +174,12 @@ export const shiftDevices = pgTable(
     state: text('state', { enum: ['carried', 'not_carried'] }).notNull(),
     observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    location: jsonb('location').$type<{
+      latitude: number;
+      longitude: number;
+      accuracyMeters: number;
+      capturedAt: string;
+    }>(),
   },
   (t) => [
     check('shift_devices_state', sql`${t.state} IN ('carried','not_carried')`),

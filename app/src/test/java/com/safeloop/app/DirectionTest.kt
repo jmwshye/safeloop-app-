@@ -17,12 +17,42 @@ class DirectionTest {
         assertEquals("뒤쪽이에요", Direction.turnText(170f))
     }
 
-    @Test fun distanceIsRoundedAndHonestAboutError() {
-        assertEquals("약 25m", Direction.distanceText(23.4f, 8f))
-        assertEquals("약 5m", Direction.distanceText(1.2f, null))
-        assertEquals("약 130m", Direction.distanceText(127f, 10f))
-        assertEquals("가까이 있어요", Direction.distanceText(12f, 20f))
-        assertFalse(Direction.directionReliable(12f, 20f))
+    @Test fun displayedDistanceIsRounded() {
+        assertEquals("약 25m", Direction.distanceText(23.4f))
+        assertEquals("약 5m", Direction.distanceText(1.2f))
+        assertEquals("약 130m", Direction.distanceText(127f))
+    }
+
+    @Test fun guidanceRequiresTwoValidAccuraciesAndEnoughSeparation() {
+        assertEquals(20f, Direction.combinedAccuracy(8f, 12f)!!, 0f)
+        assertNull(Direction.combinedAccuracy(null, 5f))
+        assertNull(Direction.combinedAccuracy(5f, null))
+        assertNull(Direction.combinedAccuracy(-1f, 5f))
+        assertNull(Direction.combinedAccuracy(5f, Float.NaN))
+        assertTrue(Direction.directionReliable(100f, 60f))
+        assertFalse(Direction.directionReliable(99.99f, 60f))
+        assertFalse(Direction.directionReliable(200f, 60.01f))
+        assertFalse(Direction.directionReliable(0f, 0f))
+        assertFalse(Direction.directionReliable(100f, null))
+        assertFalse(Direction.directionReliable(100f, Float.POSITIVE_INFINITY))
+    }
+
+    @Test fun distanceCanBeShownWithoutDirection() {
+        assertTrue(Direction.distanceReliable(70f, 55f))
+        assertFalse(Direction.directionReliable(70f, 55f))
+        assertTrue(Direction.distanceReliable(120f, 100f))
+        assertFalse(Direction.directionReliable(120f, 100f))
+        assertFalse(Direction.distanceReliable(120f, 100.01f))
+        assertFalse(Direction.distanceReliable(120f, null))
+        assertFalse(Direction.distanceReliable(0f, 1f))
+        assertFalse(Direction.distanceReliable(Float.NaN, 1f))
+    }
+
+    @Test fun acceptedResponderCanReadDistanceAndTurnTowardTheIncident() {
+        val accuracy = Direction.combinedAccuracy(4f, 5f)
+        assertTrue(Direction.directionReliable(30f, accuracy))
+        assertEquals("약 30m", Direction.distanceText(30f))
+        assertEquals("오른쪽으로 약 90°", Direction.turnText(Direction.relative(180f, 90f)))
     }
 
     @Test fun offsetPlacesPreviewTargetAtGivenDistanceAndBearing() {
@@ -36,9 +66,9 @@ class DirectionTest {
 
     @Test fun previewTargetStaysBeyondLocationError() {
         assertEquals(25.0, Direction.previewMeters(null), 0.0)
-        assertEquals(80.0, Direction.previewMeters(40f), 0.0)
+        assertEquals(60.0, Direction.previewMeters(20f), 0.0)
         assertEquals(150.0, Direction.previewMeters(500f), 0.0)
-        assertTrue(Direction.directionReliable(Direction.previewMeters(40f).toFloat(), 40f))
+        assertTrue(Direction.directionReliable(Direction.previewMeters(20f).toFloat(), 20f))
     }
 
     @Test fun frameHoldsBothPointsAndKeepsTargetWhereItHappened() {

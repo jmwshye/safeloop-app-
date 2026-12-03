@@ -4,8 +4,10 @@ import android.Manifest
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.hardware.*
 import android.location.LocationManager
+import android.location.LocationListener
 import android.os.*
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationCompat
@@ -34,6 +36,7 @@ class SafetyService : Service(), SensorEventListener {
     /** 충격 앞뒤를 다시 보기 위한 센서 값. v1 판정과 감지 시험 기록에 쓴다. */
     private val trace = SensorTrace()
     private var screenWatched = false
+    private var locationListener: LocationListener? = null
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             trace.add(SystemClock.elapsedRealtime(), SensorTrace.SCREEN, if (intent.action == Intent.ACTION_SCREEN_ON) 1.0 else 0.0)
@@ -48,11 +51,25 @@ class SafetyService : Service(), SensorEventListener {
         nm.createNotificationChannel(NotificationChannel("alerts", "안전 확인 요청", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) })
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 2, Intent(this, SafetyService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
+        val preview = prefs.getBoolean("previewMonitoring", false)
+        val canShare = !preview && hasLocationPermission()
         val notification = NotificationCompat.Builder(this, "monitor").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("안전고리 · 움직임 감시 중").setContentText("휴대폰을 몸에 휴대하세요.")
+            .setContentTitle("안전고리 · 움직임 감시 중")
+            .setContentText(if (canShare) "동료 호출을 위해 근무 중 최근 위치를 사용해요." else "휴대폰을 몸에 휴대하세요.")
             .setOngoing(true).setContentIntent(open).addAction(0, "감시 종료", stop).build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(101, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(101, notification)
+        var shareLocation = false
+        if (Build.VERSION.SDK_INT >= 29) {
+            val motionType = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+            if (canShare) {
+                shareLocation = runCatching {
+                    startForeground(101, notification, motionType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                }.isSuccess
+            }
+            if (!shareLocation) startForeground(101, notification, motionType)
+        } else {
+            startForeground(101, notification)
+            shareLocation = canShare
+        }
         val repo = Repository(this)
         monitorSession = repo.sessionId
         monitorSite = repo.siteId
@@ -77,10 +94,27 @@ class SafetyService : Service(), SensorEventListener {
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeLoop:MotionMonitoring").apply { acquire() }
         prefs.edit().putBoolean("monitoring", true).apply()
         prefs.registerOnSharedPreferenceChangeListener(safeAnswer)
-        if (!prefs.getBoolean("previewMonitoring", false)) scope.launch { heartbeat() }
+        if (!preview) {
+            if (shareLocation) requestLocationUpdates()
+            scope.launch { heartbeat(shareLocation) }
+        }
     }
 
-    private suspend fun heartbeat() {
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestLocationUpdates() {
+        val manager = getSystemService(LocationManager::class.java)
+        // The location manager caches these measurements for the heartbeat and incident report.
+        val listener = LocationListener { }
+        locationListener = listener
+        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            runCatching { manager.requestLocationUpdates(provider, 10_000L, 0f, listener, Looper.getMainLooper()) }
+        }
+    }
+
+    private suspend fun heartbeat(shareLocation: Boolean) {
         val repo = Repository(this)
         while (scope.isActive) {
             if (repo.sessionId != monitorSession || repo.siteId != monitorSite) { stopSelf(); return }
@@ -90,7 +124,10 @@ class SafetyService : Service(), SensorEventListener {
                 val id = attendance["id"] as String
                 val observed = prefs.getString("deviceState", null)
                 if (id == prefs.getString("attendanceId", null) && observed in setOf("carried", "not_carried")) {
-                    repo.request("PUT", "/attendances/$id/device-status", mapOf("state" to observed, "observedAt" to Instant.now().toString()))
+                    val body = mutableMapOf<String, Any?>("state" to observed)
+                    if (shareLocation && observed == "carried") body["location"] = lastLocation(30_000)
+                    body["observedAt"] = Instant.now().toString()
+                    repo.request("PUT", "/attendances/$id/device-status", body)
                 }
             } catch (error: ApiException) {
                 if (error.status == 401 || error.status == 403 || error.code == "SHIFT_NOT_ACTIVE") { stopSelf(); return }
@@ -170,7 +207,7 @@ class SafetyService : Service(), SensorEventListener {
         val body = mutableMapOf<String, Any?>("siteId" to monitorSite, "requestId" to requestId, "source" to "abnormal_movement", "detectedAt" to detectedAt.toString(), "sensorWindow" to window)
         prefs.getString("attendanceId", null)?.let { body["attendanceId"] = it }
         peakG?.let { body["peakG"] = it }
-        lastLocation()?.let { body["location"] = it }
+        lastLocation(120_000, detectedAt.toEpochMilli())?.let { body["location"] = it }
         prefs.edit().putString("pendingSignal", org.json.JSONObject(body).toString()).putString("signalSession", monitorSession)
             .putString("signalSite", monitorSite).putString("signalAttendance",body["attendanceId"] as? String)
             .putLong("signalAt", detectedAt.toEpochMilli()).commit()
@@ -207,13 +244,19 @@ class SafetyService : Service(), SensorEventListener {
         scope.launch { runCatching { TraceStore.save(this@SafetyService, TraceFile.encode(meta, samples, impact)) } }
     }
 
-    private fun lastLocation(): Map<String, Any>? {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+    private fun lastLocation(maxAgeMs: Long, atMs: Long = System.currentTimeMillis()): Map<String, Any>? {
+        if (!hasLocationPermission()) return null
         return try {
-            val manager = getSystemService(LOCATION_SERVICE) as LocationManager
-            val location = manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..120_000_000_000L }.maxByOrNull { it.elapsedRealtimeNanos } ?: return null
-            if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 0f..100000f || !location.latitude.isFinite() || !location.longitude.isFinite() || location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) null
-            else mapOf("latitude" to location.latitude, "longitude" to location.longitude, "accuracyMeters" to location.accuracy.toDouble())
+            val manager = getSystemService(LocationManager::class.java)
+            val elapsedNow = SystemClock.elapsedRealtimeNanos()
+            val wallNow = System.currentTimeMillis()
+            val fix = manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }
+                .filter { it.hasAccuracy() && it.accuracy in 0f..100_000f && it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
+                .map { it to wallNow - (elapsedNow - it.elapsedRealtimeNanos) / 1_000_000 }
+                .filter { (_, capturedAt) -> atMs - capturedAt in 0..maxAgeMs }
+                .minWithOrNull(compareBy({ it.first.accuracy + (atMs - it.second) / 1000.0 }, { -it.second })) ?: return null
+            mapOf("latitude" to fix.first.latitude, "longitude" to fix.first.longitude,
+                "accuracyMeters" to fix.first.accuracy.toDouble(), "capturedAt" to Instant.ofEpochMilli(fix.second).toString())
         } catch (_: SecurityException) { null }
     }
     private fun notifySelf(call: String?, body: String, localId: String? = null) {
@@ -233,6 +276,7 @@ class SafetyService : Service(), SensorEventListener {
         prefs.unregisterOnSharedPreferenceChangeListener(safeAnswer)
         if (screenWatched) runCatching { unregisterReceiver(screenReceiver) }
         if (::sensors.isInitialized) sensors.unregisterListener(this)
+        locationListener?.let { runCatching { getSystemService(LocationManager::class.java).removeUpdates(it) } }
         wakeLock?.let { if (it.isHeld) it.release() }
         prefs.edit().putBoolean("monitoring", false).apply()
         scope.cancel(); super.onDestroy()

@@ -41,6 +41,7 @@ export const replySchema = z.strictObject({
 export const deviceSchema = z.strictObject({
   state: z.enum(['carried', 'not_carried']),
   observedAt: z.iso.datetime({ offset: true }),
+  location: locationSchema.nullish(),
 });
 export type DeviceInput = z.infer<typeof deviceSchema>;
 export const emptySchema = z.strictObject({});
