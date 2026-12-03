@@ -22,7 +22,7 @@
 | 영역 | 위치 |
 | --- | --- |
 | 최신 앱·서버·문서 | `origin/feat/app-demo-integration` (PR #19, 기존 PR 전체 통합) |
-| 관리자 웹 | 별도 저장소 `jmwshye/safeloop` (Firebase 연결 상태) |
+| 관리자 웹 | `admin-web/` (PR #26, NestJS 연결). 기존 Firebase 웹은 별도 저장소 `jmwshye/safeloop` |
 
 앱 화면 기준은 `docs/wireframe.md`와 캔버스다. 서버는 NestJS(`backend/`)로 통일하고 Firebase는 푸시(FCM)에만 쓴다(2026-11-02 확정).
 
