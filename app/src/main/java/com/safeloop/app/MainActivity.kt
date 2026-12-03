@@ -146,7 +146,8 @@ class MainActivity:ComponentActivity(){
   }catch(e:Exception){captures.cancel();controller.feedback="카메라를 열 수 없어요. 기기 카메라 설정을 확인해 주세요."}
  }
  private fun requestLocation(purpose:LocationPurpose){
-  if(controller.state.preview){if(purpose==LocationPurpose.CHECK_IN)controller.checkIn();return}
+  // 체험 모드는 위치를 쓰지 않는다. 동료 방향 화면(3-5)만 예외로 이 폰 안에서 내 위치를 읽는다. 서버로 보내지 않는다.
+  if(controller.state.preview&&purpose!=LocationPurpose.RESPONDER){if(purpose==LocationPurpose.CHECK_IN)controller.checkIn();return}
   if(locationRequest!=null){controller.feedback="위치 확인 중이에요.";return}
   locationRequest=LocationRequest(purpose,controller.captureScope)
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED &&
