@@ -1,0 +1,134 @@
+import { KIND_LABEL } from '../data/demo';
+import { elapsed, hhmm, longDate, RISK_CATEGORY_LABEL, STATUS_LABEL } from '../format';
+import type { SitePlan, SiteSnapshot } from '../types';
+import { kstDate, zoneBoard } from '../zoneBoard';
+import { Badge, Basis, Card, Empty, PageHead, Stat } from '../components/ui';
+import { CallSteps } from './CallDetail';
+import type { Route } from '../App';
+
+export function Dashboard({ s, plan, now, go }: { s: SiteSnapshot; plan: SitePlan; now: number; go: (r: Route) => void }) {
+  const active = s.incidents.filter((i) => i.status !== 'closed');
+  const today = s.incidents.filter((i) => i.source === 'abnormal_movement' && kstDate(i.detectedAt) === s.workDate);
+  const working = s.workers.filter((w) => w.checkedInAt && !w.checkedOutAt).length;
+  const rows = zoneBoard(plan, s.workers, s.incidents, s.risks, s.workDate);
+  const openRisks = s.risks.filter((r) => r.status === 'open').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const c = s.counts;
+
+  return (
+    <>
+      <PageHead eyebrow={longDate(now)} title="현장 대시보드" desc={`${s.site.name} · 현장 코드 ${s.site.code}`} />
+
+      {active.map((i) => (
+        <button key={i.id} className="alert-call" onClick={() => go({ page: 'call', id: i.id })}>
+          <div className="alert-top">
+            <span className="pulse" />
+            <b>{STATUS_LABEL[i.status]}</b>
+            <span>
+              {i.worker.name} · {i.zone ?? '구역 미확인'}
+            </span>
+            <span className="alert-time">{elapsed(i.detectedAt, now)} 경과</span>
+            {i.assessment && (
+              <span className="alert-kind">
+                <Basis kind="system" /> {KIND_LABEL[i.assessment.kind]}
+              </span>
+            )}
+            <span className="alert-go">상세 보기 →</span>
+          </div>
+          <CallSteps i={i} now={now} />
+        </button>
+      ))}
+
+      <div className="stats">
+        <Stat label="지금 현장에" value={working} unit={`명 / 등록 ${c.members}명`} foot={`오늘 출근 ${c.attended}명`} meter={c.members ? working / c.members : 0} />
+        <Stat
+          label="동료 교차 확인"
+          value={c.photoConfirmed}
+          unit={`명 사진 · ${c.crossChecked - c.photoConfirmed}명 말로`}
+          foot={c.attended - c.crossChecked > 0 ? `${c.attended - c.crossChecked}명 아직 확인 전` : '출근자 모두 확인'}
+          meter={c.attended ? c.crossChecked / c.attended : 0}
+          tone="ok"
+        />
+        <Stat label="미조치 위험" value={c.openRisks} unit="건" foot={openRisks[0] ? `가장 오래된 것 ${elapsed(openRisks[0].createdAt, now)}` : '없음'} tone={c.openRisks ? 'warn' : 'neutral'} />
+        <Stat
+          label="오늘 충격 감지"
+          value={today.length}
+          unit="건"
+          foot={active.length ? `${active.length}건 진행 중` : `호출까지 간 것 ${today.filter((i) => i.recipients.length).length}건`}
+          tone={active.length ? 'danger' : 'neutral'}
+        />
+      </div>
+
+      <div className="grid-main">
+        <Card title="동(구역)별 지금" sub="이름 없이 숫자만" action={<button className="btn-ghost" onClick={() => go({ page: 'zones' })}>현황판 →</button>}>
+          {rows.length === 0 ? (
+            <Empty>
+              동 경계가 아직 없어요.{' '}
+              <button className="link" onClick={() => go({ page: 'plan' })}>
+                현장 경계에서 그리기
+              </button>
+            </Empty>
+          ) : (
+            <div className="table-wrap"><table className="table compact">
+              <thead>
+                <tr>
+                  <th>동</th>
+                  <th className="num">출근</th>
+                  <th className="num">충격 감지</th>
+                  <th className="num">호출 중</th>
+                  <th className="num">미조치 위험</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.name} className={r.activeCalls ? 'row-alert' : ''}>
+                    <td>{r.name}</td>
+                    <td className="num">{r.attendedNow}</td>
+                    <td className="num">{r.impactTotal || <span className="muted">0</span>}</td>
+                    <td className="num">{r.activeCalls ? <Badge tone="danger">{r.activeCalls}</Badge> : <span className="muted">0</span>}</td>
+                    <td className="num">{r.openRisks ? <Badge tone="warn">{r.openRisks}</Badge> : <span className="muted">0</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+        </Card>
+
+        <Card title="오래 기다린 위험" sub="신고된 지 오래된 것부터" action={<button className="btn-ghost" onClick={() => go({ page: 'risks' })}>전체 →</button>}>
+          {openRisks.length === 0 ? (
+            <Empty>미조치 위험이 없어요.</Empty>
+          ) : (
+            <ul className="risk-list">
+              {openRisks.slice(0, 4).map((r) => (
+                <li key={r.id}>
+                  <div>
+                    <b>{r.title}</b>
+                    <span className="muted">
+                      {r.zone} · {RISK_CATEGORY_LABEL[r.category]}
+                      {r.anonymous ? ' · 익명 신고' : ''}
+                    </span>
+                  </div>
+                  <span className={`age${now - new Date(r.createdAt).getTime() > 2 * 3600_000 ? ' age-old' : ''}`}>{elapsed(r.createdAt, now)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card title="오늘 기록" sub="원본은 고치지 않고 정정만 더합니다" action={<button className="btn-ghost" onClick={() => go({ page: 'timeline' })}>타임라인 →</button>} className="span-2">
+          <ul className="tl">
+            {s.timeline.slice(0, 7).map((e) => (
+              <li key={e.id} className={`tl-${e.kind}`}>
+                <span className="tl-time">{hhmm(e.at)}</span>
+                <span className="tl-dot" />
+                <div>
+                  <b>{e.title}</b> <Basis kind={e.basis} />
+                  <div className="muted">{e.detail}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+    </>
+  );
+}
