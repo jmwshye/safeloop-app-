@@ -48,6 +48,16 @@ class DirectionTest {
         assertFalse(Direction.distanceReliable(Float.NaN, 1f))
     }
 
+    @Test fun proximityCueGetsLouderAndLevelsOffWithinLocationError() {
+        val distant = Direction.proximityVolume(100f, 3f)
+        val approaching = Direction.proximityVolume(30f, 3f)
+        val nearby = Direction.proximityVolume(5f, 3f)
+        assertTrue(distant < approaching && approaching < nearby)
+        assertEquals(0.12f, distant, 0.001f)
+        assertEquals(0.75f, nearby, 0.001f)
+        assertEquals(approaching, Direction.proximityVolume(5f, 30f), 0.001f)
+    }
+
     @Test fun acceptedResponderCanReadDistanceAndTurnTowardTheIncident() {
         val accuracy = Direction.combinedAccuracy(4f, 5f)
         assertTrue(Direction.directionReliable(30f, accuracy))
