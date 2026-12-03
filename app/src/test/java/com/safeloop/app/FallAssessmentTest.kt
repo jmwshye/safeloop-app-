@@ -151,6 +151,16 @@ class FallAssessmentTest {
         assertEquals(FallKind.HEIGHT_DROP, result.assessment!!.kind)
     }
 
+    @Test fun replayUsesTheSameRuleRegardlessOfRecordedHighRiskStatus() {
+        val samples = (0L..3_000L step 20).map { at ->
+            SensorTrace.Sample(at, SensorTrace.LINEAR, if (at == 0L) 22.0 else 0.0, 0.0, 0.0)
+        }
+        val normal = TraceReplay.run(TraceFile.Trace(mapOf("highRisk" to "false"), samples))
+        val highRisk = TraceReplay.run(TraceFile.Trace(mapOf("highRisk" to "true"), samples))
+        assertTrue(normal.detected)
+        assertEquals(normal, highRisk)
+    }
+
     @Test fun replayDoesNotCallWhenMovementContinues() {
         val text = TraceFile.encode(mapOf("detected" to "false"), trace(stillAfter = false), 0)
         assertFalse(TraceReplay.run(TraceFile.decode(text)).detected)

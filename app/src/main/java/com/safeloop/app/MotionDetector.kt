@@ -3,7 +3,7 @@ package com.safeloop.app
 import kotlin.math.sqrt
 
 /** Estimates a fall from linear acceleration, with raw acceleration as optional evidence. */
-class MotionDetector(private val enhancedNormalMode: Boolean = false) {
+class MotionDetector(private val enhancedRules: Boolean = false) {
     companion object {
         const val WATCH_MS = 3_000L
         const val MIN_OBSERVED_MS = 2_000L
@@ -52,7 +52,6 @@ class MotionDetector(private val enhancedNormalMode: Boolean = false) {
     private var lastLowCandidateAt: Long? = null
     private val rawSamples = ArrayDeque<PostureConfirmation.Sample>()
     private var lastAt: Long? = null
-    private var lastEnhanced: Boolean? = null
     private var cooldownUntil = Long.MIN_VALUE
 
     var lastDetectedPeakG = 0.0
@@ -69,7 +68,7 @@ class MotionDetector(private val enhancedNormalMode: Boolean = false) {
     }
 
     fun recordRaw(at: Long, x: Double, y: Double, z: Double) {
-        if (!enhancedNormalMode || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
+        if (!enhancedRules || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
         if (rawSamples.lastOrNull()?.let { it.atMs >= at } == true) return
         rawSamples.addLast(PostureConfirmation.Sample(at, doubleArrayOf(x, y, z)))
         while (rawSamples.first().atMs < at - RAW_HISTORY_MS || rawSamples.size > 1_500) {
@@ -77,22 +76,16 @@ class MotionDetector(private val enhancedNormalMode: Boolean = false) {
         }
     }
 
-    fun sample(at: Long, x: Double, y: Double, z: Double, highRisk: Boolean = false): Boolean {
+    fun sample(at: Long, x: Double, y: Double, z: Double): Boolean {
         if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return false
         val previous = lastAt
         if (previous != null && at <= previous) return false
         lastAt = at
-        val enhanced = enhancedNormalMode && !highRisk
-        if (lastEnhanced != enhanced || previous != null && at - previous > MAX_SAMPLE_GAP_MS) clearCandidates()
-        lastEnhanced = enhanced
+        if (previous != null && at - previous > MAX_SAMPLE_GAP_MS) clearCandidates()
         if (at < cooldownUntil) return false
 
         val magnitude = sqrt(x * x + y * y + z * z)
-        val impactThreshold = G * when {
-            enhanced -> 2.0
-            highRisk -> 2.5
-            else -> 3.0
-        }
+        val impactThreshold = G * if (enhancedRules) 2.0 else 3.0
         val activeStrong = strong
         val completedStrong = if (activeStrong == null) {
             if (magnitude >= impactThreshold) strong = Window(at, magnitude)
@@ -102,7 +95,7 @@ class MotionDetector(private val enhancedNormalMode: Boolean = false) {
             activeStrong.takeIf { at - it.start >= WATCH_MS }?.also { strong = null }
         }
 
-        if (!enhanced) {
+        if (!enhancedRules) {
             val completed = completedStrong ?: return false
             val reason = if (completed.hasStillness(0.7)) "stillness" else null
             return finish(completed, at, reason)

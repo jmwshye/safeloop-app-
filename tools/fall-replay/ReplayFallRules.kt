@@ -11,7 +11,7 @@ private data class Sample(val at: Long, val axes: DoubleArray)
 
 private fun replay(id: String, samples: List<Sample>) {
     val legacy = MotionDetector()
-    val enhanced = MotionDetector(enhancedNormalMode = true)
+    val enhanced = MotionDetector(enhancedRules = true)
     val gravity = samples.firstOrNull()?.axes?.copyOf() ?: return
     var last = Long.MIN_VALUE
     var legacyAlert = false

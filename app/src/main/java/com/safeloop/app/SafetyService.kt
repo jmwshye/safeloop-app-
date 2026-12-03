@@ -18,7 +18,7 @@ import kotlin.math.sqrt
 class SafetyService : Service(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val detector = MotionDetector(enhancedNormalMode = true)
+    private val detector = MotionDetector(enhancedRules = true)
     private val gravity = DoubleArray(3)
     private val samples = ArrayDeque<Pair<Long, Double>>()
     private val pressure = ArrayDeque<Pair<Long, Float>>()
@@ -134,11 +134,10 @@ class SafetyService : Service(), SensorEventListener {
         val wasTracking = detector.tracking
         val lastWindow = detector.lastWindow
         val lastImpact = detector.lastImpactAt
-        val highRisk = prefs.getString("highRiskTask", null) != null
-        val detected = detector.sample(at, v[0], v[1], v[2], highRisk = highRisk)
+        val detected = detector.sample(at, v[0], v[1], v[2])
         // 충격 관찰이 끝나면 해당 구간의 센서로 v1 판정을 계산한다.
         val assessment = if (detector.lastImpactAt != lastImpact) FallAssessment.of(trace, detector.lastImpactAt, at) else null
-        if (assessment != null && TraceStore.enabled(this)) saveTrace(detected, highRisk, at, assessment)
+        if (assessment != null && TraceStore.enabled(this)) saveTrace(detected, at, assessment)
         if (BuildConfig.DEBUG) {
             if (accelerationG >= 1.5 && now - lastPeakLogAt >= 300) { lastPeakLogAt = now; android.util.Log.d("SafetyMotion", "peak %.1fG".format(java.util.Locale.ROOT, accelerationG)) }
             if (!wasTracking && detector.tracking) android.util.Log.d("SafetyMotion", "impact %.1fG, watching %dms".format(java.util.Locale.ROOT, accelerationG, MotionDetector.WATCH_MS))
@@ -203,9 +202,10 @@ class SafetyService : Service(), SensorEventListener {
     }
 
     /** 감지 시험 기록: 충격 10초 전부터 관찰이 끝난 지금까지. 파일 쓰기는 화면 스레드 밖에서 한다. */
-    private fun saveTrace(detected: Boolean, highRisk: Boolean, at: Long, assessment: FallAssessment) {
+    private fun saveTrace(detected: Boolean, at: Long, assessment: FallAssessment) {
         val impact = detector.lastImpactAt
         val samples = trace.window(impact - 10_000, at)
+        val highRisk = prefs.getString("highRiskTask", null) != null
         val meta = linkedMapOf("detected" to detected.toString(), "highRisk" to highRisk.toString(), "proximityMaxCm" to (trace.proximityMaxCm?.toString() ?: ""),
             "window" to detector.lastWindow.orEmpty(), "kind" to assessment.kind.name, "assessment" to assessment.toJson().toString(), "device" to Build.MODEL)
         scope.launch { runCatching { TraceStore.save(this@SafetyService, TraceFile.encode(meta, samples, impact)) } }
