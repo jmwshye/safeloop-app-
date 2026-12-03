@@ -8,7 +8,6 @@ object TraceFile {
     const val HEADER = "# safeloop-trace v1"
 
     data class Trace(val meta: Map<String, String>, val samples: List<SensorTrace.Sample>) {
-        val highRisk get() = meta["highRisk"] == "true"
         val proximityMaxCm get() = meta["proximityMaxCm"]?.toDoubleOrNull()
         /** 기록할 때 앱이 감지했는지 */
         val detectedLive get() = meta["detected"] == "true"
@@ -52,13 +51,13 @@ object TraceReplay {
 
     /** 기록된 선형 가속도를 지금의 감지기에 다시 넣고, 감지되면 v1 판정을 한다. 기준값을 바꾼 뒤 같은 기록으로 비교할 때 쓴다. */
     fun run(trace: TraceFile.Trace): Result {
-        val detector = MotionDetector(enhancedNormalMode = true)
+        val detector = MotionDetector(enhancedRules = true)
         var detectedAt: Long? = null
         for (s in trace.samples) {
             // 기록 시각은 충격 기준이라 음수가 있다. 감지기는 실제 센서처럼 양수 시각을 받는다.
             when (s.channel) {
                 SensorTrace.RAW -> detector.recordRaw(s.at + OFFSET, s.x, s.y, s.z)
-                SensorTrace.LINEAR -> if (detector.sample(s.at + OFFSET, s.x, s.y, s.z, trace.highRisk)) {
+                SensorTrace.LINEAR -> if (detector.sample(s.at + OFFSET, s.x, s.y, s.z)) {
                     detectedAt = s.at
                     break
                 }

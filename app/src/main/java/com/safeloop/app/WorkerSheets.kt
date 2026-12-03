@@ -100,7 +100,7 @@ private val WarnInk=Color(0xFF5E3A00)
   ScreenHead("고위험 작업을\n시작해요")
   Text("어떤 작업이에요?",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   listOf("scaffold","ladder","opening","aerial_lift").forEach{value->RadioRow(highRiskLabel(value),task==value){task=value}}
-  SLCard(color=BrandSoft){Text("이 작업을 하는 동안",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 움직임 감시가 더 민감해져요\n· 안전 동료에게 상태가 공유돼요\n· 끝내기 전까지만 켜져 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+  SLCard(color=BrandSoft){Text("고위험 작업 기록",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("작업 종류와 시작 시각을 기록하고, 현장에 연결돼 있으면 안전 동료에게 시작과 종료를 알려요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
   NoteText("작업 중에는 폰을 보지 않아도 돼요. 확인 요청은 작업 전후에만 와요.")
   SLButton("고위험 작업 시작",{onSave(task)},enabled=!busy&&task.isNotEmpty())
  }else{

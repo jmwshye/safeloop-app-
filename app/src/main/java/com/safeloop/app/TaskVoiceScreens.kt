@@ -78,7 +78,7 @@ private val HIGH_RISK_TASKS = listOf("scaffold", "ladder", "opening", "aerial_li
             }
             when (val g = guess) {
                 is TaskGuess.Known -> {
-                    ScreenHead("${highRiskLabel(g.task)}\n맞아요?", "맞으면 고위험 작업으로 기록하고 움직임 감시를 더 민감하게 해요.")
+                    ScreenHead("${highRiskLabel(g.task)}\n맞아요?", "맞으면 고위험 작업으로 기록해요.")
                     SLButton("네, 고위험 작업이에요", { keep(g.task) }, icon = "check", large = true)
                     SLButton("다른 작업이에요", { phase = "choose" }, secondary = true)
                 }
