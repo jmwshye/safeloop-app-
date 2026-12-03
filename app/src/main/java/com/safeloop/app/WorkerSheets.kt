@@ -137,14 +137,15 @@ private val WarnInk=Color(0xFF5E3A00)
 @Composable fun CallSheet(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,actions:WorkerActions,onDial:()->Unit,onFailed:()->Unit,onRespond:(String,String?)->Unit){
  var photo by rememberSaveable(c.id){mutableStateOf<String?>(null)}
  OnCameraResult(actions,"scene",c.id){photo=it.path}
- when{
-  c.status=="closed"->CallClosed(c,s)
-  c.isSubject(s.uid)->CallingPeers(c,s,now,busy,onDial,actions.phone,onFailed,{actions.record(c.id)},onRespond)
-  c.acceptedBy!=null&&c.acceptedBy!=s.uid->{ScreenHead("다른 동료가\n확인 중이에요","본인의 안전을 먼저 확보해 주세요.");FlatCard(listOf("작업자" to c.subjectName,"위치" to c.zone))}
-  c.acceptedBy==null->IncomingCall(c,s,now,busy,actions,onFailed,onRespond)
-  c.arrivedAt==null->GoingToCall(c,s,busy,actions,onRespond)
-  c.observation==null->ArrivedAtCall(c,busy,onDial,onRespond)
-  else->WrapUpCall(c,busy,photo,actions,onRespond)
+ when(c.stageFor(s.uid)){
+  CallStage.CLOSED->CallClosed(c,s)
+  CallStage.CALLING->CallingPeers(c,s,now,busy,onDial,actions.phone,onFailed,{actions.record(c.id)},onRespond)
+  CallStage.OTHER_RESPONDER->{ScreenHead("다른 동료가\n확인 중이에요","본인의 안전을 먼저 확보해 주세요.");FlatCard(listOf("작업자" to c.subjectName,"위치" to c.zone))}
+  // 3-4 버튼은 시트 아래에 고정한다(IncomingCallActions).
+  CallStage.INCOMING->IncomingCall(c,s,now,actions)
+  CallStage.GOING->GoingToCall(c,s,busy,actions,onRespond)
+  CallStage.ARRIVED->ArrivedAtCall(c,busy,onDial,onRespond)
+  CallStage.WRAP_UP->WrapUpCall(c,busy,photo,actions,onRespond)
  }
 }
 @Composable private fun CallingPeers(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,onDial:()->Unit,onPhone:(String)->Unit,onFailed:()->Unit,onRecord:()->Unit,onRespond:(String,String?)->Unit){
@@ -172,8 +173,8 @@ private val WarnInk=Color(0xFF5E3A00)
 private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";else->"같은 구역 동료"}
 private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";r.delivery=="sent"->"발송 · 수신 미확인";r.delivery=="unavailable"->"발송 불가";r.delivery=="failed"->"발송 실패";r.delivery=="cancelled"->"발송 취소";else->"발송 대기"}
 
-@Composable private fun IncomingCall(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,actions:WorkerActions,onFailed:()->Unit,onRespond:(String,String?)->Unit){
- val invited=s.preview||c.recipients.any{it.id==s.uid&&it.declinedAt==null};val context=LocalContext.current
+@Composable private fun IncomingCall(c:WorkerCall,s:WorkerState,now:Long,actions:WorkerActions){
+ val context=LocalContext.current
  DisposableEffect(c.id){SafetyAlarm.start(context,10_000,"${c.subjectName} 님이 응답하지 않아요. 내 안전을 먼저 확보하세요.");onDispose{SafetyAlarm.stop()}}
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){SLPill(if(s.preview)"체험 호출" else "긴급 호출",danger=true);if(c.deadline>now)SLPill("${c.remainingSeconds(now)}초 안에 응답",amber=true)}
  ScreenHead("${c.subjectName} 님이\n응답하지 않아요")
@@ -186,8 +187,13 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
  SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
  if(c.serverStatus=="unanswered")SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
+}
+// 3-4 아래 고정. 3-1처럼 주 버튼과 119를 함께 둬서 큰 글자에서도 스크롤 없이 누를 수 있다.
+@Composable fun IncomingCallActions(c:WorkerCall,s:WorkerState,busy:Boolean,onDial:()->Unit,onFailed:()->Unit,onRespond:(String,String?)->Unit){
+ val invited=s.preview||c.recipients.any{it.id==s.uid&&it.declinedAt==null}
  SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&invited,large=true)
- SLButton("지금 갈 수 없어요",{onRespond("declined",null);onFailed()},enabled=!busy&&invited,secondary=true)
+ SLButton("119 전화",onDial,color=Danger,icon="phone")
+ GhostButton("지금 갈 수 없어요",{onRespond("declined",null);onFailed()},enabled=!busy&&invited)
 }
 @Composable private fun GoingToCall(c:WorkerCall,s:WorkerState,busy:Boolean,actions:WorkerActions,onRespond:(String,String?)->Unit){
  SLPill("수락했어요 ${clockText(c.acceptedAt)}")

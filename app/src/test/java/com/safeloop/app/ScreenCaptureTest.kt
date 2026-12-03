@@ -79,7 +79,7 @@ class ScreenCaptureTest {
     @Test fun checkIn() = shot("2-3-check-in") { PromptSheet(WorkPrompt("p", "break_return", 1000, "pending"), false) {} }
     @Test fun ack() = shot("3-2-ack") { AckSheet(own.copy(status = "closed", respondedAt = 2000)) {} }
     @Test fun calling() = shot("3-3-calling") { CallSheet(own, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> } }
-    @Test fun incomingCall() = shot("3-4-incoming") { CallSheet(incoming, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> } }
+    @Test fun incomingCall() = shot("3-4-incoming") { CallSheet(incoming, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> }; IncomingCallActions(incoming, working, false, {}, {}) { _, _ -> } }
     @Test fun going() = shot("3-5-going") { CallSheet(incoming.accept(working.uid).copy(acceptedAt = 1000), working, 0, false, actions, {}, {}) { _, _ -> } }
     @Test fun arrived() = shot("3-6-arrived") { CallSheet(incoming.accept(working.uid).copy(arrivedAt = 1000), working, 0, false, actions, {}, {}) { _, _ -> } }
     @Test fun wrapUp() = shot("3-7-wrap") { CallSheet(incoming.accept(working.uid).copy(arrivedAt = 1000, observation = "conscious"), working, 0, false, actions, {}, {}) { _, _ -> } }
