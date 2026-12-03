@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { KIND_LABEL } from '../data/demo';
 import { elapsed, hhmm, PEER_LABEL, RESOLUTION_LABEL, RISK_CATEGORY_LABEL, RISK_STATUS_LABEL, STATUS_LABEL, TASK_LABEL } from '../format';
 import type { RiskStatus, SiteSnapshot, TimelineEvent, Worker } from '../types';
@@ -55,6 +55,20 @@ export function CallsPage({ s, now, go }: { s: SiteSnapshot; now: number; go: (r
 
 const RISK_TONE: Record<RiskStatus, Tone> = { open: 'warn', awaiting_recheck: 'brand', resolved: 'ok' };
 
+/** 고르는 칸은 표 칸 안이 아니라 그 줄 바로 아래 한 줄을 통째로 쓴다. 칸 너비를 밀어내지 않고, 표를 옆으로 밀어도 왼쪽에 붙어 있다. */
+function PickRow({ cols, title, children }: { cols: number; title: string; children: ReactNode }) {
+  return (
+    <tr className="pick-line">
+      <td colSpan={cols}>
+        <div className="pick-box">
+          <b>{title}</b>
+          {children}
+        </div>
+      </td>
+    </tr>
+  );
+}
+
 /** 출근해 있는 사람을 앞에. 담당은 이 현장 사람이면 누구나 될 수 있다. */
 function assigneeOptions(s: SiteSnapshot): PickOption[] {
   const on = (w: Worker) => !!w.checkedInAt && !w.checkedOutAt;
@@ -97,7 +111,8 @@ export function RisksPage({ s, now, act }: { s: SiteSnapshot; now: number; act: 
               </thead>
               <tbody>
                 {list.map((r) => (
-                  <tr key={r.id}>
+                  <Fragment key={r.id}>
+                  <tr className={editing === r.id ? 'row-picking' : ''}>
                     <td>
                       <b>{r.title}</b>
                       <div className="muted">
@@ -113,33 +128,19 @@ export function RisksPage({ s, now, act }: { s: SiteSnapshot; now: number; act: 
                       <span className={r.hasAfterPhoto ? '' : 'muted'}>조치 후 {r.hasAfterPhoto ? '있음' : '없음'}</span>
                     </td>
                     <td>
-                      {editing === r.id ? (
-                        <Pick
-                          options={assigneeOptions(s)}
-                          initial={r.assigneeId ?? ''}
-                          submit="조치 요청"
-                          hint={act.demo ? '시연 데이터라 알림은 가지 않아요.' : '담당자 폰으로 조치 요청 알림이 가요.'}
-                          onSubmit={(v) =>
-                            act.assignRisk(r.id, v).catch((e) => {
-                              throw new Error(actionError(e, 'risk'));
-                            })
-                          }
-                          onClose={() => setEditing(null)}
-                        />
-                      ) : (
-                        <>
-                          {r.assigneeName ? `담당 ${r.assigneeName}` : <span className="muted">담당 미정</span>}
-                          {r.requestedAt && r.status === 'open' && <span className="muted"> · 요청 {hhmm(r.requestedAt)}</span>}
-                          {r.status === 'open' && (
-                            <>
-                              {' '}
-                              <button className="link" onClick={() => setEditing(r.id)}>
-                                {r.assigneeName ? '바꾸기' : '담당 지정'}
-                              </button>
-                            </>
-                          )}
-                        </>
-                      )}
+                      {r.assigneeName ? `담당 ${r.assigneeName}` : <span className="muted">담당 미정</span>}
+                      {r.requestedAt && r.status === 'open' && <span className="muted"> · 요청 {hhmm(r.requestedAt)}</span>}
+                      {r.status === 'open' &&
+                        (editing === r.id ? (
+                          <span className="muted"> · 아래에서 고르는 중</span>
+                        ) : (
+                          <>
+                            {' '}
+                            <button className="link" onClick={() => setEditing(r.id)}>
+                              {r.assigneeName ? '바꾸기' : '담당 지정'}
+                            </button>
+                          </>
+                        ))}
                       {r.fixerName && <div className="muted">조치 {r.fixerName}{r.verifierName ? ` · 재확인 ${r.verifierName}` : ''}</div>}
                     </td>
                     <td>
@@ -149,6 +150,23 @@ export function RisksPage({ s, now, act }: { s: SiteSnapshot; now: number; act: 
                       {r.status === 'resolved' ? <span className="muted">—</span> : elapsed(r.createdAt, now)}
                     </td>
                   </tr>
+                  {editing === r.id && (
+                    <PickRow cols={7} title={`${r.title} · 담당 정하기`}>
+                      <Pick
+                        options={assigneeOptions(s)}
+                        initial={r.assigneeId ?? ''}
+                        submit="조치 요청"
+                        hint={act.demo ? '시연 데이터라 알림은 가지 않아요.' : '담당자 폰으로 조치 요청 알림이 가요.'}
+                        onSubmit={(v) =>
+                          act.assignRisk(r.id, v).catch((e) => {
+                            throw new Error(actionError(e, 'risk'));
+                          })
+                        }
+                        onClose={() => setEditing(null)}
+                      />
+                    </PickRow>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -211,7 +229,8 @@ export function WorkersPage({ s, act }: { s: SiteSnapshot; act: Act }) {
             </thead>
             <tbody>
               {s.workers.map((w) => (
-                <tr key={w.userId} className={w.checkedInAt ? '' : 'row-dim'}>
+                <Fragment key={w.userId}>
+                <tr className={editing === w.userId ? 'row-picking' : w.checkedInAt ? '' : 'row-dim'}>
                   <td>
                     <b>{w.name}</b>
                     <div className="muted">{w.occupation}</div>
@@ -223,32 +242,19 @@ export function WorkersPage({ s, act }: { s: SiteSnapshot; act: Act }) {
                     {w.locationStatus === 'unknown' && <div className="muted">위치 확인 안 됨</div>}
                   </td>
                   <td>
-                    {editing === w.userId ? (
-                      <Pick
-                        options={buddyOptions(w)}
-                        initial={w.buddyUserId ?? ''}
-                        submit="바꾸기"
-                        hint="두 사람이 서로 짝이 되고, 원래 짝은 반장이 확인해요. 교차 확인은 새 짝과 다시 해요."
-                        onSubmit={(v) =>
-                          act.setBuddy(w.userId, v).catch((e) => {
-                            throw new Error(actionError(e, 'buddy'));
-                          })
-                        }
-                        onClose={() => setEditing(null)}
-                      />
-                    ) : (
-                      <>
-                        {buddyText(w)}
-                        {onSite(w) && w.userId !== F && (
-                          <>
-                            {' '}
-                            <button className="link" onClick={() => setEditing(w.userId)}>
-                              바꾸기
-                            </button>
-                          </>
-                        )}
-                      </>
-                    )}
+                    {buddyText(w)}
+                    {onSite(w) &&
+                      w.userId !== F &&
+                      (editing === w.userId ? (
+                        <span className="muted"> · 아래에서 고르는 중</span>
+                      ) : (
+                        <>
+                          {' '}
+                          <button className="link" onClick={() => setEditing(w.userId)}>
+                            바꾸기
+                          </button>
+                        </>
+                      ))}
                   </td>
                   <td>
                     <Badge tone={PEER_TONE[w.peerStatus]}>{PEER_LABEL[w.peerStatus]}</Badge>
@@ -258,6 +264,23 @@ export function WorkersPage({ s, act }: { s: SiteSnapshot; act: Act }) {
                   </td>
                   <td>{w.highRiskTask ? <Badge tone="danger">{TASK_LABEL[w.highRiskTask]}</Badge> : <span className="muted">—</span>}</td>
                 </tr>
+                {editing === w.userId && (
+                  <PickRow cols={7} title={`${w.name} · 동료 바꾸기`}>
+                    <Pick
+                      options={buddyOptions(w)}
+                      initial={w.buddyUserId ?? ''}
+                      submit="바꾸기"
+                      hint="두 사람이 서로 짝이 되고, 원래 짝은 반장이 확인해요. 교차 확인은 새 짝과 다시 해요."
+                      onSubmit={(v) =>
+                        act.setBuddy(w.userId, v).catch((e) => {
+                          throw new Error(actionError(e, 'buddy'));
+                        })
+                      }
+                      onClose={() => setEditing(null)}
+                    />
+                  </PickRow>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
