@@ -18,7 +18,7 @@ import kotlin.math.sqrt
 class SafetyService : Service(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val detector = MotionDetector()
+    private val detector = MotionDetector(enhancedNormalMode = true)
     private val gravity = DoubleArray(3)
     private val samples = ArrayDeque<Pair<Long, Double>>()
     private val pressure = ArrayDeque<Pair<Long, Float>>()
@@ -117,7 +117,11 @@ class SafetyService : Service(), SensorEventListener {
             Sensor.TYPE_PROXIMITY -> { trace.add(at, SensorTrace.PROXIMITY, event.values[0].toDouble()); return }
             Sensor.TYPE_LIGHT -> { trace.add(at, SensorTrace.LIGHT, event.values[0].toDouble()); return }
             Sensor.TYPE_ACCELEROMETER -> {
-                trace.add(at, SensorTrace.RAW, event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble())
+                val x = event.values[0].toDouble()
+                val y = event.values[1].toDouble()
+                val z = event.values[2].toDouble()
+                trace.add(at, SensorTrace.RAW, x, y, z)
+                detector.recordRaw(at, x, y, z)
                 if (!raw) return
             }
         }
@@ -132,7 +136,7 @@ class SafetyService : Service(), SensorEventListener {
         val lastImpact = detector.lastImpactAt
         val highRisk = prefs.getString("highRiskTask", null) != null
         val detected = detector.sample(at, v[0], v[1], v[2], highRisk = highRisk)
-        // 충격 관찰이 끝났다(감지 여부와 무관). 3G 넘는 충격에서만 생기므로 드물다.
+        // 충격 관찰이 끝나면 해당 구간의 센서로 v1 판정을 계산한다.
         val assessment = if (detector.lastImpactAt != lastImpact) FallAssessment.of(trace, detector.lastImpactAt, at) else null
         if (assessment != null && TraceStore.enabled(this)) saveTrace(detected, highRisk, at, assessment)
         if (BuildConfig.DEBUG) {

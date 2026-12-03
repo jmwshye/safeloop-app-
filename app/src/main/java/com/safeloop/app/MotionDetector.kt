@@ -1,51 +1,191 @@
 package com.safeloop.app
+
 import kotlin.math.sqrt
-/** Linear acceleration in m/s². Experimental thresholds, not a diagnosis. */
-class MotionDetector {
- companion object {
-  /** 충격 뒤 움직임이 거의 없는지 지켜보는 시간 */
-  const val WATCH_MS=3000L
-  /** 센서 값이 빠져도 이만큼은 실제로 지켜봐야 판단한다. 지켜보는 시간의 약 70% */
-  const val MIN_OBSERVED_MS=2000L
-  /** 한 번 감지한 뒤 다시 감지하지 않는 시간. 넘어질 때 폰이 튀며 생기는 충격으로 호출이 겹치지 않게 한다. */
-  const val COOLDOWN_MS=20000L
-  /** 본인이 괜찮다고 답한 뒤 다시 감지하기까지의 시간. 폰을 다시 집어 드는 충격만 거른다. 실기기 확인 전 가정값. */
-  const val ANSWER_GAP_MS=5000L
- }
- private var impactAt:Long?=null
- var lastDetectedPeakG:Double=0.0;private set
- /** 마지막으로 관찰을 마친 충격의 시각(센서 ms). 감지되지 않은 충격도 기록 모드에서 남기려고 항상 바꾼다. */
- var lastImpactAt:Long=0;private set
- private var intervalPeak=0.0
- private var lastAt:Long?=null
- private var cooldownUntil=0L
- private var observedMs=0L
- private var stillMs=0L
- /** 충격 뒤 움직임을 지켜보는 중이면 true. 폰 시험 기록용 */
- val tracking get()=impactAt!=null
- /** 마지막으로 끝난 관찰 결과. 폰 시험 기록용 */
- var lastWindow:String?=null;private set
- /** 본인이 "괜찮아"라고 답했다. 남은 대기를 줄여 ANSWER_GAP_MS 뒤부터 다시 감지한다. 대기가 이미 끝났으면 바꾸지 않는다. */
- fun answeredSafe(){val last=lastAt?:return;cooldownUntil=minOf(cooldownUntil,last+ANSWER_GAP_MS)}
- fun sample(at:Long,x:Double,y:Double,z:Double,highRisk:Boolean=false):Boolean {
-  if(!x.isFinite()||!y.isFinite()||!z.isFinite())return false
-  val previous=lastAt
-  // 같은 시각에 묶여 온 값은 건너뛴다. 관찰 중인 충격을 지우면 감지를 놓친다.
-  if(previous!=null&&at<=previous)return false
-  lastAt=at
-  if(previous!=null&&at-previous>1000){impactAt=null;observedMs=0;stillMs=0}
-  if(at<cooldownUntil)return false
-  val a=sqrt(x*x+y*y+z*z)
-  if(impactAt==null){if(a>=9.81*(if(highRisk)2.5 else 3.0)){impactAt=at;intervalPeak=a;observedMs=0;stillMs=0};return false}
-  intervalPeak=maxOf(intervalPeak,a)
-  val dt=if(previous==null)0L else (at-previous).coerceIn(0,200)
-  observedMs+=dt;if(a<1.5)stillMs+=dt
-  if(at-impactAt!!<WATCH_MS)return false
-  val impact=impactAt!!
-  impactAt=null;lastImpactAt=impact
-  val suspected=observedMs>=MIN_OBSERVED_MS&&stillMs.toDouble()/observedMs>=0.7
-  lastWindow="window observed=${observedMs}ms still=${stillMs}ms peak=%.1fG detected=$suspected".format(java.util.Locale.ROOT,intervalPeak/9.80665)
-  if(suspected){cooldownUntil=at+COOLDOWN_MS;lastDetectedPeakG=intervalPeak/9.80665}
-  return suspected
- }
+
+/** Estimates a fall from linear acceleration, with raw acceleration as optional evidence. */
+class MotionDetector(private val enhancedNormalMode: Boolean = false) {
+    companion object {
+        const val WATCH_MS = 3_000L
+        const val MIN_OBSERVED_MS = 2_000L
+        const val COOLDOWN_MS = 20_000L
+        const val ANSWER_GAP_MS = 5_000L
+
+        private const val G = 9.81
+        private const val STILL_ACCELERATION = 1.5
+        private const val MAX_SAMPLE_GAP_MS = 1_000L
+        private const val LATE_START_MS = 1_500L
+        private const val MIN_LATE_OBSERVED_MS = 1_000L
+        private const val LOW_CANDIDATE_INTERVAL_MS = 400L
+        private const val LOW_LOOKBACK_MS = 700L
+        private const val LOW_MAX_GAP_MS = 100L
+        private const val RAW_HISTORY_MS = 5_000L
+    }
+
+    private class Window(val start: Long, initialMagnitude: Double) {
+        var peak = initialMagnitude
+        var earlyPeak = initialMagnitude
+        var observed = 0L
+        var still = 0L
+        var lateObserved = 0L
+        var lateStill = 0L
+
+        fun add(at: Long, previous: Long, magnitude: Double) {
+            peak = maxOf(peak, magnitude)
+            if (at - start <= LOW_CANDIDATE_INTERVAL_MS) earlyPeak = maxOf(earlyPeak, magnitude)
+            val dt = (at - previous).coerceAtMost(200)
+            val lateDt = (at - maxOf(previous, start + LATE_START_MS)).coerceIn(0, dt)
+            observed += dt
+            lateObserved += lateDt
+            if (magnitude < STILL_ACCELERATION) {
+                still += dt
+                lateStill += lateDt
+            }
+        }
+
+        fun hasStillness(ratio: Double) = observed >= MIN_OBSERVED_MS && still.toDouble() / observed >= ratio
+        fun passesLateCheck() = lateObserved < MIN_LATE_OBSERVED_MS || lateStill.toDouble() / lateObserved >= 0.65
+    }
+
+    private var strong: Window? = null
+    private var weak: Window? = null
+    private val lowCandidates = ArrayDeque<Window>()
+    private var lastLowCandidateAt: Long? = null
+    private val rawSamples = ArrayDeque<PostureConfirmation.Sample>()
+    private var lastAt: Long? = null
+    private var lastEnhanced: Boolean? = null
+    private var cooldownUntil = Long.MIN_VALUE
+
+    var lastDetectedPeakG = 0.0
+        private set
+    var lastImpactAt = 0L
+        private set
+    var lastWindow: String? = null
+        private set
+    val tracking get() = strong != null || weak != null || lowCandidates.isNotEmpty()
+
+    fun answeredSafe() {
+        val last = lastAt ?: return
+        cooldownUntil = minOf(cooldownUntil, last + ANSWER_GAP_MS)
+    }
+
+    fun recordRaw(at: Long, x: Double, y: Double, z: Double) {
+        if (!enhancedNormalMode || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
+        if (rawSamples.lastOrNull()?.let { it.atMs >= at } == true) return
+        rawSamples.addLast(PostureConfirmation.Sample(at, doubleArrayOf(x, y, z)))
+        while (rawSamples.first().atMs < at - RAW_HISTORY_MS || rawSamples.size > 1_500) {
+            rawSamples.removeFirst()
+        }
+    }
+
+    fun sample(at: Long, x: Double, y: Double, z: Double, highRisk: Boolean = false): Boolean {
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return false
+        val previous = lastAt
+        if (previous != null && at <= previous) return false
+        lastAt = at
+        val enhanced = enhancedNormalMode && !highRisk
+        if (lastEnhanced != enhanced || previous != null && at - previous > MAX_SAMPLE_GAP_MS) clearCandidates()
+        lastEnhanced = enhanced
+        if (at < cooldownUntil) return false
+
+        val magnitude = sqrt(x * x + y * y + z * z)
+        val impactThreshold = G * when {
+            enhanced -> 2.0
+            highRisk -> 2.5
+            else -> 3.0
+        }
+        val activeStrong = strong
+        val completedStrong = if (activeStrong == null) {
+            if (magnitude >= impactThreshold) strong = Window(at, magnitude)
+            null
+        } else {
+            activeStrong.add(at, checkNotNull(previous), magnitude)
+            activeStrong.takeIf { at - it.start >= WATCH_MS }?.also { strong = null }
+        }
+
+        if (!enhanced) {
+            val completed = completedStrong ?: return false
+            val reason = if (completed.hasStillness(0.7)) "stillness" else null
+            return finish(completed, at, reason)
+        }
+        if (completedStrong != null && completedStrong.observed >= MIN_OBSERVED_MS && completedStrong.passesLateCheck()) {
+            if (completedStrong.hasStillness(0.5)) return finish(completedStrong, at, "stillness")
+            if (PostureConfirmation.changed(rawSamples, completedStrong.start)) return finish(completedStrong, at, "posture")
+        }
+        val completedWeak = observeWeak(at, previous, magnitude, activeStrong != null || strong != null)
+        if (completedWeak != null && completedWeak.hasStillness(0.5) && completedWeak.passesLateCheck() &&
+            PostureConfirmation.changed(rawSamples, completedWeak.start)
+        ) {
+            return finish(completedWeak, at, "weak_impact")
+        }
+        val lowAlert = observeLowCandidates(at, previous, magnitude)
+        if (lowAlert != null) return finish(lowAlert, at, "low_acceleration")
+        return completedStrong?.let { finish(it, at, null) } ?: false
+    }
+
+    private fun observeWeak(at: Long, previous: Long?, magnitude: Double, strongTracking: Boolean): Window? {
+        if (strongTracking || magnitude >= 2.0 * G) {
+            weak = null
+            return null
+        }
+        val active = weak
+        if (active == null) {
+            if (magnitude >= 1.5 * G) weak = Window(at, magnitude)
+            return null
+        }
+        active.add(at, checkNotNull(previous), magnitude)
+        return active.takeIf { at - it.start >= WATCH_MS }?.also { weak = null }
+    }
+
+    private fun observeLowCandidates(at: Long, previous: Long?, magnitude: Double): Window? {
+        for (candidate in lowCandidates) candidate.add(at, checkNotNull(previous), magnitude)
+        while (lowCandidates.firstOrNull()?.let { at - it.start >= WATCH_MS } == true) {
+            val candidate = lowCandidates.removeFirst()
+            if (candidate.earlyPeak >= 1.5 * G && candidate.hasStillness(0.35) &&
+                candidate.lateObserved >= MIN_LATE_OBSERVED_MS &&
+                candidate.lateStill.toDouble() / candidate.lateObserved >= 0.45 &&
+                hasLowAccelerationBefore(candidate.start)
+            ) return candidate
+        }
+        if (magnitude >= 1.2 * G && lastLowCandidateAt?.let { at - it < LOW_CANDIDATE_INTERVAL_MS } != true) {
+            lowCandidates.addLast(Window(at, magnitude))
+            lastLowCandidateAt = at
+        }
+        return null
+    }
+
+    private fun hasLowAccelerationBefore(impact: Long): Boolean {
+        var start: Long? = null
+        var previous = 0L
+        for (sample in rawSamples) {
+            if (sample.atMs < impact - LOW_LOOKBACK_MS) continue
+            if (sample.atMs >= impact) break
+            if (sample.axes.sumOf { it * it } >= (0.75 * G) * (0.75 * G)) {
+                start = null
+                continue
+            }
+            if (start == null || sample.atMs - previous > LOW_MAX_GAP_MS) start = sample.atMs
+            previous = sample.atMs
+            if (sample.atMs - start >= 60) return true
+        }
+        return false
+    }
+
+    private fun finish(window: Window, at: Long, reason: String?): Boolean {
+        lastImpactAt = window.start
+        lastWindow = "window observed=${window.observed}ms still=${window.still}ms " +
+            "peak=%.1fG detected=%b".format(java.util.Locale.ROOT, window.peak / 9.80665, reason != null) +
+            (reason?.let { " reason=$it" } ?: "")
+        if (reason == null) return false
+        lastDetectedPeakG = window.peak / 9.80665
+        cooldownUntil = at + COOLDOWN_MS
+        clearCandidates()
+        return true
+    }
+
+    private fun clearCandidates() {
+        strong = null
+        weak = null
+        lowCandidates.clear()
+        lastLowCandidateAt = null
+    }
 }
