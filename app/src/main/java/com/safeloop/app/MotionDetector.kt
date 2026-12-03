@@ -1,7 +1,10 @@
 package com.safeloop.app
 import kotlin.math.sqrt
-/** Linear acceleration in m/s². Experimental thresholds, not a diagnosis. */
-class MotionDetector {
+/**
+ * Linear acceleration in m/s². Experimental thresholds, not a diagnosis.
+ * 기준값은 앱에서 늘 기본값을 쓴다. 바꿔 넣는 것은 공개 데이터 재생 평가(기준 비교)에서만 한다.
+ */
+class MotionDetector(private val impactG:Double=3.0,private val highRiskImpactG:Double=2.5,private val stillRatio:Double=0.7) {
  companion object {
   /** 충격 뒤 움직임이 거의 없는지 지켜보는 시간 */
   const val WATCH_MS=3000L
@@ -36,14 +39,14 @@ class MotionDetector {
   if(previous!=null&&at-previous>1000){impactAt=null;observedMs=0;stillMs=0}
   if(at<cooldownUntil)return false
   val a=sqrt(x*x+y*y+z*z)
-  if(impactAt==null){if(a>=9.81*(if(highRisk)2.5 else 3.0)){impactAt=at;intervalPeak=a;observedMs=0;stillMs=0};return false}
+  if(impactAt==null){if(a>=9.81*(if(highRisk)highRiskImpactG else impactG)){impactAt=at;intervalPeak=a;observedMs=0;stillMs=0};return false}
   intervalPeak=maxOf(intervalPeak,a)
   val dt=if(previous==null)0L else (at-previous).coerceIn(0,200)
   observedMs+=dt;if(a<1.5)stillMs+=dt
   if(at-impactAt!!<WATCH_MS)return false
   val impact=impactAt!!
   impactAt=null;lastImpactAt=impact
-  val suspected=observedMs>=MIN_OBSERVED_MS&&stillMs.toDouble()/observedMs>=0.7
+  val suspected=observedMs>=MIN_OBSERVED_MS&&stillMs.toDouble()/observedMs>=stillRatio
   lastWindow="window observed=${observedMs}ms still=${stillMs}ms peak=%.1fG detected=$suspected".format(java.util.Locale.ROOT,intervalPeak/9.80665)
   if(suspected){cooldownUntil=at+COOLDOWN_MS;lastDetectedPeakG=intervalPeak/9.80665}
   return suspected
