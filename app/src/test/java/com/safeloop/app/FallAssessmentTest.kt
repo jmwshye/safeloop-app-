@@ -34,6 +34,46 @@ class FallAssessmentTest {
 
     private fun judge(samples: List<SensorTrace.Sample>, proximityMax: Double? = 5.0) = FallAssessment.classify(FallAssessment.features(samples, proximityMax, 0, 3_000))
 
+    /** 기압만 바꾼 흐름. heightAt(t)는 그 시각의 폰 높이(m, 위가 양수). */
+    private fun withPressure(base: List<SensorTrace.Sample>, heightAt: (Long) -> Double) =
+        (base.filter { it.channel != SensorTrace.PRESSURE } + (-10_000L..3_500L step 200).map { t -> SensorTrace.Sample(t, SensorTrace.PRESSURE, 1000.0 - heightAt(t) / 8.3) }).sortedBy { it.at }
+
+    @Test fun pressureDropInHandIsPhoneHeightNotPerson() {
+        val a = judge(trace(pressureDropM = 3.0, freeFallMs = 450, near = false, lux = 300.0, screenOnAt = -1_500))
+        assertEquals("손에 든 채 내려갔으면 폰만인지 사람도인지 가를 수 없다", FallKind.UNKNOWN, a.kind)
+        assertTrue(a.phoneOnly)
+        assertEquals("판단 근거 부족 · 폰이 약 2~4m 아래로 이동", a.detail)
+    }
+
+    @Test fun pressureDropWithoutPocketEvidenceIsNotPersonHeight() {
+        val a = judge(trace(pressureDropM = 3.0), proximityMax = null)
+        assertNotEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertTrue(a.phoneOnly)
+    }
+
+    @Test fun gustyPressureRaisesTheBar() {
+        // 직전 기압이 ±0.15hPa(이웃 값 차이 약 2.5m) 흔들리면 기준이 약 7.5m로 올라가, 몇 m 변화는 높이로 쓰지 않는다.
+        val a = judge(trace(pressureDropM = 5.0, pressureNoise = 0.15, near = true, lux = 1.0))
+        assertEquals(FallKind.ON_BODY, a.kind)
+        assertNull(a.dropRangeM)
+        assertTrue(a.reasons.any { it.contains("흔들림") })
+    }
+
+    @Test fun descendingInElevatorBeforeImpactIsNotAFallFromHeight() {
+        // 충격 전부터 초속 1m로 내려가던 중(승강기). 충격 뒤에는 멈춤.
+        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> if (t < 0) -t / 1000.0 else 0.0 })
+        assertNotEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertTrue(a.reasons.any { it.contains("승강기") })
+    }
+
+    @Test fun climbingEarlierDoesNotHideARealDrop() {
+        // 10~6초 전에 사다리로 3m 올라간 뒤 멈춰 있다가 3m 떨어짐. 직전 구간만 기준으로 삼아 떨어진 높이를 그대로 본다.
+        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> when { t < -6_000 -> 0.0; t < 0 -> 3.0; else -> 0.0 } })
+        assertEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertEquals(3.0, a.features.pressureDropM!!, 0.05)
+    }
+
+
     @Test fun pressureDropInPocketIsHeightDropWithRange() {
         val a = judge(trace(pressureDropM = 3.0, near = true, lux = 2.0))
         assertEquals(FallKind.HEIGHT_DROP, a.kind)
