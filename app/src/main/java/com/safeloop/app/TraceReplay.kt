@@ -52,12 +52,17 @@ object TraceReplay {
 
     /** 기록된 선형 가속도를 지금의 감지기에 다시 넣고, 감지되면 v1 판정을 한다. 기준값을 바꾼 뒤 같은 기록으로 비교할 때 쓴다. */
     fun run(trace: TraceFile.Trace): Result {
-        val detector = MotionDetector()
+        val detector = MotionDetector(enhancedNormalMode = true)
         var detectedAt: Long? = null
         for (s in trace.samples) {
-            if (s.channel != SensorTrace.LINEAR) continue
             // 기록 시각은 충격 기준이라 음수가 있다. 감지기는 실제 센서처럼 양수 시각을 받는다.
-            if (detector.sample(s.at + OFFSET, s.x, s.y, s.z, trace.highRisk)) { detectedAt = s.at; break }
+            when (s.channel) {
+                SensorTrace.RAW -> detector.recordRaw(s.at + OFFSET, s.x, s.y, s.z)
+                SensorTrace.LINEAR -> if (detector.sample(s.at + OFFSET, s.x, s.y, s.z, trace.highRisk)) {
+                    detectedAt = s.at
+                    break
+                }
+            }
         }
         val at = detectedAt ?: return Result(false, null)
         val features = FallAssessment.features(trace.samples, trace.proximityMaxCm, detector.lastImpactAt - OFFSET, at)
