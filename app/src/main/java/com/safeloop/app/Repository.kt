@@ -61,7 +61,8 @@ class Repository(context: Context) {
         context.stopService(Intent(context, SafetyService::class.java))
         WorkManager.getInstance(context).cancelAllWorkByTag(queueTag)
         prefs.edit().remove("nestSiteId").remove("localCallId").remove("localAlert").remove("ackAlert")
-            .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt").remove("highRiskTask").putBoolean("monitoring", false).commit()
+            .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt")
+            .remove("signalReply").remove("signalReplySent").remove("highRiskTask").putBoolean("monitoring", false).commit()
         for (folder in listOf("nest-media", "verification")) java.io.File(context.cacheDir, folder).deleteRecursively()
         // 지금 하는 작업 말하기 녹음은 이 계정·현장의 것이므로 로그아웃·계정 만료 때 함께 지운다.
         runCatching { TaskVoiceVault(context).wipe() }
@@ -137,13 +138,23 @@ class Repository(context: Context) {
     fun pendingTag() = "nest-pending:${sessionId}:${siteId}"
     fun queueRequest(method: String, path: String, body: Map<String, Any?>, site: String = siteId) {
         val session = sessions.read() ?: return
+        enqueueCommand(OfflineIdentity(session.user.uid, session.id, site), method, path, body)
+    }
+
+    private fun enqueueCommand(expected: OfflineIdentity, method: String, path: String, body: Map<String, Any?>, signalId: String? = null) {
         require(method == "PUT" || (method == "POST" && body["requestId"] is String))
-        val data = workDataOf("method" to method, "path" to path, "site" to site, "uid" to session.user.uid,
-            "session" to session.id, "body" to JSONObject(body).toString())
-        val work = OneTimeWorkRequestBuilder<CommandWorker>().setInputData(data)
+        val data = workDataOf("method" to method, "path" to path, "site" to expected.siteId, "uid" to expected.userId,
+            "session" to expected.sessionId, "body" to JSONObject(body).toString(), "signalReplyId" to signalId)
+        val builder = OneTimeWorkRequestBuilder<CommandWorker>().setInputData(data)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS).addTag(queueTag).addTag(pendingTag()).build()
-        WorkManager.getInstance(context).enqueue(work)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS).addTag(queueTag)
+            .addTag("nest-pending:${expected.sessionId}:${expected.siteId}")
+        // The foreground sender gets the first attempt. WorkManager covers interruption and retries.
+        if (signalId != null) builder.setInitialDelay(3, TimeUnit.SECONDS)
+        val work = builder.build()
+        val manager = WorkManager.getInstance(context)
+        if (signalId == null) manager.enqueue(work)
+        else manager.enqueueUniqueWork("signal-reply:$signalId", ExistingWorkPolicy.KEEP, work)
     }
     fun scheduleSignalRecovery(requestId: String) {
         val session = sessions.read() ?: return
@@ -157,8 +168,11 @@ class Repository(context: Context) {
     }
 
     internal suspend fun recoverSignal(requestId: String, expected: OfflineIdentity): String? {
-        if (!expected.matches(identity) || prefs.getString("signalSession",null) != expected.sessionId ||
-            prefs.getString("signalSite",null) != siteId) return null
+        if (!isCurrentSignal(requestId, expected)) return null
+        prefs.getString("localCallId", null)?.let { id ->
+            sendSignalReply(requestId, id, expected)
+            return id
+        }
         val saved = prefs.getString("pendingSignal", null)?.let(::JSONObject) ?: return null
         if (saved.optString("requestId") != requestId) return null
         val body = jsonMap(saved).toMutableMap()
@@ -168,12 +182,70 @@ class Repository(context: Context) {
         val result = queuedRequest(expected, "POST", "/incidents", body)
         val incident = result["incident"] as? Map<*, *> ?: throw IOException("사건 응답이 비어 있어요.")
         val id = incident["id"] as? String ?: throw IOException("사건 번호를 확인할 수 없어요.")
-        if (prefs.getString("localAlert", null) == requestId && expected.matches(identity)) {
-            prefs.edit().putString("localCallId",id).remove("pendingSignal").remove("signalFailed").commit()
+        synchronized(signalLock) {
+            if (isCurrentSignal(requestId, expected) && prefs.getString("localCallId", null) == null) {
+                prefs.edit().putString("localCallId",id).remove("pendingSignal").remove("signalFailed").commit()
+            }
         }
+        sendSignalReply(requestId, id, expected)
         return id
     }
-    companion object { private val deviceLock = Any(); private const val queueTag = "nest-offline-commands" }
+
+    private fun isCurrentSignal(id: String, expected: OfflineIdentity) =
+        expected.matches(identity) && prefs.getString("localAlert", null) == id &&
+            prefs.getString("signalSession", null) == expected.sessionId && prefs.getString("signalSite", null) == expected.siteId
+
+    internal fun sensorCheck(): LocalSensorCheck? {
+        val id = prefs.getString("localAlert", null) ?: return null
+        if (!isCurrentSignal(id, identity)) return null
+        val at = prefs.getLong("signalAt", 0L)
+        if (at <= 0) return null
+        return LocalSensorCheck(id, at, prefs.getString("localCallId", null),
+            prefs.getString("signalReply", null)?.let { JSONObject(it).getString("response") },
+            prefs.getBoolean("signalReplySent", false), prefs.getBoolean("signalFailed", false))
+    }
+
+    internal fun saveSignalReply(id: String, response: String, now: Long): Boolean {
+        synchronized(signalLock) {
+            val check = sensorCheck()?.takeIf { it.id == id } ?: return false
+            if (!check.canAnswer(now)) return false
+            val body = mapOf("requestId" to UUID.randomUUID().toString(), "response" to response)
+            if (!prefs.edit().putString("signalReply", JSONObject(body).toString()).commit()) return false
+        }
+        scheduleSignalRecovery(id)
+        return true
+    }
+
+    private suspend fun sendSignalReply(signalId: String, callId: String, expected: OfflineIdentity) {
+        val path = "/incidents/$callId/worker-response"
+        val body = synchronized(signalLock) {
+            if (!isCurrentSignal(signalId, expected) || prefs.getBoolean("signalReplySent", false)) return
+            val reply = prefs.getString("signalReply", null)?.let { jsonMap(JSONObject(it)) } ?: return
+            enqueueCommand(expected, "PUT", path, reply, signalId)
+            reply
+        }
+        try {
+            queuedRequest(expected, "PUT", path, body)
+            finishSignalReply(signalId, expected, sent = true)
+        } catch (_: IOException) {
+            // The same idempotent response is already queued for delivery.
+        }
+    }
+
+    internal fun finishSignalReply(id: String, expected: OfflineIdentity, sent: Boolean) = synchronized(signalLock) {
+        if (!isCurrentSignal(id, expected) || prefs.getBoolean("signalReplySent", false)) return
+        val edit = prefs.edit().putBoolean("signalReplySent", sent).putBoolean("signalFailed", !sent)
+        if (sent && sensorCheck()?.reply == "okay") edit.putLong("safeAnswerAt", System.currentTimeMillis())
+        edit.apply()
+    }
+
+    internal fun signalReplyDelivered(id: String, expected: OfflineIdentity) =
+        isCurrentSignal(id, expected) && prefs.getBoolean("signalReplySent", false)
+    companion object {
+        private val deviceLock = Any()
+        internal val signalLock = Any()
+        private const val queueTag = "nest-offline-commands"
+    }
 }
 
 internal fun jsonMap(json: JSONObject): Map<String, Any?> = json.keys().asSequence().associateWith { jsonValue(json.get(it)) }
@@ -191,6 +263,8 @@ class CommandWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         if (!expected.matches(repo.identity)) return Result.failure()
         val method = inputData.getString("method") ?: return Result.failure()
         val path = inputData.getString("path") ?: return Result.failure()
+        val signalId = inputData.getString("signalReplyId")
+        if (signalId != null && repo.signalReplyDelivered(signalId, expected)) return Result.success()
         return try {
             val body = jsonMap(JSONObject(inputData.getString("body") ?: "{}"))
             try {
@@ -202,11 +276,16 @@ class CommandWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 // Opening 119 after a case was closed is a site event, not part of its closed history.
                 repo.queuedRequest(expected, "POST", "/sites/${expected.siteId}/dial-intents", body)
             }
+            signalId?.let { repo.finishSignalReply(it, expected, sent = true) }
             Result.success()
         } catch (error: ApiException) {
-            if (error.retryable && runAttemptCount < 8) Result.retry() else Result.failure()
+            if (error.retryable && runAttemptCount < 8) return Result.retry()
+            signalId?.let { repo.finishSignalReply(it, expected, sent = false) }
+            Result.failure()
         } catch (_: IOException) {
-            if (runAttemptCount < 8) Result.retry() else Result.failure()
+            if (runAttemptCount < 8) return Result.retry()
+            signalId?.let { repo.finishSignalReply(it, expected, sent = false) }
+            Result.failure()
         } catch (_: IllegalArgumentException) { Result.failure() }
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.window.DialogProperties
  val snackbar=remember{SnackbarHostState()}
  fun navigate(destination:WorkerPage){if(destination==WorkerPage.RECORDS)recordTimeline=false;if(destination==WorkerPage.TODAY)controller.loadDay(todayKey());pageName=destination.name}
  fun open(route:String){when(route){
+  "signal-sent"->{if(sheet=="signal-response")sheet=null}
   "connect"->{sheet=null;controller.beginOnboarding(if(state.preview)"login" else "code")}
   "simulate-self"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_SELF)}
   "simulate-peer"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_PEER)}
@@ -41,11 +42,15 @@ import androidx.compose.ui.window.DialogProperties
  LaunchedEffect(controller.feedback){controller.feedback?.let{snackbar.showSnackbar(it);controller.feedback=null}}
  LaunchedEffect(controller.openCallId,state.calls){val id=controller.openCallId;val call=state.calls.firstOrNull{it.id==id};if(call!=null){navigate(WorkerPage.TODAY);if(call.stage!="self"||!call.isSubject(state.uid))sheet="call:$id";controller.openCallId=null}}
  // 15초 안에 응답하지 못했거나 도움을 요청하면 3-3 화면을 바로 띄운다.
+ val sensor=controller.sensorCheck?.takeUnless{state.preview}
+ LaunchedEffect(sensor?.id){if(sheet=="signal-response"&&sensor?.reply==null)sheet=null}
  val ownCall=state.calls.firstOrNull{it.isSubject(state.uid)&&it.stage=="peer"&&it.status!="closed"}?.id
  val appContext=LocalContext.current
  LaunchedEffect(ownCall){if(ownCall!=null){open("call:$ownCall");if(state.calls.any{it.id==ownCall&&controller.now-it.deadline<60_000})SafetyAlarm.beacon(appContext,voice=if(SituationRecorder.active)SafetySpeech.RECORDING else SafetySpeech.CALLING)}else{if(SafetyAlarm.beaconOn)SafetyAlarm.stop();if(SituationRecorder.active)SituationRecorder.stop()}}
+ val recordingId=controller.signalRecordingId
+ LaunchedEffect(recordingId){if(recordingId!=null){controller.takeSignalRecording();actions.record(recordingId)}}
  val onboarding=controller.onboarding
- if(onboarding!=null){WorkerOnboarding(onboarding,controller,actions);return}
+ if(onboarding!=null){WorkerOnboarding(onboarding,controller,actions);SensorCheckDialog(controller,actions);return}
  BackHandler(enabled=page!=WorkerPage.TODAY&&sheet==null){navigate(WorkerPage.TODAY)}
  Surface(Modifier.fillMaxSize(),color=CanvasColor){Box(Modifier.fillMaxSize().safeDrawingPadding()){
   Scaffold(containerColor=CanvasColor,contentWindowInsets=WindowInsets(0,0,0,0),snackbarHost={SnackbarHost(snackbar)},topBar={
@@ -96,6 +101,12 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="site"->{SLPill(if(state.preview)"체험 현장" else "연결된 현장",amber=state.preview);Text(state.site,fontSize=23.sp,fontWeight=FontWeight.Bold,color=Ink);DetailRow("참여 코드",state.code);DetailRow("작업 구역",state.zone);DetailRow("안전 동료",state.buddyName);SmallNote(if(state.preview)"현재는 기능을 살펴보는 체험 모드예요. 실제 현장에 참여하려면 계정과 관리자 참여 코드를 연결해 주세요." else "이 현장의 근로·안전 기록을 앱과 관리자 대시보드에서 함께 확인합니다.");SLButton(if(state.preview)"실제 현장 연결하기" else "다른 현장 연결",{sheet="connect"},icon="link")}
    activeSheet=="requests"->{state.prompts.filter{it.state=="pending"||it.state=="unverified"}.forEach{prompt->MenuRow("shield",if(prompt.state=="pending")"안전 상태 확인 요청" else "응답 없이 만료된 요청",clockText(prompt.dueAt)){sheet="prompt:${prompt.id}"}};if(state.calls.isEmpty())EmptyState("bell","새로운 안전 확인 요청이 없어요","요청이 오면 휴대폰 알림과 이 화면에 표시돼요.");state.calls.forEach{call->CallSummary(call,state.uid){controller.openCall(call.id);sheet="call:${call.id}"}}}
    activeSheet=="call-failed"->CallFailedSheet(state.foremanPhone,controller.busy,actions.dial,actions.phone){controller.retrySignal();sheet=null}
+   activeSheet=="signal-response"&&sensor!=null->{
+    Text(if(sensor.reply=="help_needed")"도움 요청" else "괜찮다는 응답",fontSize=24.sp,fontWeight=FontWeight.Bold,color=Ink)
+    NoteText(if(sensor.failed)"아직 전달을 확인하지 못했어요. 다시 시도하거나 119에 직접 연락해 주세요." else "휴대폰에 응답을 남겼어요. 서버 전달을 기다리고 있어요.")
+    if(sensor.failed)SLButton("다시 시도",controller::retrySignal,enabled=!controller.busy)
+    SLButton("119 전화",actions.dial,icon="phone",color=Danger)
+   }
    activeSheet.startsWith("ack:")->AckSheet(state.calls.firstOrNull{it.id==activeSheet.substringAfter(':')}){sheet=null;navigate(WorkerPage.TODAY)}
    activeSheet.startsWith("report:")->{
     val id=activeSheet.substringAfter(':')
@@ -128,12 +139,26 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 모드로 전환",{controller.usePreview();sheet=null})}
   }
  }}
- state.selfCall?.let{call->SelfCheckDialog(call,controller.now,controller.incidentBusy(call.id),{controller.respond(call.id,"safe")},{controller.respond(call.id,"help");actions.record(call.id)},{controller.respondByVoice(call.id)},{actions.dialIncident(call.id)},state.preview)}
+ SensorCheckDialog(controller,actions)
+ state.selfCall?.takeUnless{call->
+  sensor!=null&&(sensor.canAnswer(controller.now)||call.id==sensor.callId||call.createdAt==sensor.detectedAt)
+ }?.let{call->
+  SelfCheckDialog(call.id,call.remainingSeconds(controller.now),controller.incidentBusy(call.id),{controller.respond(call.id,"safe")},
+   {controller.respond(call.id,"help");actions.record(call.id)},{controller.respondByVoice(call.id)},{actions.dialIncident(call.id)},state.preview)
+ }
+}
+
+@Composable private fun SensorCheckDialog(controller:WorkerController,actions:WorkerActions){
+ val sensor=controller.sensorCheck?.takeIf{!controller.state.preview&&it.canAnswer(controller.now)}?:return
+ SelfCheckDialog(sensor.id,sensor.remainingSeconds(controller.now),false,
+  {controller.answerSensor(sensor.id,false)},{controller.answerSensor(sensor.id,true)},{controller.answerSensor(sensor.id,false)},
+  {sensor.callId?.let(actions.dialIncident)?:actions.dial()},preview=false)
 }
 
 private fun sheetTitle(route:String)=when{
  route.startsWith("ack:")->"본인 응답"
  route=="call-failed"->"호출 확인 필요"
+ route=="signal-response"->"본인 응답 전달"
  route.startsWith("report:")->"사고 경위 보고서"
  route.startsWith("call:")->"긴급 대응"
  route.startsWith("risk:")->"위험 신고 상세"
@@ -164,10 +189,10 @@ private fun sheetTitle(route:String)=when{
 }
 
 // 3-1 본인 확인 15초. 탭을 숨기고 괜찮아요와 119만 크게 보여준다.
-@Composable private fun SelfCheckDialog(call:WorkerCall,now:Long,busy:Boolean,onSafe:()->Unit,onHelp:()->Unit,onVoiceSafe:()->Unit,onDial:()->Unit,preview:Boolean){val remaining=call.remainingSeconds(now);val bars=WindowInsets.safeDrawing.asPaddingValues();val context=LocalContext.current
+@Composable private fun SelfCheckDialog(callId:String,remaining:Long,busy:Boolean,onSafe:()->Unit,onHelp:()->Unit,onVoiceSafe:()->Unit,onDial:()->Unit,preview:Boolean){val bars=WindowInsets.safeDrawing.asPaddingValues();val context=LocalContext.current
  // 마이크를 쓰면 처음부터 듣는다. 안내 음성이 나오는 중에 답해도 된다.
  val canListen=remember{VoiceListener.hasMicrophone(context)&&VoiceListener.available(context)};val askHelp by rememberUpdatedState(onHelp);val sayOkay by rememberUpdatedState(onVoiceSafe)
- DisposableEffect(call.id){var asked=false;SafetyAlarm.start(context,remaining*1000,SafetySpeech.SELF_CHECK,listening=canListen);val listener=VoiceListener(context,continuous=true,onPartial={},onHeard={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.HELP){asked=true;askHelp()}},onSettled={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.OKAY){asked=true;sayOkay()}},onGap={SafetyAlarm.pulse(context)});if(canListen)listener.start();onDispose{listener.stop();SafetyAlarm.stop()}}
+ DisposableEffect(callId){var asked=false;SafetyAlarm.start(context,remaining*1000,SafetySpeech.SELF_CHECK,listening=canListen);val listener=VoiceListener(context,continuous=true,onPartial={},onHeard={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.HELP){asked=true;askHelp()}},onSettled={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.OKAY){asked=true;sayOkay()}},onGap={SafetyAlarm.pulse(context)});if(canListen)listener.start();onDispose{listener.stop();SafetyAlarm.stop()}}
  Dialog(onDismissRequest={},properties=DialogProperties(dismissOnBackPress=false,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
   Surface(Modifier.fillMaxSize(),color=Color.White){Column(Modifier.fillMaxSize().padding(bars)){
    TapeStrip()

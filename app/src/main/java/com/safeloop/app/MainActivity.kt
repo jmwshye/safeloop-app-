@@ -106,7 +106,9 @@ class MainActivity:ComponentActivity(){
   if(intent.getBooleanExtra("dial119",false)){intent.removeExtra("dial119");dial(intent.getStringExtra("callId"),matches);return}
   if(matches)intent.getStringExtra("notificationType")?.let{controller.openNotice(it,intent.getStringExtra("entityId"))}
   intent.getStringExtra("callId")?.let{if(matches)controller.openCall(it)else controller.feedback="현재 연결한 계정·현장의 알림이 아니에요."}
-  if(intent.getBooleanExtra("alert",false)&&intent.getStringExtra("callId")==null&&!controller.state.preview&&matches)controller.requestedRoute="call-failed"
+  if(intent.getBooleanExtra("alert",false)&&intent.getStringExtra("callId")==null&&!controller.state.preview&&matches){
+   intent.getStringExtra("localAlert")?.let(controller::openSensorNotification)
+  }
  }
 
  private fun performNotificationAction(action:NotificationAction) {
