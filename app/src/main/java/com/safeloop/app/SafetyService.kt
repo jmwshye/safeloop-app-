@@ -34,6 +34,9 @@ class SafetyService : Service(), SensorEventListener {
     /** 충격 앞뒤를 다시 보기 위한 센서 값. v1 판정과 감지 시험 기록에 쓴다. */
     private val trace = SensorTrace()
     private var screenWatched = false
+    /** 블루투스 근접 감지(Features.BLE_PROXIMITY). 꺼져 있거나 안 되면 감시와 호출은 그대로 동작한다. */
+    private var advertiser: BleAdvertiser? = null
+    private var bleToken: String? = null
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             trace.add(SystemClock.elapsedRealtime(), SensorTrace.SCREEN, if (intent.action == Intent.ACTION_SCREEN_ON) 1.0 else 0.0)
@@ -78,6 +81,12 @@ class SafetyService : Service(), SensorEventListener {
         prefs.edit().putBoolean("monitoring", true).apply()
         prefs.registerOnSharedPreferenceChangeListener(safeAnswer)
         if (!prefs.getBoolean("previewMonitoring", false)) scope.launch { heartbeat() }
+        // 체험 모드에서는 신호를 내지도 듣지도 않는다.
+        if (!prefs.getBoolean("previewMonitoring", false) && BleProximity.inService(this)) {
+            val token = BleProximity.shiftToken(prefs, prefs.getString("attendanceId", null))
+            advertiser = BleAdvertiser(this).takeIf { it.start(token) }
+            bleToken = token
+        }
     }
 
     private suspend fun heartbeat() {
@@ -162,6 +171,7 @@ class SafetyService : Service(), SensorEventListener {
         val peakG = detector.lastDetectedPeakG.coerceIn(0.0, 1000.0)
         notifySelf(null, "움직임 변화가 감지되었습니다. 괜찮으세요? 서버 연결 중…", localId)
         scope.launch { reportSignal(localId, detectedAt, peakG, window) }
+        if (bleToken != null) scope.launch { listenNearby(localId, detectedAt) }
     }
 
     private suspend fun reportSignal(requestId: String, detectedAt: Instant, peakG: Double?, window: List<Map<String, Any>>) {
@@ -198,6 +208,19 @@ class SafetyService : Service(), SensorEventListener {
         }
     }
 
+    /**
+     * 사건 직후 10초 동안 근처 동료 폰의 신호를 듣는다. 사건 보내기를 기다리게 하지 않는다.
+     * 서버 형식(nearby)을 합의하기 전이라 들린 목록은 이 폰에만 남긴다.
+     */
+    private suspend fun listenNearby(alertId: String, detectedAt: Instant) {
+        val collector = NearbyCollector(ownToken = bleToken)
+        val scanner = BleScanner(this)
+        val listening = withContext(Dispatchers.Main) { scanner.start(lowLatency = true, onSeen = collector::add) }
+        try { if (listening) delay(BleProximity.LISTEN_MS) }
+        finally { withContext(NonCancellable + Dispatchers.Main) { scanner.stop() } }
+        BleProximity.saveNearby(this, NearbyRecord(alertId, detectedAt.toEpochMilli(), collector.snapshot(), if (listening) "" else BleRadio.status(this).label))
+    }
+
     /** 감지 시험 기록: 충격 10초 전부터 관찰이 끝난 지금까지. 파일 쓰기는 화면 스레드 밖에서 한다. */
     private fun saveTrace(detected: Boolean, highRisk: Boolean, at: Long, assessment: FallAssessment) {
         val impact = detector.lastImpactAt
@@ -231,6 +254,7 @@ class SafetyService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         prefs.unregisterOnSharedPreferenceChangeListener(safeAnswer)
+        advertiser?.stop()
         if (screenWatched) runCatching { unregisterReceiver(screenReceiver) }
         if (::sensors.isInitialized) sensors.unregisterListener(this)
         wakeLock?.let { if (it.isHeld) it.release() }

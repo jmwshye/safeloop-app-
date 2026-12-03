@@ -58,6 +58,7 @@ class ScreenCaptureTest {
     }
 
     @Test fun today1BeforeWork() = shot("1-1-today-before") { HomePage(base) }
+    @Test fun devBleMeasure() = shot("dev-ble-measure") { BleSheet {} }
     @Test fun today2Tasks() = shot("1-2-today-tasks") { HomePage(working) }
     @Test fun today3Working() = shot("2-1-working") { HomePage(done) }
     @Test fun today4MonitorOff() = shot("2-1-monitor-off") { HomePage(done.copy(monitoring = false)) }
