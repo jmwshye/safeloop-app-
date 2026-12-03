@@ -31,10 +31,6 @@ export const checkPeerSchema = z
   })
   .refine((x) => x.outcome === 'checked' || !x.photoId);
 export type PeerInput = z.infer<typeof checkPeerSchema>;
-export const pairSchema = z.strictObject({
-  workerId: z.uuid(),
-  buddyId: z.uuid(),
-});
 export const replySchema = z.strictObject({
   response: z.enum(['okay', 'help_needed']),
 });

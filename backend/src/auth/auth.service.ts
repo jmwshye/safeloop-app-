@@ -9,7 +9,12 @@ import { and, eq, gt, lte } from 'drizzle-orm';
 import { DatabaseService } from '../database.service.js';
 import { sessions, users } from '../database/schema.js';
 import { hashPassword, verifyPassword } from './password-hasher.js';
-import type { LoginInput, SignupInput } from './auth.schemas.js';
+import type {
+  ForemanSignupInput,
+  LoginInput,
+  SignupInput,
+} from './auth.schemas.js';
+import { insertForemanSite } from '../sites/site-registration.js';
 
 const publicUserFields = { id: users.id, name: users.name, email: users.email };
 const sessionDurationMs = 7 * 24 * 60 * 60 * 1000;
@@ -33,7 +38,28 @@ export class AuthService implements OnModuleInit {
 
   async signup(input: SignupInput) {
     const passwordHash = await hashPassword(input.password);
-    const [user] = await this.database.db
+    return {
+      user: await this.insertUser(this.database.db, input, passwordHash),
+    };
+  }
+
+  async signupForeman(input: ForemanSignupInput) {
+    const passwordHash = await hashPassword(input.password);
+    return this.database.db.transaction(async (tx) => {
+      const user = await this.insertUser(tx, input, passwordHash);
+      const site = await insertForemanSite(tx, user.id, {
+        name: input.siteName,
+      });
+      return { user, site };
+    });
+  }
+
+  private async insertUser(
+    db: Pick<DatabaseService['db'], 'insert'>,
+    input: SignupInput,
+    passwordHash: string,
+  ) {
+    const [user] = await db
       .insert(users)
       .values({
         name: input.name,
@@ -43,7 +69,7 @@ export class AuthService implements OnModuleInit {
       .onConflictDoNothing({ target: users.email })
       .returning(publicUserFields);
     if (!user) throw new ConflictException();
-    return { user };
+    return user;
   }
 
   async login(input: LoginInput) {

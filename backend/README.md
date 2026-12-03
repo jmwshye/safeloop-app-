@@ -126,3 +126,8 @@ $pgData = "$env:LOCALAPPDATA\SAFELOOP\postgresql\18\data"
 ```
 
 DB 종료: `& "$pgBin\pg_ctl.exe" stop -D $pgData -m fast -w`
+## 위치 관제와 보고서
+
+위치 관제를 사용하려면 마이그레이션 `0005_current_locations`를 적용한다. 관리자 웹과 Android 앱은 같은 NestJS 서버를 가리켜야 한다. 관리자 웹의 현장 설정에 기준 위도·경도를 저장하면 최신 위치를 기준점 주변에 표시한다. 건축 도면을 등록하거나 위·경도를 층으로 변환하는 기능은 별도의 도면·층 정보가 필요하다.
+
+PDF는 Noto Sans KR을 포함한 A4 흑백 현장 기록 서식이다. 월간 집계는 [근로내용 확인신고서](https://www.law.go.kr/LSW/flDownload.do?flSeq=169482103)와 [작업 전 안전점검회의 가이드](https://www.moel.go.kr/policy/policydata/view.do?bbs_seq=20230200582)의 항목을 참고했다. 개인 근로 기록은 [임금대장](https://www.law.go.kr/flDownload.do?bylClsCd=110202&flSeq=149281947&gubun=), 사고 경위는 [산업재해조사표](https://www.moel.go.kr/local/cheongju/info/dataroom/view.do?bbs_seq=20260100716)의 항목을 참고했다. 용도는 현장 내부 확인용이다.

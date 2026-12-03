@@ -428,7 +428,26 @@ test(
           )
         ).body.attendance;
         assert.equal(secondShift.locationStatus, 'inside');
-        assert.equal(secondShift.buddyUserId, first.user.id);
+        assert.equal(secondShift.buddyUserId, northForeman.user.id);
+        for (const [who, shift] of [
+          [first, firstShift],
+          [second, secondShift],
+        ]) {
+          assert.equal(
+            (
+              await put(
+                sitePath + '/locations/current',
+                {
+                  ...fix,
+                  capturedAt: new Date().toISOString(),
+                  attendanceId: shift.id,
+                },
+                who.token,
+              )
+            ).status,
+            200,
+          );
+        }
         assert.equal(
           (await get('/attendances/today', first.token)).body.attendance
             .buddyUserId,
@@ -689,23 +708,18 @@ test(
           highRiskPrompts.filter((p) => p.kind === 'high_risk_end').length,
           2,
         );
-        const assign = sitePath + '/buddy-assignment';
         assert.equal(
           (
             await put(
-              assign,
-              { workerId: first.user.id, buddyId: northForeman.user.id },
-              second.token,
-            )
-          ).status,
-          403,
-        );
-        assert.equal(
-          (
-            await put(
-              assign,
-              { workerId: first.user.id, buddyId: northForeman.user.id },
-              northForeman.token,
+              sitePath + '/locations/current',
+              {
+                attendanceId: firstShift.id,
+                latitude: 37.6,
+                longitude: 127,
+                accuracyMeters: 5,
+                capturedAt: new Date().toISOString(),
+              },
+              first.token,
             )
           ).status,
           200,

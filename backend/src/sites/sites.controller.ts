@@ -18,6 +18,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { AuthGuard, type AuthenticatedRequest } from '../auth/auth.guard.js';
 import { SitesService } from './sites.service.js';
+import { SiteLocationsService } from './site-locations.service.js';
 import {
   createSiteSchema,
   inputFor,
@@ -50,7 +51,33 @@ function readCode(body: unknown): string {
 @Controller('sites')
 @UseGuards(AuthGuard)
 export class SitesController {
-  constructor(private readonly sites: SitesService) {}
+  constructor(
+    private readonly sites: SitesService,
+    private readonly locations: SiteLocationsService,
+  ) {}
+
+  @Get(':siteId/locations')
+  @Header('Cache-Control', 'no-store')
+  latestLocations(
+    @Param('siteId') siteId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.locations.list(inputFor(siteIdSchema, siteId), request.user.id);
+  }
+
+  @Put(':siteId/locations/current')
+  @Header('Cache-Control', 'no-store')
+  updateLocation(
+    @Param('siteId') siteId: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() body: unknown,
+  ) {
+    return this.locations.put(
+      inputFor(siteIdSchema, siteId),
+      request.user.id,
+      body,
+    );
+  }
 
   @Post()
   @Header('Cache-Control', 'no-store')

@@ -21,12 +21,13 @@ import type {
   SafetyCheckInput,
 } from './attendance.schemas.js';
 import {
-  autoPair,
   conflict,
   joinedProfile,
   lockSite,
   schedulePrompts,
 } from './shift-operations.js';
+import { refreshNearbyBuddies } from './nearby-buddies.js';
+import { currentLocations } from '../database/location-schema.js';
 import { locationAt, workDateAt } from './work-time.js';
 
 type Attendance = typeof attendances.$inferSelect;
@@ -125,6 +126,7 @@ export class AttendanceService {
           zone: profile.zone,
           expectedWage: profile.expectedWage,
           locationStatus: locationAt(site, input.location, checkedInAt),
+          buddyUserId: userId === site.foremanUserId ? null : site.foremanUserId,
         })
         .onConflictDoNothing({
           target: [attendances.userId, attendances.workDate],
@@ -155,11 +157,11 @@ export class AttendanceService {
               zone: profile.zone,
               expectedWage: profile.expectedWage,
               locationStatus: 'unverified',
+              buddyUserId: userId === site.foremanUserId ? null : site.foremanUserId,
             })
             .where(eq(attendances.id, existing.id))
             .returning();
-          const paired = await autoPair(tx, linked, site);
-          await schedulePrompts(tx, site, paired, checkedInAt);
+          await schedulePrompts(tx, site, linked, checkedInAt);
           await appendEvent(tx, {
             siteId,
             entityId: linked.id,
@@ -186,7 +188,7 @@ export class AttendanceService {
               uniqueKey: `review:linked:${linked.id}`,
             });
           }
-          return { created: false, attendance: responseFor(paired) };
+          return { created: false, attendance: responseFor(linked) };
         }
         if (!existing || existing.siteId !== siteId.toLowerCase())
           conflict(
@@ -195,8 +197,7 @@ export class AttendanceService {
           );
         return { created: false, attendance: responseFor(existing) };
       }
-      const paired = await autoPair(tx, created, site);
-      await schedulePrompts(tx, site, paired);
+      await schedulePrompts(tx, site, created);
       await appendEvent(tx, {
         siteId,
         actorId: userId,
@@ -206,7 +207,7 @@ export class AttendanceService {
         source: 'human',
         details: { locationStatus: created.locationStatus },
       });
-      return { created: true, attendance: responseFor(paired) };
+      return { created: true, attendance: responseFor(created) };
     });
   }
 
@@ -283,20 +284,8 @@ export class AttendanceService {
         .returning();
       await tx.delete(shiftDevices).where(eq(shiftDevices.attendanceId, id));
       if (site) {
-        // Reassign an active peer; retain the departing worker's historical buddy.
-        const [remaining] = await tx
-          .select()
-          .from(attendances)
-          .where(
-            and(
-              eq(attendances.siteId, site.id),
-              eq(attendances.workDate, record.workDate),
-              eq(attendances.buddyUserId, userId),
-              isNull(attendances.checkedOutAt),
-            ),
-          );
-        if (remaining && userId !== site.foremanUserId)
-          await autoPair(tx, remaining, site);
+        await tx.delete(currentLocations).where(eq(currentLocations.attendanceId, id));
+        await refreshNearbyBuddies(tx, site, now);
         await appendEvent(tx, {
           siteId: site.id,
           actorId: userId,

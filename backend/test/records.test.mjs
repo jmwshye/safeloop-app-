@@ -415,10 +415,21 @@ test(
           { task: 'ladder' },
         );
         assert.equal(task.status, 200);
-        assert.equal(
-          (await call(peer, 'POST', '/attendances', { siteId })).status,
-          201,
-        );
+        const peerShift = await call(peer, 'POST', '/attendances', { siteId });
+        assert.equal(peerShift.status, 201);
+        for (const [who, shiftId] of [
+          [worker, attendance.id],
+          [peer, peerShift.data.attendance.id],
+        ]) {
+          const location = await call(who, 'PUT', path + '/locations/current', {
+            attendanceId: shiftId,
+            latitude: 37.54,
+            longitude: 127,
+            accuracyMeters: 5,
+            capturedAt: new Date().toISOString(),
+          });
+          assert.equal(location.status, 200);
+        }
         const {
           data: { risk },
         } = await call(worker, 'POST', path + '/risks', {

@@ -1,5 +1,5 @@
 import { HttpException, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   attendances,
   siteMemberships,
@@ -48,45 +48,6 @@ export async function joinedProfile(tx: Tx, siteId: string, userId: string) {
   if (!profile.occupation || !profile.zone)
     conflict('SITE_PROFILE_REQUIRED', '직종과 작업 구역을 등록해 주세요.');
   return { ...profile, occupation: profile.occupation, zone: profile.zone };
-}
-
-export async function autoPair(
-  tx: Tx,
-  record: typeof attendances.$inferSelect,
-  site: typeof sites.$inferSelect,
-) {
-  // The foreman covers any number of unpaired workers; worker-to-worker pairs are reciprocal.
-  if (record.userId === site.foremanUserId) return record;
-  const [partner] = await tx
-    .select()
-    .from(attendances)
-    .where(
-      and(
-        eq(attendances.siteId, site.id),
-        eq(attendances.workDate, record.workDate),
-        eq(attendances.zone, record.zone!),
-        ne(attendances.userId, record.userId),
-        ne(attendances.userId, site.foremanUserId),
-        isNull(attendances.checkedOutAt),
-        or(
-          isNull(attendances.buddyUserId),
-          eq(attendances.buddyUserId, site.foremanUserId),
-        ),
-      ),
-    )
-    .orderBy(asc(attendances.checkedInAt), asc(attendances.id))
-    .limit(1);
-  if (partner)
-    await tx
-      .update(attendances)
-      .set({ buddyUserId: record.userId })
-      .where(eq(attendances.id, partner.id));
-  const [updated] = await tx
-    .update(attendances)
-    .set({ buddyUserId: partner?.userId ?? site.foremanUserId })
-    .where(eq(attendances.id, record.id))
-    .returning();
-  return updated;
 }
 
 export async function schedulePrompts(

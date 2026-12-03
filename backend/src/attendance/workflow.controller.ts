@@ -18,7 +18,6 @@ import {
   deviceSchema,
   highRiskSchema,
   locationSchema,
-  pairSchema,
   replySchema,
 } from './attendance.schemas.js';
 import { AttendanceService } from './attendance.service.js';
@@ -106,15 +105,6 @@ export class SiteTeamController {
   @Get('workers')
   workers(@Req() r: AuthenticatedRequest, @Param('siteId') site: string) {
     return this.work.workers(id(site), r.user.id);
-  }
-  @Put('buddy-assignment')
-  pair(
-    @Req() r: AuthenticatedRequest,
-    @Param('siteId') site: string,
-    @Body() body: unknown,
-  ) {
-    const pair = inputFor(pairSchema, body);
-    return this.work.reassign(id(site), r.user.id, pair.workerId, pair.buddyId);
   }
   @Get('safety-requests')
   requests(@Req() r: AuthenticatedRequest, @Param('siteId') site: string) {

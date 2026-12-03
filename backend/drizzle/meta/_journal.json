@@ -36,6 +36,27 @@
       "when": 1793592169336,
       "tag": "0004_review_consistency",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796035935178,
+      "tag": "0005_current_locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796038795216,
+      "tag": "0006_floor_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796261449641,
+      "tag": "0007_site_buildings",
+      "breakpoints": true
     }
   ]
 }

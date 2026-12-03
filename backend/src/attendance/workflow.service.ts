@@ -13,9 +13,9 @@ import {
 import { IncidentService } from '../incidents/incident.service.js';
 import { appendEvent, bindPhoto } from '../records/records.js';
 import { enqueueNotice } from '../records/notices.js';
-import { denySite, requireSiteForeman } from '../sites/site-access.js';
+import { requireSiteForeman } from '../sites/site-access.js';
 import type { DeviceInput, PeerInput } from './attendance.schemas.js';
-import { addPrompt, conflict, lockSite } from './shift-operations.js';
+import { addPrompt, conflict } from './shift-operations.js';
 import { workDateAt } from './work-time.js';
 
 const freshnessMs = 5 * 60_000;
@@ -329,76 +329,6 @@ export class WorkflowService {
         details: { response: answer, kind: prompt.kind },
       });
       return { prompt: saved };
-    });
-  }
-
-  async reassign(
-    siteId: string,
-    userId: string,
-    worker: string,
-    buddy: string,
-  ) {
-    return this.database.db.transaction(async (tx) => {
-      const site = await lockSite(tx, siteId);
-      if (site.foremanUserId !== userId) denySite();
-      if (worker === buddy)
-        conflict('BUDDY_SELF', '다른 동료를 선택해 주세요.');
-      const active = await tx
-        .select()
-        .from(attendances)
-        .where(
-          and(eq(attendances.siteId, siteId), isNull(attendances.checkedOutAt)),
-        );
-      const first = active.find((r) => r.userId === worker);
-      const second = active.find((r) => r.userId === buddy);
-      if (!first || (!second && buddy !== site.foremanUserId))
-        throw new NotFoundException();
-      if (worker === site.foremanUserId)
-        conflict(
-          'BUDDY_FOREMAN',
-          '작업자를 먼저 선택하고 반장을 확인 담당으로 지정해 주세요.',
-        );
-      if (
-        first.buddyUserId === buddy &&
-        (buddy === site.foremanUserId || second?.buddyUserId === worker)
-      )
-        return { workerId: worker, buddyId: buddy };
-      for (const rec of active) {
-        if (
-          rec.userId === worker ||
-          rec.userId === site.foremanUserId ||
-          rec.userId === buddy
-        )
-          continue;
-        if (
-          rec.buddyUserId === worker ||
-          (buddy !== site.foremanUserId && rec.buddyUserId === buddy)
-        ) {
-          await tx
-            .update(attendances)
-            .set({ buddyUserId: site.foremanUserId })
-            .where(eq(attendances.id, rec.id));
-        }
-      }
-      await tx
-        .update(attendances)
-        .set({ buddyUserId: buddy })
-        .where(eq(attendances.id, first.id));
-      if (second && buddy !== site.foremanUserId)
-        await tx
-          .update(attendances)
-          .set({ buddyUserId: worker })
-          .where(eq(attendances.id, second.id));
-      await appendEvent(tx, {
-        siteId,
-        entityId: first.id,
-        actorId: userId,
-        subjectId: worker,
-        type: 'peer.assigned',
-        source: 'human',
-        details: { buddyId: buddy },
-      });
-      return { workerId: worker, buddyId: buddy };
     });
   }
 

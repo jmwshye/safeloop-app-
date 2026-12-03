@@ -3,13 +3,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { and, asc, eq, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database.service.js';
 import { siteMemberships, sites, users } from '../database/schema.js';
 import { requireSiteForeman, requireSiteMember } from './site-access.js';
 import { lockSite, reschedulePrompts } from '../attendance/shift-operations.js';
 import type { SiteCreation, SiteSetup, WorkProfile } from './sites.schemas.js';
+import { insertForemanSite } from './site-registration.js';
 
 function siteByCode(
   db: Pick<DatabaseService['db'], 'select'>,
@@ -53,21 +54,11 @@ export class SitesService {
           return { site: { id: prior.id, name: prior.name, code: prior.code } };
         }
       }
-      let site;
-      while (!site) {
-        [site] = await tx
-          .insert(sites)
-          .values({
-            ...settings,
-            creationRequestId: input.requestId,
-            creationFingerprint: input.requestId ? fingerprint : null,
-            foremanUserId: userId,
-            code: randomBytes(6).toString('hex').toUpperCase(),
-          })
-          .onConflictDoNothing({ target: sites.code })
-          .returning({ id: sites.id, name: sites.name, code: sites.code });
-      }
-      await tx.insert(siteMemberships).values({ siteId: site.id, userId });
+      const site = await insertForemanSite(tx, userId, {
+        ...settings,
+        creationRequestId: input.requestId,
+        creationFingerprint: input.requestId ? fingerprint : null,
+      });
       return { site };
     });
   }

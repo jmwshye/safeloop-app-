@@ -1,5 +1,3 @@
-import { fileURLToPath } from 'node:url';
-import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 
 const format = z.enum(['json', 'csv', 'pdf']).default('json');
@@ -143,51 +141,4 @@ export function makeCsv(file: ReportFile) {
       '\r\n',
     'utf8',
   );
-}
-
-const fontPath = fileURLToPath(
-  new URL('../../assets/fonts/NotoSansKR.ttf', import.meta.url),
-);
-export function makePdf(file: ReportFile): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({
-      size: 'A4',
-      margin: 46,
-      info: { Title: file.title, Author: 'SafeLoop' },
-    });
-    const chunks: Buffer[] = [];
-    pdf.on('data', (chunk: Buffer) => chunks.push(chunk));
-    pdf.on('error', reject);
-    pdf.on('end', () => resolve(Buffer.concat(chunks)));
-    pdf.font(fontPath).fillColor('#17392e').fontSize(19).text(file.title);
-    pdf
-      .fontSize(10)
-      .fillColor('#394943')
-      .text('SafeLoop · 생성 시각(KST) ' + displayTime(file.generatedAt));
-    for (const section of file.sections) {
-      if (pdf.y > 680) pdf.addPage();
-      pdf.moveDown().fontSize(14).fillColor('#17392e').text(section.title);
-      pdf.fontSize(9).fillColor('#293d34');
-      if (!section.rows.length) pdf.text('해당 기록 없음');
-      for (const row of section.rows) {
-        const line = section.columns
-          .map((column, i) => column + ' ' + String(row[i] ?? '미기록'))
-          .join('  ·  ');
-        pdf.text(line, { paragraphGap: 5 });
-      }
-    }
-    for (const photo of file.ppePhotos ?? []) {
-      pdf.addPage();
-      pdf.fontSize(14).text('보호구 교차 확인 사진');
-      pdf.moveDown().fontSize(10).text(photo.caption);
-      pdf.moveDown();
-      pdf.image(photo.bytes, { fit: [460, 480] });
-    }
-    if (file.scenePhoto) {
-      pdf.addPage();
-      pdf.moveDown().fontSize(12).text('사고 현장 사진');
-      pdf.image(file.scenePhoto, { fit: [460, 220] });
-    }
-    pdf.end();
-  });
 }

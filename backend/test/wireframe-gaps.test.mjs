@@ -281,6 +281,18 @@ test(
       assert.equal(response.status, 201);
       shifts.set(who.id, response.data.attendance.id);
     }
+    async function location(who, latitude) {
+      const response = await call(who, 'PUT', path + '/locations/current', {
+        attendanceId: shifts.get(who.id),
+        latitude,
+        longitude: 127,
+        accuracyMeters: 5,
+        capturedAt: new Date().toISOString(),
+      });
+      assert.equal(response.status, 200);
+    }
+    await location(worker, 37.54);
+    await location(peer, 37.5401);
     async function check(checker, target, photoId, outcome = 'checked') {
       const response = await call(
         checker,
@@ -377,15 +389,7 @@ test(
           200,
         );
         await counts(3, 3);
-        assert.equal(
-          (
-            await call(boss, 'PUT', path + '/buddy-assignment', {
-              workerId: worker.id,
-              buddyId: observer.id,
-            })
-          ).status,
-          200,
-        );
+        await location(observer, 37.5401);
         await counts(3, 3);
         const current = await call(boss, 'GET', path + '/workers');
         assert.equal(

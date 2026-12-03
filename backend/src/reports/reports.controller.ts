@@ -1,3 +1,4 @@
+import { makePdf } from './report-pdf.js';
 import {
   Controller,
   Get,
@@ -19,7 +20,6 @@ import {
   workQuery,
   monthlyQuery,
   makeCsv,
-  makePdf,
   type ReportFile,
 } from './report-formats.js';
 import { ReportsService } from './reports.service.js';

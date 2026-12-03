@@ -11,7 +11,11 @@ import {
 } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
-import { loginSchema, signupSchema } from './auth.schemas.js';
+import {
+  foremanSignupSchema,
+  loginSchema,
+  signupSchema,
+} from './auth.schemas.js';
 import { AuthGuard, type AuthenticatedRequest } from './auth.guard.js';
 
 @Controller('auth')
@@ -31,6 +35,15 @@ export class AuthController {
     const input = signupSchema.safeParse(body);
     if (!input.success) throw new BadRequestException();
     return this.auth.signup(input.data);
+  }
+
+  @Post('signup-foreman')
+  @UseGuards(ThrottlerGuard)
+  @Header('Cache-Control', 'no-store')
+  signupForeman(@Body() body: unknown) {
+    const input = foremanSignupSchema.safeParse(body);
+    if (!input.success) throw new BadRequestException();
+    return this.auth.signupForeman(input.data);
   }
 
   @Post('login')

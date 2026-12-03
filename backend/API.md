@@ -239,10 +239,11 @@
 
 **응답** `check`에 저장된 점검 기록.
 
-**동료 재배정** · `PUT /sites/{siteId}/buddy-assignment`
+**GPS 기반 안전 동료 배정**
 
-- **요청** 현장 반장이 작업자의 **사용자 ID**를 `workerId`, 동료의 **사용자 ID**를 `buddyId`로 전송
-- **응답** 배정된 `workerId`와 `buddyId`.
+- 작업자 위치가 갱신되면 현장 내 근무 중인 작업자를 가까운 순으로 한 명씩 짝짓습니다.
+- 최근 2분 이내 위치 중 정확도가 25m 이내인 측정값을 사용합니다. 두 사람의 GPS 오차를 포함한 거리가 50m 이내면 배정할 수 있습니다.
+- 짝을 찾지 못하면 반장이 확인을 맡습니다. 퇴근과 만료 위치 정리 시 남은 근무자의 동료를 다시 계산합니다.
 
 **기기 휴대 상태 기록** · `PUT /attendances/{id}/device-status`
 
@@ -301,7 +302,7 @@
 | `incident.status` | 의미 |
 | --- | --- |
 | `awaiting_worker` | `workerDueAt`까지 15초간 당사자 응답 대기. 직접 도움 요청은 이 단계를 건너뜀 |
-| `calling` | 근무 중인 지정 동료와 반장 호출. 30초 무응답 시 같은 구역 동료 한 명씩 확대(고위험 작업·다른 사건 대응 중인 대체 동료 제외) |
+| `calling` | 현재 배정된 근무 중 안전 동료와 반장 호출. 30초 무응답 시 같은 구역 동료 한 명씩 확대(고위험 작업·다른 사건 대응 중인 대체 동료 제외) |
 | `unanswered` | 수락자가 없고 추가로 호출할 동료가 없음. 기존 초대는 수락 가능 |
 | `responding` · `arrived` | 수락자가 이동 중 · 현장 도착 |
 | `closed` | 사건 종료. `resolution`과 `closedAt`에 종료 사유와 시각 |
@@ -616,3 +617,24 @@
 | `409 REQUEST_ID_CONFLICT` | 같은 `requestId`로 보낸 이전 요청 본문과 대조 |
 | `429` | `Retry-After`가 있으면 해당 초만큼 기다린 후 재시도 |
 | 시간 초과 / `5xx` | 저장 여부 미확인. 출근은 오늘 기록, 호출은 진행 중 사건을 먼저 조회 |
+# 작업자 최신 위치
+
+- `PUT /sites/:siteId/locations/current`는 작업자 토큰으로 호출한다. 본인의 현재 출근 기록에 연결된 `attendanceId`, `latitude`, `longitude`, `accuracyMeters`, `capturedAt`을 보낸다. 최신 점으로 바뀌면 `{ "updated": true }`를 반환한다. 같은 시각 또는 더 오래된 측정은 기존 점을 덮어쓰지 않는다.
+- `GET /sites/:siteId/locations`는 현재 현장 반장만 호출할 수 있다. `center`, `generatedAt`, `locations`를 반환한다. 현장 기준 좌표 미등록 시 `center`는 `null`이다. 퇴근했거나 측정·수신 후 2분이 지난 기기는 목록에서 제외한다.
+- 계정별 최신 점 하나만 유지한다. 만료된 점은 서버 정리 작업이 삭제한다. 위치 갱신은 안전 타임라인에 기록하지 않는다. 출퇴근·안전점검·호출은 기존 타임라인 API에서 조회한다.
+
+### 관리자 가입과 층별 도면
+
+- `POST /auth/signup-foreman`은 `name`, `email`, `password`, `siteName`을 받아 관리자 계정과 첫 현장, 관리자 소속을 한 트랜잭션으로 생성한다. 응답의 `site.code`는 무작위 참여 코드다. Android 작업자는 기존 `/auth/signup`에서 계정을 만들고 `/sites/lookup`과 `/sites/:siteId/join`으로 참여한다.
+- 현장 반장의 `PUT /sites/:siteId/floor-plans/:floor`는 multipart의 `file`(PNG·JPG·WebP, 최대 5 MiB)과 `widthMeters`를 저장한다. 같은 층의 도면은 교체된다.
+- 현장 반장의 `GET /sites/:siteId/floor-plans`는 목록, `GET /sites/:siteId/floor-plans/:floor/image`는 재인코딩된 이미지, `DELETE /sites/:siteId/floor-plans/:floor`는 해당 도면을 반환 또는 삭제한다.
+- 도면은 북쪽을 위로 두고, 이미지 중심을 현장 기준 좌표에 맞춘다. GPS 표시 층은 작업 구역의 첫 부분에 입력된 층으로 선택한다.
+
+### 현장 동 등록
+
+모든 요청은 현장 반장 인증이 필요합니다.
+
+- `GET /sites/:siteId/buildings` — 등록된 동 목록 `{ buildings }`.
+- `PUT /sites/:siteId/buildings/:id` — UUID로 동을 등록하거나 수정합니다. multipart 필드는 `name`, `latitude`, `longitude`, `radiusMeters`(5–500), `file`입니다. 새 동은 사진이 필수이며, 수정 때 생략하면 기존 사진이 유지됩니다. JPG·PNG·WebP를 최대 5 MiB까지 받고 PNG로 변환합니다.
+- `GET /sites/:siteId/buildings/:id/image` — 동 사진을 PNG로 반환합니다.
+- `DELETE /sites/:siteId/buildings/:id` — 동과 사진을 삭제합니다.
