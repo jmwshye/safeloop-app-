@@ -15,4 +15,10 @@ object Features {
     const val SAFETY_TEMPERATURE = false
     /** 찾기용 사이렌·손전등. 꺼도 본인에게 들려주는 안내 음성은 남긴다. */
     const val FINDING_BEACON = false
+
+    /**
+     * 아직 켜지 않은 기능: 감시 중 블루투스 신호 내기와 사건 직후 10초 듣기(설계-블루투스-근접.md).
+     * 작업자 안내 문구와 서버 형식(bleToken, nearby)이 정해지면 켠다. 개발용 빌드에서는 측정 화면에서 따로 켤 수 있다.
+     */
+    const val BLE_PROXIMITY = false
 }
