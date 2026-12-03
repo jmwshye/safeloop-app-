@@ -145,14 +145,20 @@ class SafetyService : Service(), SensorEventListener {
             if (assessment != null) android.util.Log.d("SafetyMotion", "v1 ${assessment.toJson()}")
         }
         if (!detected) return
-        if (prefs.getString("pendingSignal", null) != null && prefs.getString("signalSession", null) == monitorSession &&
-            prefs.getString("signalSite", null) == monitorSite && prefs.getString("signalAttendance", null) == prefs.getString("attendanceId", null)) return
         val detectedAt = Instant.now()
         val localId = UUID.randomUUID().toString()
+        synchronized(Repository.signalLock) {
+            val attendanceId = prefs.getString("attendanceId", null)
+            if (prefs.getString("pendingSignal", null) != null && prefs.getString("signalSession", null) == monitorSession &&
+                prefs.getString("signalSite", null) == monitorSite && prefs.getString("signalAttendance", null) == attendanceId) return
+            // v1 판정은 휴대폰에 저장하고, 확인 화면은 서버 등록 전에 열 수 있다.
+            prefs.edit().putString("localAlert", localId).remove("localCallId").remove("pendingSignal").remove("signalFailed")
+                .remove("signalReply").remove("signalReplySent")
+                .putLong("signalAt", detectedAt.toEpochMilli()).putString("signalSession", monitorSession)
+                .putString("signalSite", monitorSite).putString("signalAttendance", attendanceId)
+                .putString("lastAssessment", assessment?.toJson()?.put("alert", localId)?.toString()).apply()
+        }
         SafetyAlarm.start(this, voice = SafetySpeech.SELF_CHECK)
-        // v1 판정은 이 폰에만 남긴다. 서버 요청 형식에 판정 칸이 생기기 전에는 보내지 않는다.
-        prefs.edit().putString("localAlert", localId).remove("localCallId").remove("signalFailed")
-            .putString("lastAssessment", assessment?.toJson()?.put("alert", localId)?.toString()).apply()
         if (prefs.getBoolean("previewMonitoring", false)) {
             prefs.edit().putLong("previewSignalAt", System.currentTimeMillis()).putString("previewSignalId", localId)
                 .putFloat("previewSignalPeak", detector.lastDetectedPeakG.toFloat()).putFloat("previewSignalDrop", altitudeDropMeters(pressure.toList(), now)?.toFloat() ?: 0f)
@@ -163,40 +169,41 @@ class SafetyService : Service(), SensorEventListener {
         }
         val window = samples.map { (at, g) -> mapOf("offsetMs" to (at - now).toInt(), "accelerationG" to g.coerceIn(0.0, 1000.0)) }
         val peakG = detector.lastDetectedPeakG.coerceIn(0.0, 1000.0)
-        notifySelf(null, "움직임 변화가 감지되었습니다. 괜찮으세요? 서버 연결 중…", localId)
+        notifySelf(null, "움직임 변화가 감지되었습니다. 지금 안전 상태를 확인해 주세요.", localId)
         scope.launch { reportSignal(localId, detectedAt, peakG, window) }
     }
 
     private suspend fun reportSignal(requestId: String, detectedAt: Instant, peakG: Double?, window: List<Map<String, Any>>) {
         val repo = Repository(this)
-        if (repo.sessionId != monitorSession || repo.siteId != monitorSite) return
+        val expected = repo.identity
+        if (expected.sessionId != monitorSession || expected.siteId != monitorSite) return
         val body = mutableMapOf<String, Any?>("siteId" to monitorSite, "requestId" to requestId, "source" to "abnormal_movement", "detectedAt" to detectedAt.toString(), "sensorWindow" to window)
-        prefs.getString("attendanceId", null)?.let { body["attendanceId"] = it }
+        prefs.getString("signalAttendance", null)?.let { body["attendanceId"] = it }
         peakG?.let { body["peakG"] = it }
         lastLocation()?.let { body["location"] = it }
-        prefs.edit().putString("pendingSignal", org.json.JSONObject(body).toString()).putString("signalSession", monitorSession)
-            .putString("signalSite", monitorSite).putString("signalAttendance",body["attendanceId"] as? String)
-            .putLong("signalAt", detectedAt.toEpochMilli()).commit()
+        synchronized(Repository.signalLock) {
+            if (prefs.getString("localAlert", null) != requestId || !expected.matches(repo.identity)) return
+            prefs.edit().putString("pendingSignal", org.json.JSONObject(body).toString()).commit()
+        }
         repo.scheduleSignalRecovery(requestId)
-        var incident: Map<*, *>? = null
         // Network retry reuses this exact requestId/body. Server owns the 15/30 second timers.
         for (attempt in 0..1) {
             if (repo.sessionId != monitorSession || repo.siteId != monitorSite) return
-            try { incident = repo.request("POST", "/incidents", body)["incident"] as? Map<*, *>; break }
+            try {
+                if (repo.recoverSignal(requestId, expected) != null) return
+                break
+            }
             catch (error: ApiException) { if (!error.retryable) break }
             catch (_: IOException) { }
             if (attempt == 0) delay(1000)
         }
-        val id = incident?.get("id") as? String
-        if (id != null) {
-            if (prefs.getString("localAlert", null) == requestId) prefs.edit().remove("pendingSignal").apply()
-            if (prefs.getString("ackAlert", null) == requestId) repo.queueRequest("PUT", "/incidents/$id/worker-response", mapOf("requestId" to UUID.randomUUID().toString(), "response" to "okay"), monitorSite)
-            else {
-                prefs.edit().putString("localCallId", id).apply()
-                notifySelf(id, if (incident?.get("status") == "awaiting_worker") "앱에서 안전 상태를 확인해 주세요." else "동료의 현장 확인이 진행 중입니다.", requestId)
-            }
-        } else if (prefs.getString("pendingSignal", null) != null && prefs.getString("ackAlert", null) != requestId && repo.sessionId == monitorSession && repo.siteId == monitorSite) {
-            prefs.edit().putBoolean("signalFailed", true).apply()
+        val failed = synchronized(Repository.signalLock) {
+            val unresolved = prefs.getString("localAlert", null) == requestId &&
+                prefs.getString("pendingSignal", null) != null && prefs.getString("localCallId", null) == null && expected.matches(repo.identity)
+            if (unresolved) prefs.edit().putBoolean("signalFailed", true).apply()
+            unresolved
+        }
+        if (failed) {
             notifySelf(null, "서버 연결 실패 · 동료 호출 여부를 확인할 수 없습니다. 119 또는 반장에게 직접 연락하세요.", requestId)
         }
     }

@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkerFlowTest {
+ @Test fun localSensorCheckAcceptsAnAnswerBeforeTheServerCreatesTheIncident(){
+  val detectedAt=1_000L
+  val check=LocalSensorCheck("signal",detectedAt,null,null,false,false)
+  assertTrue(check.canAnswer(detectedAt))
+  assertTrue(check.copy(failed=true).canAnswer(check.deadline-1))
+  assertFalse(check.canAnswer(check.deadline))
+  for(reply in listOf("okay","help_needed")){
+   val answered=check.copy(reply=reply)
+   assertFalse(answered.canAnswer(detectedAt))
+   assertFalse(answered.copy(callId="incident").canAnswer(detectedAt))
+  }
+ }
  @Test fun answeringPreviewSensorSignalStopsLaterSirenAndTorch(){
   // 체험 모드에서 실제로 흔들어 생긴 신호는 신호 id가 호출 id다. 답하면 서비스가 15초 뒤 손전등을 켜지 않아야 한다.
   assertEquals("signal",answeredSensorAlert("signal","safe",preview=true,localAlert="signal",localCallId=null))

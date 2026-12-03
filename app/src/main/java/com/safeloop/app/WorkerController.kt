@@ -61,6 +61,9 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  var feedback by mutableStateOf<String?>(null)
  var openCallId by mutableStateOf<String?>(null)
  var requestedRoute by mutableStateOf<String?>(null)
+ internal var sensorCheck by mutableStateOf<LocalSensorCheck?>(null);private set
+ var signalRecordingId by mutableStateOf<String?>(null);private set
+ private var recordAfterSignal:String?=null
  // 지금 하는 작업 말하기: 녹음은 이 폰에만 암호화해서 둔다. 서버로 보내지 않는다.
  private val taskVault by lazy{TaskVoiceVault(app)}
  var taskVoices by mutableStateOf<List<TaskVoiceNote>>(emptyList());private set
@@ -68,8 +71,9 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  var highRiskCheckPending by mutableStateOf(false);private set
  private var checkShownFor:Long?=null
  private val preferencesListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
-  if(key=="signalFailed"&&!state.preview&&monitoringPrefs.getBoolean("signalFailed",false))requestedRoute="call-failed"
-  if(key=="localCallId"&&!state.preview)monitoringPrefs.getString("localCallId",null)?.let{openCall(it)}
+  when(key){
+   "localAlert","localCallId","signalFailed","signalReply","signalReplySent","nestSiteId"->readLiveSensor()
+  }
   if(key=="monitoring")state=state.copy(monitoring=monitoringPrefs.getBoolean("monitoring",false))
   if(key=="previewSignalId"&&state.preview)readPreviewSensor()
  }
@@ -81,7 +85,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(session.getBoolean("connected",false)&&repository.hasSession&&repository.siteId.isNotEmpty()){
    val user=repository.currentUser;state=WorkerState.live(user?.uid.orEmpty(),user?.name?:"작업자").copy(siteId=repository.siteId);if(session.getBoolean("needsProfile",false))onboarding="profile";listen();registerToken()
   }else if(repository.hasSession){val user=checkNotNull(repository.currentUser);state=WorkerState.live(user.uid,user.name);onboarding="sites";reloadSites()}else if(session.getBoolean("connected",false)){onboarding="login";state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}
-  refreshMonitoring();readPreviewSensor()
+  refreshMonitoring();readPreviewSensor();readLiveSensor()
+  sensorCheck?.takeIf{it.reply!=null&&!it.sent}?.let{repository.scheduleSignalRecovery(it.id)}
   viewModelScope.launch{while(isActive){now=System.currentTimeMillis();if(state.preview){
    val expired=state.calls.filter{it.stage=="self"&&it.status=="pending"&&now>=it.deadline}.map{it.id}
    if(expired.isNotEmpty()){update(state.copy(calls=state.calls.map{if(it.id in expired)it.copy(stage="peer")else it}));event("본인 응답 시간 종료","동료 확인 대기 · 체험 기록",true);notifyPreview("안전 확인이 필요해요","체험: 동료 확인 대기 단계입니다.",expired.first())}
@@ -224,6 +229,55 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(state.preview)update(state.copy(emergencyPush=emergency,sitePush=site))else{repository.request("PUT","/me/notification-preferences",mapOf("emergencyPush" to emergency,"sitePush" to site));changed()}
  }
  @Suppress("DEPRECATION") fun refreshMonitoring(){val active=(app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getRunningServices(100).any{it.service.className==SafetyService::class.java.name};state=state.copy(monitoring=active)}
+ private fun readLiveSensor(){
+  val previous=sensorCheck
+  val current=if(state.preview)null else repository.sensorCheck()
+  if(current==previous)return
+  sensorCheck=current
+  if(current==null)return
+  now=System.currentTimeMillis()
+  val callId=current.callId
+  if(current.failed&&previous?.failed!=true){
+   if(current.reply==null)requestedRoute="call-failed"
+   else feedback="응답 전달을 확인하지 못했어요. 다시 시도하거나 119에 직접 연락해 주세요."
+  }
+  if(callId!=null&&current.sent&&previous?.id==current.id&&!previous.sent){
+   app.getSystemService(NotificationManager::class.java).cancel(103)
+   if(current.reply=="help_needed"){
+    if(recordAfterSignal==current.id){signalRecordingId=callId;recordAfterSignal=null}
+    requestedRoute="call:$callId"
+   }else{
+    openCall(callId)
+    requestedRoute="signal-sent"
+    feedback="괜찮다는 응답을 서버에 전달했어요."
+   }
+  }else if(callId!=null&&callId!=previous?.callId&&current.reply==null)openCall(callId)
+ }
+ fun openSensorNotification(id:String){
+  readLiveSensor()
+  val check=sensorCheck?.takeIf{it.id==id}?:return
+  if(check.canAnswer(System.currentTimeMillis()))return
+  when{
+   check.reply!=null&&!check.sent->requestedRoute="signal-response"
+   check.callId!=null->openCall(check.callId)
+   check.failed->requestedRoute="call-failed"
+  }
+ }
+ fun answerSensor(id:String,help:Boolean){
+  val answeredAt=System.currentTimeMillis()
+  if(sensorCheck?.takeIf{it.id==id}?.canAnswer(answeredAt)!=true)return
+  if(!repository.saveSignalReply(id,if(help)"help_needed" else "okay",answeredAt)){
+   feedback="응답을 저장하지 못했어요. 다시 시도하거나 119에 직접 연락해 주세요."
+   return
+  }
+  if(help)recordAfterSignal=id
+  requestedRoute="signal-response"
+  val expected=repository.identity
+  if(sensorCheck?.callId!=null)viewModelScope.launch{
+   try{repository.recoverSignal(id,expected)}catch(e:CancellationException){throw e}catch(_:java.io.IOException){}
+  }
+ }
+ fun takeSignalRecording(){signalRecordingId=null}
  private fun readPreviewSensor(){if(!state.preview)return;val id=monitoringPrefs.getString("previewSignalId",null)?:return;if(monitoringPrefs.getString("previewProcessed",null)==id)return;val at=monitoringPrefs.getLong("previewSignalAt",now);update(state.copy(calls=listOf(WorkerCall(id,subject=state.uid,subjectName=state.name,zone=freshGuess(monitoringPrefs.getString("siteGuess",null),monitoringPrefs.getLong("siteGuessAt",0),at)?:state.zone,deadline=at+15000,createdAt=at,peakG=monitoringPrefs.getFloat("previewSignalPeak",0f).takeIf{it>0f}?.toDouble(),dropMeters=monitoringPrefs.getFloat("previewSignalDrop",0f).takeIf{it>0f}?.toDouble(),assessment=monitoringPrefs.getString("previewSignalAssessment",null)))+state.calls));event("이상 움직임 감지","센서 추정 신호",true);monitoringPrefs.edit().putString("previewProcessed",id).apply()}
  fun simulateSelf(){if(!state.preview)return;update(state.copy(calls=state.calls.map{if(it.isSubject(state.uid)&&it.status!="closed")it.copy(status="closed",resolution="worker_confirmed_okay")else it}));val call=WorkerCall(UUID.randomUUID().toString(),subject=state.uid,subjectName=state.name,zone=state.zone,createdAt=now);update(state.copy(calls=listOf(call)+state.calls));event("체험 이상 신호","사고 확정 아님",true);notifyPreview("괜찮으세요?","15초 안에 안전 상태를 확인해 주세요.",call.id)}
  /** 말로 괜찮다고 답한 경우. 사람의 응답이지만 터치와 구분해 남긴다. */
@@ -358,10 +412,11 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun retrySignal()=action {
   val body=monitoringPrefs.getString("pendingSignal",null)
   val sameSession=monitoringPrefs.getString("signalSession",null)==repository.sessionId&&monitoringPrefs.getString("signalSite",null)==repository.siteId
-  if(body!=null&&sameSession){
-   val key=org.json.JSONObject(body).getString("requestId")
+  val check=sensorCheck
+  if(sameSession&&(body!=null||(check?.reply!=null&&!check.sent))){
+   val key=check?.id?:org.json.JSONObject(body!!).getString("requestId")
    val recovered=repository.recoverSignal(key,repository.identity)
-   if(recovered!=null){openCall(recovered);requestedRoute="call:$recovered"}
+   if(recovered!=null&&check?.reply==null){openCall(recovered);requestedRoute="call:$recovered"}
   }else{
    refresh()
    val ongoing=state.activeCalls.firstOrNull{it.isSubject(state.uid)}

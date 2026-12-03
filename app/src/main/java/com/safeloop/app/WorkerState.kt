@@ -37,6 +37,16 @@ data class WorkPrompt(val id:String,val kind:String,val dueAt:Long,val state:Str
 data class PeerEvidence(val checkerId:String,val subjectAttendanceId:String,val outcome:String,val checkedAt:Long,val photoId:String?=null,val photo:String?=null)
 data class CallRecipient(val id:String,val name:String,val role:String,val delivery:String,val receivedAt:Long?=null,val openedAt:Long?=null,val acceptedAt:Long?=null,val declinedAt:Long?=null)
 data class SiteChoice(val id:String,val name:String,val code:String,val foreman:String)
+internal data class LocalSensorCheck(
+ val id:String, val detectedAt:Long, val callId:String?, val reply:String?, val sent:Boolean, val failed:Boolean,
+){
+ val deadline get()=detectedAt+15_000L
+ fun canAnswer(now:Long)=reply==null&&now<deadline
+ fun remainingSeconds(now:Long)=secondsUntil(deadline,now)
+}
+
+private fun secondsUntil(deadline:Long,now:Long)=((deadline-now+999)/1000).coerceAtLeast(0)
+
 data class WorkerCall(
  val id:String,val subject:String="preview-self",val subjectName:String="김민수",val zone:String="2층 · 설비 작업",
  val stage:String="self",val status:String="pending",val deadline:Long=System.currentTimeMillis()+15000,
@@ -47,7 +57,7 @@ data class WorkerCall(
  val assessment:String?=null
 ) {
  fun isSubject(uid:String)=subject==uid
- fun remainingSeconds(now:Long)=((deadline-now+999)/1000).coerceAtLeast(0)
+ fun remainingSeconds(now:Long)=secondsUntil(deadline,now)
  fun accept(uid:String):WorkerCall {require(!isSubject(uid)&&stage=="peer"&&status=="pending"){"이미 수락했거나 종료된 요청입니다."};return copy(status="accepted",acceptedBy=uid)}
  fun arrive(uid:String):WorkerCall {require(status=="accepted"&&acceptedBy==uid){"수락한 동료만 현장 도착을 기록할 수 있습니다."};return copy(arrivedAt=System.currentTimeMillis())}
  fun observe(uid:String,condition:String):WorkerCall {require(status=="accepted"&&acceptedBy==uid&&arrivedAt!=null){"현장 도착을 먼저 기록해 주세요."};require(condition in listOf("unconscious","immobile","conscious","appears_safe"));return copy(observation=condition)}
