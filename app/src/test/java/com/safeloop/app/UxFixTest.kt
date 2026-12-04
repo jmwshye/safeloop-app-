@@ -146,5 +146,13 @@ class UxFixTest {
         }
         // 아직 닫히지 않았으면 해당하지 않는다.
         assertFalse(byForeman.copy(status = "pending", resolution = null, serverStatus = "unanswered").closedWithoutResponder)
+        // 사고 경위 보고서의 종료 기록도 같은 기준으로 쓴다.
+        val report = mapOf("status" to "closed", "acceptedAt" to null, "resolution" to "no_help_needed")
+        assertEquals("반장 확인 종료", reportEventTitle("incident.closed", report))
+        assertEquals("대응 완료", reportEventTitle("incident.closed", report + ("acceptedAt" to "2026-12-04T15:56:30Z")))
+        assertEquals("대응 완료", reportEventTitle("incident.closed", report + ("resolution" to "worker_confirmed_okay")))
+        assertEquals("본인 응답 없음", reportEventTitle("incident.worker_unanswered", report))
+        // 수락 시각을 보내지 않는 응답이면 판단하지 않고 원래 제목을 쓴다.
+        assertEquals("대응 완료", reportEventTitle("incident.closed", report - "acceptedAt"))
     }
 }
