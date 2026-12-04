@@ -107,4 +107,65 @@ class EmergencyScreenTest {
         rule.onNodeWithText("119 전화").assertIsEnabled().performClick()
         assertEquals(2, dialed)
     }
+
+    /** 3-3처럼 폴링 문구가 버튼 위에 끼는 경우. */
+    @Test fun pushedButtonDropsTapButNever119() {
+        var now = 10_000L
+        val guard = ShiftGuard { now }
+        val region = ShiftRegion(guard)
+        var note by mutableStateOf(false)
+        var okay = 0
+        var dialed = 0
+        rule.setContent {
+            WorkerTheme {
+                Column(Modifier.shiftFrame(guard)) {
+                    ProvideShiftRegion(region) {
+                        Column(Modifier.shiftRegion(region)) {
+                            if (note) SmallNote("동료가 확인하러 오고 있어요.")
+                            SLButton("119 전화", { dialed++ }, color = Danger)
+                            SLButton("괜찮아요, 제가 응답할게요", { okay++ }, secondary = true)
+                        }
+                    }
+                }
+            }
+        }
+        now += SHIFT_GUARD_MS
+        rule.onNodeWithText("괜찮아요, 제가 응답할게요").performClick()
+        assertEquals(1, okay)
+        note = true
+        rule.waitForIdle()
+        rule.onNodeWithText("괜찮아요, 제가 응답할게요").performClick()
+        assertEquals("밀린 직후 누름은 버린다", 1, okay)
+        rule.onNodeWithText("119 전화").performClick()
+        assertEquals("119는 막지 않는다", 1, dialed)
+        now += SHIFT_GUARD_MS
+        rule.onNodeWithText("괜찮아요, 제가 응답할게요").performClick()
+        assertEquals(2, okay)
+    }
+
+    /** 3-6 상태 선택처럼 스크롤한 뒤 바로 고르는 것은 막지 않는다. */
+    @Test fun scrollingIsNotAShift() {
+        var now = 10_000L
+        val guard = ShiftGuard { now }
+        val region = ShiftRegion(guard)
+        val scroll = ScrollState(0)
+        var picked = ""
+        rule.setContent {
+            WorkerTheme {
+                Column(Modifier.size(360.dp, 300.dp).shiftFrame(guard)) {
+                    ProvideShiftRegion(region) {
+                        Column(Modifier.verticalScroll(scroll).shiftRegion(region)) {
+                            Box(Modifier.size(360.dp, 200.dp))
+                            listOf("의식이 없어요", "움직일 수 없어요", "의식은 있어요", "괜찮아 보여요").forEach { RadioRow(it, picked == it) { picked = it } }
+                        }
+                    }
+                }
+            }
+        }
+        now += SHIFT_GUARD_MS
+        rule.runOnIdle { scroll.dispatchRawDelta(150f) }
+        rule.runOnIdle { assertTrue(scroll.value > 0) }
+        rule.onNodeWithText("의식은 있어요").performClick()
+        assertEquals("의식은 있어요", picked)
+    }
 }

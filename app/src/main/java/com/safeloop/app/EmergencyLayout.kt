@@ -1,8 +1,19 @@
 package com.safeloop.app
 
+import android.os.SystemClock
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 
 /** 긴급 대응 시트의 단계. 와이어프레임 번호와 맞춘다. */
 enum class CallStage { CLOSED, CALLING, OTHER_RESPONDER, INCOMING, GOING, ARRIVED, WRAP_UP }
@@ -46,3 +57,58 @@ fun timerRingSize(viewport: Int, above: Int, min: Int, max: Int): Int = (viewpor
  */
 fun dialogSafePadding(dialogTop: Int, dialogHeight: Int, safeTop: Int, safeBottom: Int): Pair<Int, Int> =
     (safeTop - dialogTop).coerceAtLeast(0) to (dialogTop + dialogHeight - safeBottom).coerceAtLeast(0)
+
+/**
+ * 긴급 시트에서 버튼이 밀린 직후의 누름을 무시하는 시간.
+ * 폴링으로 안내 문구가 끼거나 빠지면 버튼이 움직이는데, 이미 손이 가던 누름은 밀리기 전 자리를 노린 것이다(U2).
+ */
+const val SHIFT_GUARD_MS = 600L
+
+fun shiftAccepts(movedAt: Long, now: Long): Boolean = now - movedAt >= SHIFT_GUARD_MS
+
+/** 긴급 시트 하나의 밀림 감시. 시트 틀이 움직여도(열림·끌기) 안의 버튼을 잠깐 막는다. */
+class ShiftGuard(internal val clock: () -> Long = { SystemClock.uptimeMillis() }) {
+    private var frame: Offset? = null
+    internal var frameMovedAt = Long.MIN_VALUE / 2
+        private set
+    fun placeFrame(position: Offset) { if (position != frame) { frame = position; frameMovedAt = clock() } }
+}
+
+/** 버튼 자리를 잴 기준. 스크롤 안 내용은 스크롤된 내용 자체를 기준으로 삼아, 스크롤은 밀림으로 치지 않는다. */
+class ShiftRegion(internal val guard: ShiftGuard) {
+    internal var coordinates: LayoutCoordinates? = null
+}
+
+internal class ShiftTracker(private val region: ShiftRegion) {
+    private var position: Offset? = null
+    private var movedAt = Long.MIN_VALUE / 2
+    fun place(c: LayoutCoordinates) {
+        val offset = region.coordinates?.takeIf { it.isAttached }?.localPositionOf(c, Offset.Zero) ?: c.positionInRoot()
+        if (offset != position) { position = offset; movedAt = region.guard.clock() }
+    }
+    fun accepts(): Boolean = shiftAccepts(maxOf(movedAt, region.guard.frameMovedAt), region.guard.clock())
+}
+
+val LocalShiftRegion = staticCompositionLocalOf<ShiftRegion?> { null }
+
+@Composable fun ProvideShiftRegion(region: ShiftRegion?, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalShiftRegion provides region, content = content)
+
+fun Modifier.shiftFrame(guard: ShiftGuard?): Modifier = if (guard == null) this else onGloballyPositioned { guard.placeFrame(it.positionInRoot()) }
+fun Modifier.shiftRegion(region: ShiftRegion?): Modifier = if (region == null) this else onGloballyPositioned { region.coordinates = it }
+
+/**
+ * 긴급 시트 안 버튼·선택 줄의 누름. 버튼이 방금 움직였으면 누름을 버린다.
+ * 119는 exempt로 넘겨 막지 않는다. 잘못 눌려도 전화 화면만 열리고, 막으면 119를 바로 누를 수 없다.
+ */
+@Composable internal fun guardedClick(onClick: () -> Unit, exempt: Boolean = false): Pair<Modifier, () -> Unit> {
+    val region = LocalShiftRegion.current
+    if (region == null || exempt) return Modifier to onClick
+    val tracker = remember(region) { ShiftTracker(region) }
+    val latest by rememberUpdatedState(onClick)
+    return Modifier.onGloballyPositioned(tracker::place) to { if (tracker.accepts()) latest() }
+}
+
+/** 시트 안 안내 문구. 같은 화면·단계에서는 사라지지 않게 붙들어, 4초 뒤 문구가 빠지며 버튼이 위로 밀리지 않게 한다. */
+data class SheetNote(val key: String, val text: String)
+fun SheetNote?.textFor(key: String?): String? = this?.takeIf { it.key == key }?.text

@@ -54,4 +54,19 @@ class EmergencyLayoutTest {
         // 이미 안전 영역 안이면 비우지 않는다.
         assertEquals(0 to 0, dialogSafePadding(dialogTop = 48, dialogHeight = 1136, safeTop = 48, safeBottom = 1184))
     }
+
+    @Test fun tapRightAfterShiftIsDropped() {
+        assertFalse(shiftAccepts(movedAt = 1_000, now = 1_000))
+        assertFalse(shiftAccepts(movedAt = 1_000, now = 1_000 + SHIFT_GUARD_MS - 1))
+        assertTrue(shiftAccepts(movedAt = 1_000, now = 1_000 + SHIFT_GUARD_MS))
+    }
+
+    @Test fun sheetNoteStaysOnlyForSameStep() {
+        // 3-5에서 도착했어요 → 3-6에 뜬 문구는 3-6 동안 남고(4초 뒤 빠지며 상태 선택이 밀리지 않게), 3-7로 넘어가면 지운다.
+        val note = SheetNote(sheetScrollKey("call:c", CallStage.ARRIVED), "응답을 저장했어요.")
+        assertEquals("응답을 저장했어요.", note.textFor(sheetScrollKey("call:c", CallStage.ARRIVED)))
+        assertNull(note.textFor(sheetScrollKey("call:c", CallStage.WRAP_UP)))
+        assertNull(note.textFor(null))
+        assertNull((null as SheetNote?).textFor("call:c|ARRIVED"))
+    }
 }

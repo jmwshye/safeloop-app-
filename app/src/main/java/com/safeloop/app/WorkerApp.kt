@@ -39,6 +39,11 @@ import androidx.compose.ui.window.DialogProperties
  var skippedShift by rememberSaveable{mutableStateOf<String?>(null)}
  val skippedTasks=state.todayShift?.id.let{it!=null&&it==skippedShift}
  val snackbar=remember{SnackbarHostState()}
+ // 시트 안내 문구는 같은 화면·긴급 단계 동안 붙들어 둔다(U2). 스낵바가 4초 뒤 지우며 버튼이 위로 밀리던 것을 막는다.
+ val sheetCall=sheet?.takeIf{it.startsWith("call:")}?.let{route->state.calls.firstOrNull{it.id==route.removePrefix("call:")}}?.takeIf{it.status!="closed"}
+ val sheetStage=sheetCall?.stageFor(state.uid)
+ val sheetKey=sheet?.let{sheetScrollKey(it,sheetStage)}
+ var sheetNote by remember{mutableStateOf<SheetNote?>(null)}
  fun navigate(destination:WorkerPage){if(destination==WorkerPage.RECORDS)recordTimeline=false;if(destination==WorkerPage.TODAY)controller.loadDay(todayKey());pageName=destination.name}
  fun open(route:String){when(route){
   "connect"->{sheet=null;controller.beginOnboarding(if(state.preview)"login" else "code")}
@@ -48,7 +53,8 @@ import androidx.compose.ui.window.DialogProperties
   else->{if(route.startsWith("call:"))controller.openCall(route.removePrefix("call:"));if(route=="peer")controller.loadPeerPhotos();sheet=route}
  }}
  LaunchedEffect(controller.requestedRoute){controller.requestedRoute?.let{open(it);controller.requestedRoute=null}}
- LaunchedEffect(controller.feedback){controller.feedback?.let{snackbar.showSnackbar(it);controller.feedback=null}}
+ LaunchedEffect(controller.feedback){controller.feedback?.let{if(sheetKey!=null)sheetNote=SheetNote(sheetKey,it);snackbar.showSnackbar(it);controller.feedback=null}}
+ LaunchedEffect(sheetKey){if(sheetNote?.key!=sheetKey)sheetNote=null}
  LaunchedEffect(controller.openCallId,state.calls){val id=controller.openCallId;val call=state.calls.firstOrNull{it.id==id};if(call!=null){navigate(WorkerPage.TODAY);if(call.stage!="self"||!call.isSubject(state.uid))sheet="call:$id";controller.openCallId=null}}
  // 15초 안에 응답하지 못했거나 도움을 요청하면 3-3 화면을 바로 띄운다.
  val ownCall=state.calls.firstOrNull{it.isSubject(state.uid)&&it.stage=="peer"&&it.status!="closed"}?.id
@@ -91,12 +97,9 @@ import androidx.compose.ui.window.DialogProperties
  val activeSheet=sheet
  LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")}?.removePrefix("call:"))}
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
- val sheetCall=activeSheet?.takeIf{it.startsWith("call:")}?.let{route->state.calls.firstOrNull{it.id==route.removePrefix("call:")}}?.takeIf{it.status!="closed"}
  // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
- val sheetStage=sheetCall?.stageFor(state.uid)
  val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.takeIf{sheetStage==CallStage.INCOMING}?.let{call->{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)},{sheet="call-failed"}){response,photo->controller.respond(call.id,response,photo)}}}
- if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",scrollKey=sheetScrollKey(activeSheet,sheetStage),strip={scrolled->emergencyStripVisible(sheetStage,scrolled)},footer=sheetFooter){
-  controller.feedback?.let{SmallNote(it,amber=true)}
+ if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={scrolled->emergencyStripVisible(sheetStage,scrolled)},footer=sheetFooter){
   when {
    activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장됩니다." else "위치를 허용하지 않아도 출근은 저장됩니다. 위치 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
    activeSheet=="checkout"->CheckoutSheet(state,controller.now,controller.busy){controller.checkOut{sheet=null;navigate(WorkerPage.RECORDS);recordTimeline=true}}
@@ -154,17 +157,24 @@ private fun sheetTitle(route:String)=when{
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,scrollKey:Any?=null,strip:(scrolled:Boolean)->Boolean={true},footer:(@Composable ColumnScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
+@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,scrollKey:Any?=null,note:String?=null,guardShifts:Boolean=tape,strip:(scrolled:Boolean)->Boolean={true},footer:(@Composable ColumnScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
  val sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)
+ // 긴급 시트는 버튼이 밀린 직후의 누름을 버린다(U2). 내용은 스크롤된 내용을, 아래 고정 버튼은 시트를 기준으로 잰다.
+ val guard=remember(guardShifts){if(guardShifts)ShiftGuard() else null}
+ val contentRegion=remember(guard){guard?.let(::ShiftRegion)}
+ val footerRegion=remember(guard){guard?.let(::ShiftRegion)}
  // 화면이나 긴급 단계가 바뀌면 맨 위부터 보여 준다(앞 화면 스크롤을 이어받으면 3-6의 119가 가려진다).
  val scroll=rememberSheetScroll(scrollKey)
  val scrolled by remember(scroll){derivedStateOf{scroll.value>0}}
  ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,containerColor=Color.White,dragHandle=null){
-  Column(Modifier.fillMaxWidth().fillMaxHeight(.92f)){
+  Column(Modifier.fillMaxWidth().fillMaxHeight(.92f).shiftFrame(guard).shiftRegion(footerRegion)){
    if(tape)TapeStrip()
    Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=6.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){Text(title,Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);IconButton(onDismiss){SLIcon("close",tint=Muted,description="닫기")}}
-   Column(Modifier.weight(1f).verticalScroll(scroll).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp),content=content)
-   if(footer!=null){HorizontalDivider(color=Line);Column(Modifier.fillMaxWidth().padding(start=20.dp,end=20.dp,top=10.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=footer)}
+   ProvideShiftRegion(contentRegion){Column(Modifier.weight(1f).verticalScroll(scroll).shiftRegion(contentRegion).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+    note?.let{SmallNote(it,amber=true)}
+    content()
+   }}
+   if(footer!=null)ProvideShiftRegion(footerRegion){HorizontalDivider(color=Line);Column(Modifier.fillMaxWidth().padding(start=20.dp,end=20.dp,top=10.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=footer)}
    if(strip(scrolled))EmergencyStrip(onDial)
   }
  }
