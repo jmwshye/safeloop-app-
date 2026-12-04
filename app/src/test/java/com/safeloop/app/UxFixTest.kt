@@ -63,4 +63,16 @@ class UxFixTest {
         // 아직 서버에 못 보낸 신호는 끝난 것이 아니다.
         assertFalse(sensorAlertEnded(null, emptySet()))
     }
+
+    @Test fun previewPdfWrapsAndSaysItDoesNotDecide() {
+        // 글자 하나를 폭 1로 재면 10글자 폭에서 줄을 나눈다. 글자를 버리지 않는다(U21).
+        val line = "시스템 기록 · 12:00 감지 또는 체험 호출 생성 · 시스템이 추정 · 최대 3.4G"
+        val rows = wrapLine(line, 10f) { it.length.toFloat() }
+        assertTrue(rows.all { it.length <= 10 })
+        assertEquals(line.replace(" ", ""), rows.joinToString("").replace(" ", ""))
+        assertEquals(listOf("짧은 줄"), wrapLine("짧은 줄", 10f) { it.length.toFloat() })
+        // 사고를 확정하지 않는다는 문장이 체험 보고서에도 있다.
+        assertTrue(previewIncidentLines(WorkerCall("c", createdAt = 1L)).contains(REPORT_DISCLAIMER))
+        assertTrue(REPORT_DISCLAIMER.contains("확정하지 않습니다"))
+    }
 }
