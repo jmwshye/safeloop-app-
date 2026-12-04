@@ -1119,5 +1119,49 @@ test(
         await confirmAtSite(manager);
       },
     );
+    await t.test(
+      '응답 없음에서 본인이 괜찮다고 답하면 새로 출근한 동료를 더 부르지 않음',
+      async () => {
+        caseId = (
+          await start({
+            siteId,
+            requestId: randomUUID(),
+            source: 'manual_help',
+          })
+        ).id;
+        await ok(zone, path('/decline'), 'PUT', {});
+        await ok(manager, path('/decline'), 'PUT', {});
+        assert.equal(
+          (await ok(worker, path(''))).incident.status,
+          'unanswered',
+        );
+        await ok(worker, path('/worker-response'), 'PUT', {
+          requestId: randomUUID(),
+          response: 'okay',
+        });
+        const fresh = await user('검사 새 출근 동료');
+        await db.query(
+          "insert into site_memberships(site_id,user_id,occupation,zone) values ($1,$2,'목공','3층')",
+          [siteId, fresh.id],
+        );
+        await db.query(
+          "insert into attendances(user_id,site_id,work_date,checked_in_at,zone) values($1,$2,'2026-10-31',$3,'3층')",
+          [fresh.id, siteId, new Date(clock)],
+        );
+        clock += 30000;
+        await service.processDue();
+        const after = (await ok(worker, path(''))).incident;
+        assert.equal(after.status, 'unanswered');
+        assert.ok(!after.recipients.some((r) => r.userId === fresh.id));
+        assert.equal(
+          (
+            await ok(manager, path('/resolution'), 'PUT', {
+              reason: 'no_help_needed',
+            })
+          ).incident.status,
+          'closed',
+        );
+      },
+    );
   },
 );

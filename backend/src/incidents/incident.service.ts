@@ -590,8 +590,12 @@ export class IncidentService {
       return this.nextCandidate(tx, c, now);
     }
     if (c.status === 'unanswered' && c.nextCallAt && c.nextCallAt <= now) {
-      // 당사자가 퇴근했으면 더 찾지 않는다. 남은 사건은 반장이 확인하고 닫는다.
-      if (!(await this.onShift(tx, c, c.workerId, now)))
+      // 당사자가 괜찮다고 답했거나 퇴근했으면 더 찾지 않는다. 남은 사건은 반장이 확인하고 닫는다.
+      // 다시 도움을 요청하거나 새 충격이 오면 처음처럼 다시 부른다.
+      if (
+        c.workerResponse === 'okay' ||
+        !(await this.onShift(tx, c, c.workerId, now))
+      )
         return this.change(tx, c, { nextCallAt: null });
       return this.nextCandidate(tx, c, now);
     }
