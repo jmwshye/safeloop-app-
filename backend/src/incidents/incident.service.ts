@@ -172,6 +172,39 @@ export class IncidentService {
       );
     if (!member) throw new IncidentError('INCIDENT_NOT_FOUND');
   }
+  private async currentShift(
+    tx: Tx,
+    siteId: string,
+    userId: string,
+    now: Date,
+  ) {
+    const [shift] = await tx
+      .select()
+      .from(attendances)
+      .where(
+        and(
+          eq(attendances.siteId, siteId),
+          eq(attendances.userId, userId),
+          lte(attendances.checkedInAt, now),
+          isNull(attendances.checkedOutAt),
+        ),
+      )
+      .orderBy(desc(attendances.checkedInAt))
+      .limit(1);
+    return shift;
+  }
+  // 퇴근한 뒤 다시 출근해 근무가 바뀌었으면 사건의 근무·구역·안전 동료를 지금 근무로 바꾼다.
+  private shiftFields(
+    c: Call,
+    shift: typeof attendances.$inferSelect | undefined,
+  ): Partial<typeof incidents.$inferInsert> {
+    if (!shift || shift.id === c.attendanceId) return {};
+    return {
+      attendanceId: shift.id,
+      zone: shift.zone ?? c.zone,
+      buddyId: shift.buddyUserId,
+    };
+  }
   private async contactEligible(tx: Tx, c: Call, userId: string, now: Date) {
     const [ownIncident] = await tx
       .select({ id: incidents.id })
@@ -335,6 +368,33 @@ export class IncidentService {
       escalatedAt: now,
       nextCallAt: new Date(now.getTime() + responderWait),
     });
+    // 응답 없음 뒤 새 충격·도움 요청으로 다시 시작하면 앞서 부른 사람도 다시 부른다.
+    // 앞선 거절은 타임라인(incident.declined)에 남아 있다. 처음 부를 때는 바뀌는 것이 없다.
+    const earlier = await tx
+      .update(incidentRecipients)
+      .set({ declinedAt: null, requestedAt: now })
+      .where(eq(incidentRecipients.incidentId, c.id))
+      .returning({ userId: incidentRecipients.userId });
+    if (earlier.length)
+      await tx
+        .update(incidentPushes)
+        .set({
+          status: 'queued',
+          attempts: 0,
+          requestedAt: now,
+          nextAttemptAt: now,
+        })
+        .where(
+          and(
+            eq(incidentPushes.incidentId, c.id),
+            eq(incidentPushes.type, 'alert'),
+            inArray(
+              incidentPushes.userId,
+              earlier.map((r) => r.userId),
+            ),
+            ne(incidentPushes.status, 'queued'),
+          ),
+        );
     if (
       c.buddyId &&
       c.buddyId !== c.foremanId &&
@@ -624,20 +684,8 @@ export class IncidentService {
     if (c && c.siteId !== site.id)
       throw new IncidentError('INCIDENT_STATE_CONFLICT');
     const created = !c;
+    const shift = await this.currentShift(tx, site.id, userId, now);
     if (!c) {
-      const [shift] = await tx
-        .select()
-        .from(attendances)
-        .where(
-          and(
-            eq(attendances.siteId, site.id),
-            eq(attendances.userId, userId),
-            lte(attendances.checkedInAt, now),
-            isNull(attendances.checkedOutAt),
-          ),
-        )
-        .orderBy(desc(attendances.checkedInAt))
-        .limit(1);
       if (!shift && input.source === 'abnormal_movement')
         throw new IncidentError('SHIFT_REQUIRED');
       const manual = input.source === 'manual_help';
@@ -693,23 +741,45 @@ export class IncidentService {
       await this.log(tx, c, 'help_requested', userId);
       c = await this.startCalls(tx, c, now);
     } else if (c.status === 'unanswered') {
-      // 응답 없음 사건에 온 새 도움 요청·충격은 묻어 두지 않고 기록한 뒤 바로 다시 부른다.
-      if (input.source === 'manual_help') {
-        c = await this.change(tx, c, {
-          workerResponse: 'help_needed',
-          workerRespondedAt: now,
-        });
-        await this.log(tx, c, 'help_requested', userId);
-      } else {
-        const detected = input.detectedAt ? new Date(input.detectedAt) : null;
-        await this.log(tx, c, 'signal_detected', null, {
+      // 응답 없음 사건에 온 새 도움 요청·충격은 새 상황으로 본다. 지금 근무·위치·더 큰 충격으로 바꾸고,
+      // 도움 요청은 바로, 충격은 15초 본인 확인 뒤 앞서 부른 사람까지 다시 부른다.
+      const manual = input.source === 'manual_help';
+      const detected = manual
+        ? now
+        : eventTime(input.detectedAt, now, shift?.checkedInAt);
+      const patch: Partial<typeof incidents.$inferInsert> = {
+        ...this.shiftFields(c, shift),
+        ...(manual
+          ? { workerResponse: 'help_needed', workerRespondedAt: now }
+          : {
+              status: 'awaiting_worker',
+              workerDueAt: new Date(detected.getTime() + selfWait),
+              workerResponse: null,
+              workerRespondedAt: null,
+              nextCallAt: null,
+            }),
+      };
+      if (input.location && now.getTime() - detected.getTime() <= 120_000)
+        patch.location = input.location;
+      if (
+        input.peakG !== undefined &&
+        (c.peakG === null || input.peakG > c.peakG)
+      )
+        patch.peakG = input.peakG;
+      c = await this.change(tx, c, patch);
+      await this.log(
+        tx,
+        c,
+        manual ? 'help_requested' : 'signal_detected',
+        manual ? userId : null,
+        {
           ...(input.peakG === undefined ? {} : { peakG: input.peakG }),
-          ...(detected && detected <= now
-            ? { detectedAt: detected.toISOString() }
-            : {}),
-        });
-      }
-      c = (await this.callAgain(tx, c, now)).call;
+          ...(input.detectedAt ? { detectedAt: detected.toISOString() } : {}),
+        },
+      );
+      c = manual
+        ? await this.startCalls(tx, c, now)
+        : await this.advance(tx, c, now);
     }
     const stored = await tx
       .insert(incidentRequests)
@@ -889,7 +959,12 @@ export class IncidentService {
       const askAgain = response === 'help_needed' && c.status === 'unanswered';
       if (c.workerResponse === response && !askAgain) return c;
       if (c.closedAt) throw new IncidentError('INCIDENT_STATE_CONFLICT');
+      // POST /incidents의 도움 요청과 같이 새 상황으로 보고, 근무가 바뀌었으면 지금 근무로 바꾼다.
+      const shift = askAgain
+        ? await this.currentShift(tx, c.siteId, userId, now)
+        : undefined;
       let updated = await this.change(tx, c, {
+        ...this.shiftFields(c, shift),
         workerResponse: response,
         workerRespondedAt: now,
       });
@@ -899,7 +974,7 @@ export class IncidentService {
         response === 'okay' ? 'worker_safe' : 'help_requested',
         userId,
       );
-      if (askAgain) return (await this.callAgain(tx, updated, now)).call;
+      if (askAgain) return this.startCalls(tx, updated, now);
       if (response === 'help_needed')
         return c.status === 'awaiting_worker'
           ? this.startCalls(tx, updated, now)
