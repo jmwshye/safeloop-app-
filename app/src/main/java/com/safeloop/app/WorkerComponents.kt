@@ -116,7 +116,7 @@ private fun cardEdge(color:Color)=when(color){Color.White->Line;BrandSoft->Color
   }
  }
 }
-@Composable fun GhostButton(text:String,onClick:()->Unit,enabled:Boolean=true,color:Color=Brand){val (tracked,click)=guardedClick(onClick);TextButton(click,Modifier.fillMaxWidth().heightIn(min=48.dp).then(tracked),enabled=enabled){Text(text,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=color)}}
+@Composable fun GhostButton(text:String,onClick:()->Unit,enabled:Boolean=true,color:Color=Brand){val (tracked,click)=guardedClick(onClick);TextButton(click,Modifier.fillMaxWidth().heightIn(min=48.dp).then(tracked),enabled=enabled){Text(text,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=if(enabled)color else Muted)}}
 // 맞물린 두 고리. 작업자와 동료가 서로를 잡고 있다는 뜻
 @Composable fun BrandRings(modifier:Modifier=Modifier,ringA:Color=Color(0xFFFFC20E),ringB:Color=Brand){Canvas(modifier){val r=size.height*.37f;val w=size.height*.13f;val y=size.height/2;drawCircle(ringA,r,Offset(size.width/2-r*.46f,y),style=Stroke(w));drawCircle(ringB,r,Offset(size.width/2+r*.46f,y),style=Stroke(w))}}
 /** 한 줄에 다 들어가지 않으면 잘린 글자 대신 아무것도 그리지 않는다. 큰 글자에서 상단 제목이 `안/전`처럼 잘리지 않게 한다. */

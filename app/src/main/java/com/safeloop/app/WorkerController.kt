@@ -263,7 +263,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    response=="help"->call.copy(stage="peer")
    response=="accepted"->call.accept(state.uid).copy(acceptedAt=now)
    response=="arrived"->call.arrive(state.uid)
-   response=="declined"->call.copy(serverStatus="unanswered")
+   response=="declined"->call.declineLocally(state.uid,state.name,now)
    response=="retry"->call.copy(serverStatus="calling")
    response.startsWith("observe:")->call.observe(state.uid,response.substringAfter(':'))
    response.startsWith("finish:")->call.verify(state.uid,localPhoto,response.substringAfter(':'))
@@ -293,6 +293,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(response=="help")requestedRoute="call:$callId"
   app.getSystemService(NotificationManager::class.java).cancel(callId.hashCode())
   feedback=when{
+   // 3-4 본문이 "갈 수 없다고 알렸어요"를 보이므로 같은 말을 위에 또 띄우지 않는다.
+   response=="declined"->null
    !queued->"응답을 저장했어요."
    response=="safe"->"연결되지 않아 이 폰에 저장했어요. 연결되면 바로 보내요."
    else->"연결되지 않아 도움 요청을 이 폰에 저장했어요. 연결되면 바로 보내요. 급하면 119를 누르세요."

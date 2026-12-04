@@ -28,6 +28,19 @@ fun WorkerCall.stageFor(uid: String): CallStage = when {
     else -> CallStage.WRAP_UP                                            // 3-7
 }
 
+/** 이 동료가 `지금 갈 수 없어요`를 눌렀다(U13). */
+fun WorkerCall.declinedBy(uid: String) = recipients.any { it.id == uid && it.declinedAt != null }
+
+/** 3-4에서 수락·거절을 누를 수 있는지. 체험 모드는 초대 목록이 없다. */
+fun WorkerCall.canAnswer(uid: String, preview: Boolean) =
+    !declinedBy(uid) && (preview || recipients.any { it.id == uid })
+
+/** 체험 모드에서 `지금 갈 수 없어요`. 서버처럼 내 초대에 거절 시각을 남긴다. */
+fun WorkerCall.declineLocally(uid: String, name: String, at: Long): WorkerCall {
+    val mine = recipients.firstOrNull { it.id == uid }?.copy(declinedAt = at) ?: CallRecipient(uid, name, "buddy", "sent", declinedAt = at)
+    return copy(recipients = recipients.filter { it.id != uid } + mine)
+}
+
 /**
  * 시트 아래 119 띠를 보일지.
  * 3-4는 아래 고정 버튼에 119가 있어 띠를 숨긴다.

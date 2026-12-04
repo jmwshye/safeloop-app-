@@ -178,9 +178,12 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 
 @Composable private fun IncomingCall(c:WorkerCall,s:WorkerState,now:Long,actions:WorkerActions){
  val context=LocalContext.current
- DisposableEffect(c.id){SafetyAlarm.start(context,10_000,"${c.subjectName} 님이 응답하지 않아요. 내 안전을 먼저 확보하세요.");onDispose{SafetyAlarm.stop()}}
+ val declined=c.declinedBy(s.uid)
+ // 갈 수 없다고 알렸으면 알람을 멈춘다(U13).
+ DisposableEffect(c.id,declined){if(!declined)SafetyAlarm.start(context,10_000,"${c.subjectName} 님이 응답하지 않아요. 내 안전을 먼저 확보하세요.");onDispose{SafetyAlarm.stop()}}
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){SLPill(if(s.preview)"체험 호출" else "긴급 호출",danger=true);if(c.deadline>now)SLPill("${c.remainingSeconds(now)}초 안에 응답",amber=true)}
  ScreenHead("${c.subjectName} 님이\n응답하지 않아요")
+ if(declined)SmallNote("갈 수 없다고 알렸어요. 위험해 보이면 119를 누르세요.")
  FlatBox{
   DetailPad("위치",c.zone+(c.accuracy?.let{" · 오차 약 ${it.toInt()}m"}?:""));HorizontalDivider(color=Line)
   DetailPad("충격 감지",clockText(c.createdAt.takeIf{it>0}));HorizontalDivider(color=Line)
@@ -189,14 +192,15 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  if(c.latitude==null&&!s.preview)SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
  SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
- if(c.serverStatus=="unanswered")SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
+ if(c.serverStatus=="unanswered"&&!declined)SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
 }
 // 3-4 아래 고정. 3-1처럼 주 버튼과 119를 함께 둬서 큰 글자에서도 스크롤 없이 누를 수 있다.
-@Composable fun IncomingCallActions(c:WorkerCall,s:WorkerState,busy:Boolean,onDial:()->Unit,onFailed:()->Unit,onRespond:(String,String?)->Unit){
- val invited=s.preview||c.recipients.any{it.id==s.uid&&it.declinedAt==null}
+// 갈 수 없다는 답은 호출 실패(3-8)가 아니다. 같은 화면에 알렸다고 보이고 119는 그대로 둔다(U13).
+@Composable fun IncomingCallActions(c:WorkerCall,s:WorkerState,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
+ val invited=c.canAnswer(s.uid,s.preview)
  SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&invited,large=true)
  SLButton("119 전화",onDial,color=Danger,icon="phone")
- GhostButton("지금 갈 수 없어요",{onRespond("declined",null);onFailed()},enabled=!busy&&invited)
+ GhostButton("지금 갈 수 없어요",{onRespond("declined",null)},enabled=!busy&&invited)
 }
 @Composable private fun GoingToCall(c:WorkerCall,s:WorkerState,busy:Boolean,actions:WorkerActions,onRespond:(String,String?)->Unit){
  SLPill("수락했어요 ${clockText(c.acceptedAt)}")

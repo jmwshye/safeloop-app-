@@ -93,7 +93,7 @@ class EmergencyScreenTest {
             WorkerTheme {
                 Column {
                     val recipients = if (invited) listOf(CallRecipient("me", "가짜 동료", "buddy", "sent")) else emptyList()
-                    IncomingCallActions(call.copy(recipients = recipients), live, busy = false, onDial = { dialed++ }, onFailed = {}) { r, _ -> responses += r }
+                    IncomingCallActions(call.copy(recipients = recipients), live, busy = false, onDial = { dialed++ }) { r, _ -> responses += r }
                 }
             }
         }
