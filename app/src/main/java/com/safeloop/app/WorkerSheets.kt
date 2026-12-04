@@ -151,11 +151,13 @@ private val WarnInk=Color(0xFF5E3A00)
  }
 }
 @Composable private fun CallingPeers(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,onDial:()->Unit,onPhone:(String)->Unit,onFailed:()->Unit,onRecord:()->Unit,onRespond:(String,String?)->Unit){
- SLPill("안전 미확인",amber=true,estimate=true)
+ // 본인이 답했으면 사람이 확인한 표시, 무응답이면 시스템 추정 `안전 미확인`(U29).
+ callingStatus(c)?.let{SLPill(it,fact=true,danger=c.workerResponse=="help_needed")}?:SLPill("안전 미확인",amber=true,estimate=true)
  // 촬영 중임을 알리고 바로 끌 수 있어야 하므로 맨 위에 둔다.
  if(SituationRecorder.active){SLPill("영상 녹화 중 · 소리 없음",danger=true);GhostButton("녹화 끄기",{SituationRecorder.stop()})}
  if(SafetyAlarm.beaconOn)GhostButton("사이렌·손전등 끄기",{SafetyAlarm.stop()})
- ScreenHead("동료를 부르고 있어요","안전 동료와 반장님께 알렸어요. 움직일 수 있으면 119를 누르세요.")
+ val (title,lead)=callingHeadline(c,s.preview)
+ ScreenHead(title,lead)
  if(c.responsePending)SmallNote(if(c.workerResponse=="okay")"연결되지 않아 '괜찮아요'를 아직 보내지 못했어요. 연결되면 바로 보내요." else "연결되지 않아 도움 요청을 아직 보내지 못했어요. 연결되면 바로 보내요. 급하면 119를 누르세요.",amber=true)
  FlatBox{
   if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 동시 통보","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("같은 구역 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
@@ -164,7 +166,6 @@ private val WarnInk=Color(0xFF5E3A00)
  }
  SituationVideo(c.id)
  if(s.preview)NoteText("체험 모드라 실제로 전송되지 않아요.")
- if(c.acceptedBy!=null)SmallNote("동료가 확인하러 오고 있어요.")
  if(c.serverStatus=="unanswered"){SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요.",amber=true);SLButton("동료에게 다시 요청",{onRespond("retry",null)},enabled=!busy,secondary=true)}
  SLButton("119 전화",onDial,color=Danger,large=true,icon="phone")
  SLButton("괜찮아요, 제가 응답할게요",{onRespond("safe",null)},enabled=!busy,secondary=true)
@@ -174,7 +175,7 @@ private val WarnInk=Color(0xFF5E3A00)
 }
 @Composable private fun CallRow(name:String,role:String,status:String){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Column(Modifier.weight(1f)){Text(name,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(role,fontSize=14.sp,color=Muted)};SLPill(status,neutral=status!="수락")}}
 private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";else->"같은 구역 동료"}
-private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";r.delivery=="sent"->"발송 · 수신 미확인";r.delivery=="unavailable"->"발송 불가";r.delivery=="failed"->"발송 실패";r.delivery=="cancelled"->"발송 취소";else->"발송 대기"}
+private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";else->deliveryLabel(r.delivery)}
 
 @Composable private fun IncomingCall(c:WorkerCall,s:WorkerState,now:Long,actions:WorkerActions){
  val context=LocalContext.current

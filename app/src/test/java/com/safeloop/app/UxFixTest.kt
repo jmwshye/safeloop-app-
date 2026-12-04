@@ -23,4 +23,36 @@ class UxFixTest {
         assertFalse(local.canAnswer("preview-self", preview = true))
         assertEquals("", local.serverStatus)
     }
+
+    @Test fun callingHeadlineMatchesDelivery() {
+        val base = WorkerCall("c", subject = "worker", stage = "peer")
+        fun lead(vararg r: CallRecipient) = callingHeadline(base.copy(recipients = r.toList()), preview = false).second
+        // 모든 대상이 발송 불가면 "알렸어요"라고 쓰지 않는다(U14).
+        val none = lead(peer.copy(delivery = "unavailable"), CallRecipient("f", "가짜 반장", "foreman", "unavailable"))
+        assertFalse(none, none.contains("알렸어요"))
+        assertTrue(none, none.contains("보내지 못했어요"))
+        assertTrue(lead(peer).contains("알림을 보냈어요"))
+        assertTrue(lead(peer.copy(delivery = "queued")).contains("알리고 있어요"))
+        assertTrue(lead().contains("알리고 있어요"))
+        // 모든 문장에 119 안내가 있다.
+        listOf(none, lead(peer), lead()).forEach { assertTrue(it, it.contains("119")) }
+        // 반장 알림 상태도 발송 불가를 "발송 대기"로 쓰지 않는다.
+        assertEquals("발송 불가", deliveryLabel("unavailable"))
+        assertEquals("발송 대기", deliveryLabel("queued"))
+        assertEquals("발송 대기", deliveryLabel(null))
+    }
+
+    @Test fun headlineAfterAcceptanceAndOwnAnswer() {
+        val accepted = WorkerCall("c", subject = "worker", stage = "peer", acceptedBy = "me", recipients = listOf(peer.copy(acceptedAt = 3L)))
+        // 수락 뒤에는 "동료를 부르고 있어요"로 두지 않는다(U29).
+        val (title, lead) = callingHeadline(accepted, preview = false)
+        assertEquals("동료가 오고 있어요", title)
+        assertTrue(lead, lead.startsWith("가짜 동료 님이 확인하러 오고 있어요"))
+        assertEquals("동료가 도착했어요", callingHeadline(accepted.copy(arrivedAt = 4L), preview = false).first)
+        assertEquals("동료를 부르고 있어요", callingHeadline(accepted.copy(acceptedBy = null, recipients = emptyList()), preview = false).first)
+        // 스스로 도움을 요청했으면 머리 표시가 무응답(안전 미확인)이 아니다.
+        assertEquals("본인이 도움 요청", callingStatus(accepted.copy(workerResponse = "help_needed")))
+        assertEquals("본인이 괜찮다고 응답", callingStatus(accepted.copy(workerResponse = "okay")))
+        assertNull(callingStatus(accepted))
+    }
 }

@@ -41,6 +41,41 @@ fun WorkerCall.declineLocally(uid: String, name: String, at: Long): WorkerCall {
     return copy(recipients = recipients.filter { it.id != uid } + mine)
 }
 
+/** 서버 알림 상태(incident_pushes.status)를 화면 글자로. 발송 불가를 `발송 대기`로 쓰지 않는다(U14). */
+fun deliveryLabel(status: String?) = when (status) {
+    "sent" -> "발송 · 수신 미확인"
+    "unavailable" -> "발송 불가"
+    "failed" -> "발송 실패"
+    "cancelled" -> "발송 취소"
+    else -> "발송 대기"
+}
+
+/**
+ * 3-3 머리. 수락 뒤에는 `동료를 부르고 있어요`로 두지 않고(U29),
+ * 모든 알림이 발송 불가·실패면 `알렸어요`라고 쓰지 않는다(U14).
+ */
+fun callingHeadline(c: WorkerCall, preview: Boolean): Pair<String, String> {
+    val dial = "움직일 수 있으면 119를 누르세요."
+    val responder = c.recipients.firstOrNull { it.acceptedAt != null && it.declinedAt == null }?.name
+    if (c.acceptedBy != null) return (if (c.arrivedAt != null) "동료가 도착했어요" else "동료가 오고 있어요") to
+        "${responder?.let { "$it 님이" } ?: "동료가"} ${if (c.arrivedAt != null) "현장에 도착했어요" else "확인하러 오고 있어요"}. $dial"
+    if (preview) return "동료를 부르고 있어요" to "안전 동료와 반장님께 알렸어요. $dial"
+    val reached = c.recipients.any { it.delivery == "sent" || it.receivedAt != null || it.openedAt != null || it.declinedAt != null }
+    val undeliverable = c.recipients.isNotEmpty() && c.recipients.all { it.delivery in setOf("unavailable", "failed", "cancelled") }
+    return "동료를 부르고 있어요" to when {
+        reached -> "안전 동료와 반장님께 알림을 보냈어요. $dial"
+        undeliverable -> "알림을 보내지 못했어요. 주변 동료나 반장님께 직접 연락하세요. $dial"
+        else -> "안전 동료와 반장님께 알리고 있어요. $dial"
+    }
+}
+
+/** 3-3 머리 표시. 본인이 답했으면 `안전 미확인`(무응답)으로 쓰지 않는다(U29). */
+fun callingStatus(c: WorkerCall): String? = when (c.workerResponse) {
+    "help_needed" -> "본인이 도움 요청"
+    "okay" -> "본인이 괜찮다고 응답"
+    else -> null
+}
+
 /**
  * 시트 아래 119 띠를 보일지.
  * 3-4는 아래 고정 버튼에 119가 있어 띠를 숨긴다.
