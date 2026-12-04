@@ -532,6 +532,38 @@ export class IncidentService {
       found: true,
     };
   }
+  // 호출·대응 중 새 도움 요청·충격이 오면 거절하지 않은 호출 대상에게 다시 알린다.
+  // 대응자가 정해졌으면 다른 동료 알림은 보낼 때 취소되므로 반장에게만 다시 알린다.
+  private async ringAgain(tx: Tx, c: Call, now: Date) {
+    const invited = await tx
+      .select({ userId: incidentRecipients.userId })
+      .from(incidentRecipients)
+      .where(
+        and(
+          eq(incidentRecipients.incidentId, c.id),
+          isNull(incidentRecipients.declinedAt),
+        ),
+      );
+    const targets = invited
+      .map((r) => r.userId)
+      .filter((id) => !c.responderId || id === c.foremanId);
+    if (!targets.length) return;
+    await tx
+      .update(incidentPushes)
+      .set({
+        status: 'queued',
+        attempts: 0,
+        requestedAt: now,
+        nextAttemptAt: now,
+      })
+      .where(
+        and(
+          eq(incidentPushes.incidentId, c.id),
+          eq(incidentPushes.type, 'alert'),
+          inArray(incidentPushes.userId, targets),
+        ),
+      );
+  }
   private async advance(tx: Tx, c: Call, now: Date) {
     if (
       !c.closedAt &&
@@ -764,24 +796,31 @@ export class IncidentService {
       });
       await this.log(tx, c, 'help_requested', userId);
       c = await this.startCalls(tx, c, now);
-    } else if (c.status === 'unanswered') {
+    } else if (c.status !== 'awaiting_worker') {
       // 응답 없음 사건에 온 새 도움 요청·충격은 새 상황으로 본다. 지금 근무·위치·더 큰 충격으로 바꾸고,
       // 도움 요청은 바로, 충격은 15초 본인 확인 뒤 앞서 부른 사람까지 다시 부른다.
+      // 호출·대응 중에 온 것도 기록하고 위치·충격을 바꾼 뒤 부른 사람에게 다시 알린다.
       const manual = input.source === 'manual_help';
+      const again = c.status === 'unanswered';
       const detected = manual
         ? now
         : eventTime(input.detectedAt, now, shift?.checkedInAt);
       const patch: Partial<typeof incidents.$inferInsert> = {
-        ...this.shiftFields(c, shift),
+        ...(again ? this.shiftFields(c, shift) : {}),
         ...(manual
           ? { workerResponse: 'help_needed', workerRespondedAt: now }
-          : {
-              status: 'awaiting_worker',
-              workerDueAt: new Date(detected.getTime() + selfWait),
-              workerResponse: null,
-              workerRespondedAt: null,
-              nextCallAt: null,
-            }),
+          : again
+            ? {
+                status: 'awaiting_worker',
+                workerDueAt: new Date(detected.getTime() + selfWait),
+                workerResponse: null,
+                workerRespondedAt: null,
+                nextCallAt: null,
+              }
+            : // 괜찮다고 답한 뒤 새 충격이 오면 앞선 응답은 지운다.
+              c.workerResponse === 'okay'
+              ? { workerResponse: null, workerRespondedAt: null }
+              : {}),
       };
       if (input.location && now.getTime() - detected.getTime() <= 120_000)
         patch.location = input.location;
@@ -790,7 +829,7 @@ export class IncidentService {
         (c.peakG === null || input.peakG > c.peakG)
       )
         patch.peakG = input.peakG;
-      c = await this.change(tx, c, patch);
+      if (Object.keys(patch).length) c = await this.change(tx, c, patch);
       await this.log(
         tx,
         c,
@@ -802,9 +841,11 @@ export class IncidentService {
           ...deviceTime(input.detectedAt, detected),
         },
       );
-      c = manual
-        ? await this.startCalls(tx, c, now)
-        : await this.advance(tx, c, now);
+      if (!again) await this.ringAgain(tx, c, now);
+      else
+        c = manual
+          ? await this.startCalls(tx, c, now)
+          : await this.advance(tx, c, now);
     }
     const stored = await tx
       .insert(incidentRequests)
@@ -980,9 +1021,13 @@ export class IncidentService {
           throw new IncidentError('REQUEST_ID_CONFLICT');
         return c;
       }
-      // 응답 없음일 때 다시 누른 도움 요청은 같은 응답이어도 다시 부른다.
+      // 응답 없음일 때 다시 누른 도움 요청은 같은 응답이어도 다시 부르고,
+      // 호출·대응 중이면 부른 사람에게 다시 알린다.
       const askAgain = response === 'help_needed' && c.status === 'unanswered';
-      if (c.workerResponse === response && !askAgain) return c;
+      const ring =
+        response === 'help_needed' &&
+        ['calling', 'responding', 'arrived'].includes(c.status);
+      if (c.workerResponse === response && !askAgain && !ring) return c;
       if (c.closedAt) throw new IncidentError('INCIDENT_STATE_CONFLICT');
       // POST /incidents의 도움 요청과 같이 새 상황으로 보고, 근무가 바뀌었으면 지금 근무로 바꾼다.
       const shift = askAgain
@@ -1000,6 +1045,7 @@ export class IncidentService {
         userId,
       );
       if (askAgain) return this.startCalls(tx, updated, now);
+      if (ring) await this.ringAgain(tx, updated, now);
       if (response === 'help_needed')
         return c.status === 'awaiting_worker'
           ? this.startCalls(tx, updated, now)

@@ -1243,5 +1243,95 @@ test(
         });
       },
     );
+    await t.test(
+      '호출·대응 중에 온 새 충격·도움 요청도 기록하고 부른 사람에게 다시 알림',
+      async () => {
+        await db.query(
+          'update attendances set buddy_user_id=$2 where user_id=$1 and checked_out_at is null',
+          [worker.id, zone.id],
+        );
+        caseId = (await start()).id;
+        clock += 15000;
+        await service.processDue();
+        const alerts = async () =>
+          Object.fromEntries(
+            (
+              await db.query(
+                "select user_id, status from incident_pushes where incident_id=$1 and type='alert'",
+                [caseId],
+              )
+            ).rows.map((r) => [r.user_id, r.status]),
+          );
+        const sendAll = () =>
+          db.query(
+            "update incident_pushes set status='sent' where incident_id=$1 and type='alert'",
+            [caseId],
+          );
+        const count = async (type) =>
+          (
+            await db.query(
+              'select count(*)::int as n from audit_events where entity_id=$1 and type=$2',
+              [caseId, type],
+            )
+          ).rows[0].n;
+        const row = async () =>
+          (
+            await db.query(
+              'select worker_response, peak_g from incidents where id=$1',
+              [caseId],
+            )
+          ).rows[0];
+        assert.deepEqual(await alerts(), {
+          [manager.id]: 'queued',
+          [zone.id]: 'queued',
+        });
+        await sendAll();
+        // 본인이 괜찮다고 답한 뒤 더 큰 충격이 온다.
+        await ok(worker, path('/worker-response'), 'PUT', {
+          requestId: randomUUID(),
+          response: 'okay',
+        });
+        clock += 1000;
+        const again = (
+          await ok(worker, '/incidents', 'POST', { ...startBody(), peakG: 6.1 })
+        ).incident;
+        assert.equal(again.id, caseId);
+        assert.equal(again.status, 'calling');
+        assert.equal(await count('incident.signal_detected'), 2);
+        assert.deepEqual(await row(), { worker_response: null, peak_g: 6.1 });
+        assert.deepEqual(await alerts(), {
+          [manager.id]: 'queued',
+          [zone.id]: 'queued',
+        });
+        await sendAll();
+        // 동료가 수락한 뒤 본인이 도움을 요청하면 반장에게만 다시 알린다.
+        await ok(zone, path('/accept'), 'PUT', {});
+        await ok(worker, path('/worker-response'), 'PUT', {
+          requestId: randomUUID(),
+          response: 'help_needed',
+        });
+        assert.equal((await row()).worker_response, 'help_needed');
+        assert.deepEqual(await alerts(), {
+          [manager.id]: 'queued',
+          [zone.id]: 'sent',
+        });
+        await sendAll();
+        // 도움 요청을 한 번 더 보내도 기록하고 반장에게 다시 알린다.
+        await ok(worker, '/incidents', 'POST', {
+          siteId,
+          requestId: randomUUID(),
+          source: 'manual_help',
+        });
+        assert.equal(await count('incident.help_requested'), 2);
+        assert.equal((await alerts())[manager.id], 'queued');
+        await ok(zone, path('/arrival'), 'PUT', {});
+        await ok(zone, path('/observation'), 'PUT', {
+          condition: 'appears_safe',
+        });
+        await ok(zone, path('/resolution'), 'PUT', {
+          reason: 'no_help_needed',
+        });
+      },
+    );
   },
 );
