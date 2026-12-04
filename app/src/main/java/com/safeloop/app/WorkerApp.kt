@@ -1,7 +1,11 @@
 package com.safeloop.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,10 +14,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -36,6 +43,8 @@ import androidx.compose.ui.window.DialogProperties
  val page=WorkerPage.valueOf(pageName)
  var recordTimeline by rememberSaveable{mutableStateOf(false)}
  var sheet by rememberSaveable{mutableStateOf<String?>(null)}
+ // 119 띠와 탭을 합친 높이. 일반 시트는 이 위까지만 덮는다(U15).
+ var dockHeight by remember{mutableIntStateOf(0)}
  var skippedShift by rememberSaveable{mutableStateOf<String?>(null)}
  val skippedTasks=state.todayShift?.id.let{it!=null&&it==skippedShift}
  val snackbar=remember{SnackbarHostState()}
@@ -73,12 +82,15 @@ import androidx.compose.ui.window.DialogProperties
    }
   },bottomBar={Column {
    if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate)
+   Column(Modifier.onSizeChanged{dockHeight=it.height}){
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)
-   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
+   // 일반 시트가 열려 있어도 탭은 제자리에 보인다. 누르면 시트를 닫고 이동한다(U15).
+   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{sheet=null;navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
     SLIcon(destination.icon,tint=if(page==destination)Brand else Muted)
     Text(destination.label,fontSize=13.sp,fontWeight=if(page==destination)FontWeight.Bold else FontWeight.Medium,color=if(page==destination)Brand else Muted)
    }}}
+   }
   }}){padding->Column(Modifier.padding(padding)){
    if(state.connectionProblem!=null){SmallNote("서버 연결 미확인 · ${state.connectionProblem}",amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
    if(!state.preview&&controller.pendingWrites>0)SmallNote("서버 저장 대기 · ${controller.pendingWrites}건",amber=true)
@@ -93,13 +105,12 @@ import androidx.compose.ui.window.DialogProperties
     }
    }}
   }}
- }}
  val activeSheet=sheet
  LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")}?.removePrefix("call:"))}
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
  // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
  val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.takeIf{sheetStage==CallStage.INCOMING}?.let{call->{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
- if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={scrolled->emergencyStripVisible(sheetStage,scrolled)},footer=sheetFooter){
+ if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={scrolled->emergencyStripVisible(sheetStage,scrolled)},footer=sheetFooter){
   when {
    activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장됩니다." else "위치를 허용하지 않아도 출근은 저장됩니다. 위치 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
    activeSheet=="checkout"->CheckoutSheet(state,controller.now,controller.busy){controller.checkOut{sheet=null;navigate(WorkerPage.RECORDS);recordTimeline=true}}
@@ -142,6 +153,7 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 모드로 전환",{controller.usePreview();sheet=null})}
   }
  }}
+ }}
  state.selfCall?.let{call->SelfCheckDialog(call,controller.now,controller.incidentBusy(call.id),{controller.respond(call.id,"safe")},{controller.respond(call.id,"help");actions.record(call.id)},{controller.respondByVoice(call.id)},{actions.dialIncident(call.id)},state.preview)}
 }
 
@@ -157,7 +169,7 @@ private fun sheetTitle(route:String)=when{
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,scrollKey:Any?=null,note:String?=null,guardShifts:Boolean=tape,strip:(scrolled:Boolean)->Boolean={true},footer:(@Composable ColumnScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
+@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,dock:Int?=null,scrollKey:Any?=null,note:String?=null,guardShifts:Boolean=tape,strip:(scrolled:Boolean)->Boolean={true},footer:(@Composable ColumnScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
  val sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)
  // 긴급 시트는 버튼이 밀린 직후의 누름을 버린다(U2). 내용은 스크롤된 내용을, 아래 고정 버튼은 시트를 기준으로 잰다.
  val guard=remember(guardShifts){if(guardShifts)ShiftGuard() else null}
@@ -166,8 +178,8 @@ private fun sheetTitle(route:String)=when{
  // 화면이나 긴급 단계가 바뀌면 맨 위부터 보여 준다(앞 화면 스크롤을 이어받으면 3-6의 119가 가려진다).
  val scroll=rememberSheetScroll(scrollKey)
  val scrolled by remember(scroll){derivedStateOf{scroll.value>0}}
- ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,containerColor=Color.White,dragHandle=null){
-  Column(Modifier.fillMaxWidth().fillMaxHeight(.92f).shiftFrame(guard).shiftRegion(footerRegion)){
+ val body:@Composable (Modifier)->Unit={size->
+  Column(size.shiftFrame(guard).shiftRegion(footerRegion)){
    if(tape)TapeStrip()
    Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=6.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){Text(title,Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);IconButton(onDismiss){SLIcon("close",tint=Muted,description="닫기")}}
    ProvideShiftRegion(contentRegion){Column(Modifier.weight(1f).verticalScroll(scroll).shiftRegion(contentRegion).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
@@ -175,10 +187,30 @@ private fun sheetTitle(route:String)=when{
     content()
    }}
    if(footer!=null)ProvideShiftRegion(footerRegion){HorizontalDivider(color=Line);Column(Modifier.fillMaxWidth().padding(start=20.dp,end=20.dp,top=10.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=footer)}
-   if(strip(scrolled))EmergencyStrip(onDial)
+   // 일반 시트는 화면의 119 띠가 그대로 보이므로 시트 안에 다시 그리지 않는다(U15).
+   if(dock==null&&strip(scrolled))EmergencyStrip(onDial)
+  }
+ }
+ // 긴급 시트(3-3~3-8)는 탭을 가리고 화면 전체를 쓴다. 일반 시트는 119 띠와 탭 위까지만 덮는다(U15).
+ if(dock!=null)DockedSheet(dock,onDismiss){body(Modifier.fillMaxSize())}
+ else ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,containerColor=Color.White,dragHandle=null){body(Modifier.fillMaxWidth().fillMaxHeight(.92f))}
+}
+
+/** 일반 시트(U15). 화면의 119 띠와 탭 위까지만 덮어, 띠와 탭이 제자리에서 그대로 눌린다. 빈 곳을 누르거나 뒤로 가면 닫는다. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun DockedSheet(dock:Int,onDismiss:()->Unit,content:@Composable ()->Unit){
+ BackHandler(onBack=onDismiss)
+ val bottom=with(LocalDensity.current){dock.toDp()}
+ val shown=remember{MutableTransitionState(false)}.apply{targetState=true}
+ Box(Modifier.fillMaxSize().padding(bottom=bottom).testTag(DOCKED_SHEET)){
+  Box(Modifier.matchParentSize().background(BottomSheetDefaults.ScrimColor).pointerInput(onDismiss){detectTapGestures{onDismiss()}})
+  AnimatedVisibility(shown,Modifier.fillMaxSize(),enter=slideInVertically{it}){
+   // 시트 빈 곳을 눌러도 뒤의 어두운 곳으로 넘기지 않는다.
+   Box(Modifier.fillMaxSize().padding(top=24.dp).clip(BottomSheetDefaults.ExpandedShape).background(Color.White).pointerInput(Unit){}){content()}
   }
  }
 }
+const val DOCKED_SHEET="docked-sheet"
 
 @Composable private fun EditProfileSheet(s:WorkerState,onSave:(String,String,String,Int?)->Unit){
  var name by remember{mutableStateOf(s.name)};var job by remember{mutableStateOf(s.job)};var zone by remember{mutableStateOf(s.zone)};var wage by remember{mutableStateOf(if(s.wageKnown)s.wage.toString()else "")}

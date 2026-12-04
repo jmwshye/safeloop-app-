@@ -1,12 +1,8 @@
 package com.safeloop.app
 
-import android.app.Application
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
-import androidx.test.core.app.ApplicationProvider
-import androidx.work.Configuration
-import androidx.work.WorkManager
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,13 +12,12 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LoginOfflineTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule(order = 0) val controllers = ControllerRule()
+    @get:Rule(order = 1) val rule = createComposeRule()
 
     @Test fun loginScreenSurvivesServerGoingDown() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        // Robolectric은 앱 시작 때 WorkManager를 자동으로 초기화하지 않는다. 컨트롤러가 대기열 상태를 읽으므로 먼저 초기화한다.
-        if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
-        val controller = WorkerController(app)
+        // Robolectric은 앱 시작 때 WorkManager를 자동으로 초기화하지 않는다. 컨트롤러가 대기열 상태를 읽으므로 ControllerRule이 시험마다 새로 만든다.
+        val controller = controllers.controller()
         val actions = WorkerActions({}, { _, _ -> }, {}, {}, { _, _, _, _ -> }, {}, {})
         rule.setContent { WorkerTheme { WorkerOnboarding("login", controller, actions) } }
         rule.onNodeWithText("다시 만나서 반가워요").assertExists()
