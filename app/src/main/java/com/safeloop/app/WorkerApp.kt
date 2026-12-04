@@ -157,7 +157,7 @@ import androidx.compose.ui.window.DialogProperties
   }
  }}
  }}
- state.selfCall?.let{call->SelfCheckDialog(call,controller.now,controller.incidentBusy(call.id),{controller.respond(call.id,"safe")},{controller.respond(call.id,"help");actions.record(call.id)},{controller.respondByVoice(call.id)},{actions.dialIncident(call.id)},state.preview)}
+ state.selfCall?.let{call->SelfCheckDialog(call,controller.now,controller.incidentBusy(call.id),{controller.respond(call.id,"safe")},{controller.respond(call.id,"help");actions.record(call.id)},{controller.respondByVoice(call.id)},{actions.dialIncident(call.id)},state.preview,state.connectionProblem==null)}
 }
 
 private fun sheetTitle(route:String)=when{
@@ -224,7 +224,7 @@ const val DOCKED_SHEET="docked-sheet"
 }
 
 // 3-1 본인 확인 15초. 탭을 숨기고 괜찮아요와 119만 크게 보여준다.
-@Composable private fun SelfCheckDialog(call:WorkerCall,now:Long,busy:Boolean,onSafe:()->Unit,onHelp:()->Unit,onVoiceSafe:()->Unit,onDial:()->Unit,preview:Boolean){val remaining=call.remainingSeconds(now);val context=LocalContext.current
+@Composable private fun SelfCheckDialog(call:WorkerCall,now:Long,busy:Boolean,onSafe:()->Unit,onHelp:()->Unit,onVoiceSafe:()->Unit,onDial:()->Unit,preview:Boolean,connected:Boolean){val remaining=call.remainingSeconds(now);val context=LocalContext.current
  // 마이크를 쓰면 처음부터 듣는다. 안내 음성이 나오는 중에 답해도 된다.
  val canListen=remember{VoiceListener.hasMicrophone(context)&&VoiceListener.available(context)};val askHelp by rememberUpdatedState(onHelp);val sayOkay by rememberUpdatedState(onVoiceSafe)
  DisposableEffect(call.id){var asked=false;SafetyAlarm.start(context,remaining*1000,SafetySpeech.SELF_CHECK,listening=canListen);val listener=VoiceListener(context,continuous=true,onPartial={},onHeard={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.HELP){asked=true;askHelp()}},onSettled={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.OKAY){asked=true;sayOkay()}},onGap={SafetyAlarm.pulse(context)});if(canListen)listener.start();onDispose{listener.stop();SafetyAlarm.stop()}}
@@ -236,12 +236,20 @@ const val DOCKED_SHEET="docked-sheet"
  Dialog(onDismissRequest={},properties=DialogProperties(dismissOnBackPress=false,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
   var edges by remember{mutableStateOf(safeTop to safeBottom)}
   Surface(Modifier.fillMaxSize().onGloballyPositioned{c->val origin=IntArray(2).also(host::getLocationOnScreen)[1];edges=dialogSafePadding(c.positionOnScreen().y.roundToInt(),c.size.height,origin+safeTop,origin+host.height-safeBottom)},color=Color.White){
-   SelfCheckContent(remaining,busy,canListen,preview,onSafe,onHelp,onDial,Modifier.padding(sides).padding(top=with(density){edges.first.toDp()},bottom=with(density){edges.second.toDp()}))
+   SelfCheckContent(remaining,busy,canListen,preview,onSafe,onHelp,onDial,Modifier.padding(sides).padding(top=with(density){edges.first.toDp()},bottom=with(density){edges.second.toDp()}),connected=connected)
   }
  }
 }
 
-@Composable fun SelfCheckContent(remaining:Long,busy:Boolean,canListen:Boolean,preview:Boolean,onSafe:()->Unit,onHelp:()->Unit,onDial:()->Unit,modifier:Modifier=Modifier){
+// 남은 시간이 0이 돼도 서버가 신호를 받았으면 동료 호출은 서버가 한다. 연결이 끊겼을 때만 연결을 확인하라고 한다.
+internal fun selfCheckNote(remaining:Long,preview:Boolean,connected:Boolean)=when{
+ remaining>0->"응답이 없으면 안전 동료와 반장님께 알림이 가요."
+ preview->"응답 시간이 지났어요. 체험이라 실제로 알리지 않아요."
+ connected->"동료와 반장님께 알리고 있어요."
+ else->"응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요."
+}
+
+@Composable fun SelfCheckContent(remaining:Long,busy:Boolean,canListen:Boolean,preview:Boolean,onSafe:()->Unit,onHelp:()->Unit,onDial:()->Unit,modifier:Modifier=Modifier,connected:Boolean=true){
  Column(modifier.fillMaxSize()){
   TapeStrip()
   BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
@@ -250,7 +258,7 @@ const val DOCKED_SHEET="docked-sheet"
     Text("강한 충격이\n감지되었어요",fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Ink)
     Text("안전 상태를 확인해 주세요.",fontSize=16.sp,color=Muted)
     TimerRing(remaining,Modifier.layoutId(SELF_CHECK_TIMER).testTag(SELF_CHECK_TIMER))
-    Text(if(remaining>0)"응답이 없으면 안전 동료와 반장님께 알림이 가요." else "응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요.",Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+    Text(selfCheckNote(remaining,preview,connected),Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
     if(canListen)NoteText("말로도 답할 수 있어요. '괜찮아요' 또는 '도와줘'",center=true)
    }
   }
