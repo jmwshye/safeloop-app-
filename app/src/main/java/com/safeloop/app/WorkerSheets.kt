@@ -253,10 +253,12 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 }
 @Composable private fun CallClosed(c:WorkerCall,s:WorkerState){
  if(!c.detailLoaded){SmallNote("종료된 요청의 세부 내용을 불러오고 있어요.");return}
- SLPill("안전 확인 완료",fact=true)
- ScreenHead("${c.subjectName} 님\n대응을 마쳤어요")
+ val byForeman=c.closedWithoutResponder
+ SLPill(if(byForeman)"반장 확인" else "안전 확인 완료",fact=true)
+ ScreenHead(if(byForeman)"반장님이 확인하고\n닫았어요" else "${c.subjectName} 님\n대응을 마쳤어요")
  FlatCard(buildList{
   add("위치" to c.zone);add("발생 시각" to clockText(c.createdAt.takeIf{it>0}))
+  if(byForeman)add("현장 대응" to "간 사람 없음")
   c.arrivedAt?.let{add("도착 시각" to clockText(it))}
   add("마무리" to when(c.resolution){"worker_confirmed_okay"->"본인이 괜찮다고 응답";"no_help_needed"->"도움 불필요 확인";"handoff_confirmed"->"구조대·반장에게 인계";"onsite_action_completed"->"현장 조치 완료";else->"종료"})
   c.observation?.let{add("직접 확인한 상태" to (mapOf("unconscious" to "의식 없음","immobile" to "움직이기 어려움","conscious" to "의식 있음","appears_safe" to "안전해 보임")[it]?:it))}

@@ -131,4 +131,20 @@ class UxFixTest {
         assertTrue(previewIncidentLines(WorkerCall("c", createdAt = 1L)).contains(REPORT_DISCLAIMER))
         assertTrue(REPORT_DISCLAIMER.contains("확정하지 않습니다"))
     }
+
+    @Test fun foremanCloseWithoutResponderIsNotCalledAHandledResponse() {
+        // 응답 없음 뒤 반장이 대응자 없이 닫았다. "대응을 마쳤어요"·"안전 확인 완료"로 보이지 않는다.
+        val byForeman = WorkerCall("c", subject = "worker", stage = "peer", status = "closed", resolution = "no_help_needed", serverStatus = "closed")
+        assertTrue(byForeman.closedWithoutResponder)
+        assertEquals("반장 확인 종료", callStatus(byForeman, "worker"))
+        // 대응자가 있었거나 본인이 괜찮다고 답해 닫힌 경우는 그대로 "안전 확인 완료"다.
+        val handled = byForeman.copy(acceptedBy = "buddy")
+        val okay = byForeman.copy(resolution = "worker_confirmed_okay")
+        for (call in listOf(handled, okay)) {
+            assertFalse(call.closedWithoutResponder)
+            assertEquals("안전 확인 완료", callStatus(call, "worker"))
+        }
+        // 아직 닫히지 않았으면 해당하지 않는다.
+        assertFalse(byForeman.copy(status = "pending", resolution = null, serverStatus = "unanswered").closedWithoutResponder)
+    }
 }

@@ -50,6 +50,9 @@ data class WorkerCall(
 ) {
  fun isSubject(uid:String)=subject==uid
  fun remainingSeconds(now:Long)=((deadline-now+999)/1000).coerceAtLeast(0)
+ // 응답 없음 뒤 반장이 대응자 없이 확인하고 닫았다. 현장에 간 사람이 없으니 "대응을 마쳤어요"와 구분한다.
+ // 본인이 괜찮다고 답해 닫힌 경우는 빼고, 대응자(responderId)가 없는 채로 닫힌 것만 본다.
+ val closedWithoutResponder get()=status=="closed"&&acceptedBy==null&&resolution!=null&&resolution!="worker_confirmed_okay"
  fun accept(uid:String):WorkerCall {require(!isSubject(uid)&&stage=="peer"&&status=="pending"){"이미 수락했거나 종료된 요청입니다."};return copy(status="accepted",acceptedBy=uid)}
  fun arrive(uid:String):WorkerCall {require(status=="accepted"&&acceptedBy==uid){"수락한 동료만 현장 도착을 기록할 수 있습니다."};return copy(arrivedAt=System.currentTimeMillis())}
  fun observe(uid:String,condition:String):WorkerCall {require(status=="accepted"&&acceptedBy==uid&&arrivedAt!=null){"현장 도착을 먼저 기록해 주세요."};require(condition in listOf("unconscious","immobile","conscious","appears_safe"));return copy(observation=condition)}
