@@ -142,8 +142,7 @@ class SafetyService : Service(), SensorEventListener {
             if (assessment != null) android.util.Log.d("SafetyMotion", "v1 ${assessment.toJson()}")
         }
         if (!detected) return
-        if (prefs.getString("pendingSignal", null) != null && prefs.getString("signalSession", null) == monitorSession &&
-            prefs.getString("signalSite", null) == monitorSite && prefs.getString("signalAttendance", null) == prefs.getString("attendanceId", null)) return
+        pendingSignalFor(prefs, monitorSession, monitorSite)?.let { realert(it); return }
         val detectedAt = Instant.now()
         val localId = UUID.randomUUID().toString()
         SafetyAlarm.start(this, voice = SafetySpeech.SELF_CHECK)
@@ -198,6 +197,27 @@ class SafetyService : Service(), SensorEventListener {
         }
     }
 
+    /**
+     * 앞 신호를 아직 서버에 보내지 못했는데 다시 충격이 왔다. 무시하지 않는다(U7).
+     * 다시 울리고 알리며, 앞 신호를 곧바로 다시 보낸다. 새 충격은 따로 보내지 않고 앞 신호가 서버에 닿으면 그 호출로 대응한다.
+     */
+    private fun realert(requestId: String) {
+        SafetyAlarm.start(this, voice = SafetySpeech.SELF_CHECK)
+        val failed = prefs.getBoolean("signalFailed", false)
+        // 앞 신호에 "괜찮아요"라고 답했어도 새 충격에는 답하지 않았다. 앞 신호가 늦게 닿아도 괜찮다고 보내지 않는다.
+        prefs.edit().remove("ackAlert").remove("signalFailed").commit()
+        // 이미 전송에 실패한 신호면 실패 화면(3-8)을 다시 띄운다. 값을 지웠다가 다시 켜야 앱이 바뀐 것을 안다.
+        if (failed) prefs.edit().putBoolean("signalFailed", true).apply()
+        notifySelf(null, if (failed) "움직임 변화가 다시 감지되었습니다. 앞 신호도 아직 서버에 보내지 못했어요. 119 또는 반장에게 직접 연락하세요."
+            else "움직임 변화가 다시 감지되었습니다. 괜찮으세요? 서버 연결 중…", requestId)
+        if (requestId.isBlank()) return
+        scope.launch {
+            val id = try { Repository(this@SafetyService).recoverSignal(requestId, OfflineIdentity(monitorUid, monitorSession, monitorSite)) }
+                catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (id != null) notifySelf(id, "앞 신호를 서버에 보냈어요. 앱에서 안전 상태를 확인해 주세요.", requestId)
+        }
+    }
+
     /** 감지 시험 기록: 충격 10초 전부터 관찰이 끝난 지금까지. 파일 쓰기는 화면 스레드 밖에서 한다. */
     private fun saveTrace(detected: Boolean, highRisk: Boolean, at: Long, assessment: FallAssessment) {
         val impact = detector.lastImpactAt
@@ -237,4 +257,12 @@ class SafetyService : Service(), SensorEventListener {
         prefs.edit().putBoolean("monitoring", false).apply()
         scope.cancel(); super.onDestroy()
     }
+}
+
+/** 이 근무에서 아직 서버에 보내지 못한 충격 신호의 requestId. 없으면 null. 다른 로그인·현장·근무의 신호는 이 근무의 것이 아니다. */
+internal fun pendingSignalFor(prefs: SharedPreferences, session: String?, site: String): String? {
+    val saved = prefs.getString("pendingSignal", null) ?: return null
+    if (prefs.getString("signalSession", null) != session || prefs.getString("signalSite", null) != site ||
+        prefs.getString("signalAttendance", null) != prefs.getString("attendanceId", null)) return null
+    return runCatching { org.json.JSONObject(saved).optString("requestId") }.getOrDefault("")
 }
