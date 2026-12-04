@@ -59,6 +59,18 @@ object SafetyAlarm {
         handler.postDelayed(stopLater, durationMs)
     }
 
+    /**
+     * 동료 호출 단계에 본인이 정신을 차렸을 때 답하도록 짧게 울린다(U10). 찾기용 사이렌이 아니다.
+     * 안내 음성·손전등 없이 알람음과 진동만 2초.
+     */
+    @Synchronized fun remind(context: Context, durationMs: Long = 2_000) {
+        stop()
+        val app = context.applicationContext
+        vibrate(app)
+        ringAfter(app, 0)
+        handler.postDelayed(stopLater, durationMs)
+    }
+
     /** 듣기가 다시 시작되는 틈에 짧게 울려 주머니 속에서도 알 수 있게 한다. */
     fun pulse(context: Context, durationMs: Long = 250) { runCatching {
         val app = context.applicationContext

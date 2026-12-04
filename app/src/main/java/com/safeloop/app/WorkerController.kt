@@ -75,6 +75,9 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(key=="monitoring")state=state.copy(monitoring=monitoringPrefs.getBoolean("monitoring",false))
   if(key=="previewSignalId"&&state.preview)readPreviewSensor()
  }
+ /** 동료 호출 단계에 내 폰을 마지막으로 울린 시각(U10). 사건마다 따로 센다. */
+ private val remindedAt=mutableMapOf<String,Long>()
+ private fun remindOwnCall(){val call=state.calls.firstOrNull{peerReminderDue(it,state.uid,now,remindedAt[it.id])}?:return;remindedAt[call.id]=now;SafetyAlarm.remind(app)}
  init {
   viewModelScope.launch {
    repository.queueStatuses().collect { items -> pendingWrites=items.count{!it.state.isFinished&&repository.pendingTag() in it.tags} }
@@ -88,7 +91,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    val expired=state.calls.filter{it.stage=="self"&&it.status=="pending"&&now>=it.deadline}.map{it.id}
    if(expired.isNotEmpty()){update(state.copy(calls=state.calls.map{if(it.id in expired)it.copy(stage="peer")else it}));event("본인 응답 시간 종료","동료 확인 대기 · 체험 기록",true);notifyPreview("안전 확인이 필요해요","체험: 동료 확인 대기 단계입니다.",expired.first())}
    if(state.currentShift!=null)tickPrompts()
-  };checkHighRisk();delay(1000)}}
+  };remindOwnCall();checkHighRisk();delay(1000)}}
  }
  private fun tickPrompts(){val next=advancePrompts(state.prompts,now);if(next==state.prompts)return
   val before=state.prompts.associateBy{it.id};update(state.copy(prompts=next))
@@ -559,6 +562,19 @@ internal fun userMessage(e:Throwable,next:String):String{
 internal fun staleFeedback(current:String?,onboarding:String?)=if(onboarding!=null)null else current
 /** 정정 요청 한 건. 원본은 그대로 두고 요청과 검토 결과만 보인다. */
 internal fun correctionText(status:String,note:String,review:String?)="${when(status){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · $note"+(review?.let{"\n검토 의견 · $it"}?:"")
+/** 본인 확인(3-1) 시간. 감지 뒤 이 시간이 지나면 동료 호출 단계로 넘어간다. */
+internal const val SELF_CHECK_MS=15_000L
+/** 동료 호출 단계에 본인 폰을 다시 울리는 간격(U10). */
+internal const val PEER_REMIND_MS=30_000L
+/**
+ * 동료 호출 단계에 본인 폰을 짧게 다시 울릴 때인가(U10). 본인이 정신을 차렸을 때 답하게 하려는 것이다.
+ * 동료 호출은 감지 15초 뒤 시작하고(서버 사건의 마감 칸은 다음 호출 시각이라 쓰지 않는다), 그 뒤 30초마다 울린다.
+ * 본인이 답했거나, 동료가 도착했거나, 사건이 끝났으면 울리지 않는다.
+ */
+internal fun peerReminderDue(call:WorkerCall,uid:String,now:Long,lastAt:Long?)=
+ call.isSubject(uid)&&call.stage=="peer"&&call.status!="closed"&&call.workerResponse==null&&call.arrivedAt==null&&call.createdAt>0&&
+ now-(call.createdAt+SELF_CHECK_MS)>=PEER_REMIND_MS&&(lastAt==null||now-lastAt>=PEER_REMIND_MS)
+
 /** 충격 감지 알림이 가리키는 서버 사건이 진행 중 목록에 없다: 끝났다. 아직 서버에 못 보낸 신호(사건 id 없음)는 끝난 것이 아니다. */
 internal fun sensorAlertEnded(localCallId:String?,activeIds:Set<String>)=localCallId!=null&&localCallId !in activeIds
 internal fun answeredSensorAlert(callId:String,response:String,preview:Boolean,localAlert:String?,localCallId:String?):String?=when{
