@@ -7,6 +7,16 @@ import { Badge, Card, Note, PageHead } from '../components/ui';
 
 type Editing = { target: 'boundary' } | { target: 'zone'; id: string | null; name: string };
 
+/** 층 정보 입력값. 비우면 정하지 않은 것(현황판은 기록에 나온 층만 그림) */
+function num(v: string, min: number, max: number, int = true): number | undefined {
+  if (v.trim() === '') return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || (int && !Number.isInteger(n))) return undefined;
+  return Math.min(max, Math.max(min, n));
+}
+
+const floorsText = (z: Zone) => (z.floorsAbove ? `지상 ${z.floorsAbove}${z.floorsBelow ? ` · 지하 ${z.floorsBelow}` : ''}${z.floorHeightM ? ` · 층 높이 ${z.floorHeightM}m` : ''}` : '층 수 미정');
+
 const fmtArea = (m2: number) => (m2 >= 10_000 ? `${(m2 / 10_000).toFixed(2)} ha` : `${Math.round(m2).toLocaleString()} m²`);
 
 export function SitePlanEditor({ site, saved, onSave, isDemo }: { site: Site; saved: SitePlan; onSave: (p: SitePlan | null) => void; isDemo: boolean }) {
@@ -17,6 +27,8 @@ export function SitePlanEditor({ site, saved, onSave, isDemo }: { site: Site; sa
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => setPlan(saved), [saved]);
 
+  const selectedZone = plan.zones.find((z) => z.id === selected);
+  const setZone = (id: string, patch: Partial<Zone>) => setPlan({ ...plan, zones: plan.zones.map((z) => (z.id === id ? { ...z, ...patch } : z)) });
   const dirty = JSON.stringify(plan) !== JSON.stringify(saved);
   const problems = useMemo(() => check(plan), [plan]);
 
@@ -57,7 +69,16 @@ export function SitePlanEditor({ site, saved, onSave, isDemo }: { site: Site; sa
   const exportJson = () => {
     const body = {
       boundary: plan.boundary.length ? plan.boundary : null,
-      zones: plan.zones.length ? plan.zones.map((z) => ({ name: z.name, polygon: z.polygon })) : null,
+      // 층 정보는 서버 변경 메모 5장 형식(합의 전). 정하지 않은 칸은 보내지 않는다.
+      zones: plan.zones.length
+        ? plan.zones.map((z) => ({
+            name: z.name,
+            polygon: z.polygon,
+            ...(z.floorsAbove ? { floorsAbove: z.floorsAbove } : {}),
+            ...(z.floorsBelow ? { floorsBelow: z.floorsBelow } : {}),
+            ...(z.floorHeightM ? { floorHeightM: z.floorHeightM } : {}),
+          }))
+        : null,
     };
     const url = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
@@ -141,7 +162,9 @@ export function SitePlanEditor({ site, saved, onSave, isDemo }: { site: Site; sa
                 <li key={z.id} className={z.id === selected ? 'sel' : ''} onClick={() => setSelected(z.id)}>
                   <div>
                     <b>{z.name}</b>
-                    <span className="muted">{fmtArea(areaM2(z.polygon))}</span>
+                    <span className="muted">
+                      {fmtArea(areaM2(z.polygon))} · {floorsText(z)}
+                    </span>
                   </div>
                   <div className="row-actions">
                     <button className="link" disabled={!!editing} onClick={(e) => (e.stopPropagation(), start({ target: 'zone', id: z.id, name: z.name }, z.polygon))}>
@@ -161,6 +184,25 @@ export function SitePlanEditor({ site, saved, onSave, isDemo }: { site: Site; sa
                 </li>
               ))}
             </ul>
+            {!editing && selectedZone && (
+              <div className="floor-fields">
+                <div className="floor-fields-title">
+                  <b>{selectedZone.name}</b> 층 정보 <span className="muted">동·층 현황판의 칸 수와 층 계산에 씁니다</span>
+                </div>
+                <label className="field">
+                  <span>지상 층 수</span>
+                  <input type="number" min={1} max={200} inputMode="numeric" placeholder="예: 15" value={selectedZone.floorsAbove ?? ''} onChange={(e) => setZone(selectedZone.id, { floorsAbove: num(e.target.value, 1, 200) })} />
+                </label>
+                <label className="field">
+                  <span>지하 층 수</span>
+                  <input type="number" min={0} max={10} inputMode="numeric" placeholder="0" value={selectedZone.floorsBelow ?? ''} onChange={(e) => setZone(selectedZone.id, { floorsBelow: num(e.target.value, 0, 10) })} />
+                </label>
+                <label className="field">
+                  <span>한 층 높이(m)</span>
+                  <input type="number" min={2} max={10} step={0.1} inputMode="decimal" placeholder="3" value={selectedZone.floorHeightM ?? ''} onChange={(e) => setZone(selectedZone.id, { floorHeightM: num(e.target.value, 2, 10, false) })} />
+                </label>
+              </div>
+            )}
             {editing?.target === 'zone' ? (
               <label className="field">
                 <span>동 이름</span>

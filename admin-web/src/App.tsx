@@ -72,7 +72,7 @@ export default function App() {
 
   const nav: { r: Route; label: string; icon: string; badge?: ReactNode; code: string }[] = [
     { r: { page: 'dashboard' }, label: '현장 대시보드', icon: I.dash, code: 'W-1' },
-    { r: { page: 'zones' }, label: '동 현황판', icon: I.zones, code: 'W-9' },
+    { r: { page: 'zones' }, label: '동·층 현황판', icon: I.zones, code: 'W-9' },
     { r: { page: 'calls' }, label: '호출 기록', icon: I.call, code: 'W-7', badge: active.length ? <span className="nav-badge danger">{active.length}</span> : null },
     { r: { page: 'risks' }, label: '위험 신고 · 조치', icon: I.risk, code: 'W-3', badge: openRisks ? <span className="nav-badge">{openRisks}</span> : null },
     { r: { page: 'workers' }, label: '작업자 관리', icon: I.people, code: 'W-2' },
@@ -93,7 +93,7 @@ export default function App() {
   else
     switch (route.page) {
       case 'zones':
-        body = <ZoneBoardPage s={s} plan={plan} loadedAt={loadedAt} go={go} />;
+        body = <ZoneBoardPage s={s} plan={plan} loadedAt={loadedAt} now={now} go={go} />;
         break;
       case 'plan':
         body = (
