@@ -236,7 +236,18 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun notificationPreferences(emergency:Boolean,site:Boolean)=action {
   if(state.preview)update(state.copy(emergencyPush=emergency,sitePush=site))else{repository.request("PUT","/me/notification-preferences",mapOf("emergencyPush" to emergency,"sitePush" to site));changed()}
  }
- @Suppress("DEPRECATION") fun refreshMonitoring(){val active=(app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getRunningServices(100).any{it.service.className==SafetyService::class.java.name};state=state.copy(monitoring=active)}
+ @Suppress("DEPRECATION") fun refreshMonitoring(){
+  val active=(app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getRunningServices(100).any{it.service.className==SafetyService::class.java.name}
+  val p=monitoringPrefs
+  if(!active&&p.getBoolean("monitoring",false)){
+   // 감시가 켜져 있다고 남았는데 서비스가 없다: 앱 프로세스가 죽었다. 화면이 켜짐으로 남지 않게, 앱을 연 지금 다시 켠다(U9).
+   if(shouldRestartMonitoring(p.getString("deviceState",null),p.getString("attendanceId",null),p.getBoolean("previewMonitoring",false),state.preview)&&(state.preview||repository.hasSession)){
+    if(runCatching{ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))}.isSuccess){state=state.copy(monitoring=true);feedback="움직임 감시가 꺼져 있어서 다시 켰어요.";return}
+    // 화면이 뒤에 있어 지금 켤 수 없으면 다음에 앱이 앞에 올 때 다시 시도한다.
+   }else p.edit().putBoolean("monitoring",false).apply()
+  }
+  state=state.copy(monitoring=active)
+ }
  private fun readPreviewSensor(){if(!state.preview)return;val id=monitoringPrefs.getString("previewSignalId",null)?:return;if(monitoringPrefs.getString("previewProcessed",null)==id)return;val at=monitoringPrefs.getLong("previewSignalAt",now);update(state.copy(calls=listOf(WorkerCall(id,subject=state.uid,subjectName=state.name,zone=freshGuess(monitoringPrefs.getString("siteGuess",null),monitoringPrefs.getLong("siteGuessAt",0),at)?:state.zone,deadline=at+15000,createdAt=at,peakG=monitoringPrefs.getFloat("previewSignalPeak",0f).takeIf{it>0f}?.toDouble(),dropMeters=monitoringPrefs.getFloat("previewSignalDrop",0f).takeIf{it>0f}?.toDouble(),assessment=monitoringPrefs.getString("previewSignalAssessment",null)))+state.calls));event("이상 움직임 감지","센서 추정 신호",true);monitoringPrefs.edit().putString("previewProcessed",id).apply()}
  fun simulateSelf(){if(!state.preview)return;update(state.copy(calls=state.calls.map{if(it.isSubject(state.uid)&&it.status!="closed")it.copy(status="closed",resolution="worker_confirmed_okay")else it}));val call=WorkerCall(UUID.randomUUID().toString(),subject=state.uid,subjectName=state.name,zone=state.zone,createdAt=now);update(state.copy(calls=listOf(call)+state.calls));event("체험 이상 신호","사고 확정 아님",true);notifyPreview("괜찮으세요?","15초 안에 안전 상태를 확인해 주세요.",call.id)}
  /** 말로 괜찮다고 답한 경우. 사람의 응답이지만 터치와 구분해 남긴다. */
@@ -516,6 +527,12 @@ private fun Map<String,Any?>.number(key:String)=this[key] as? Number
  * 체험 모드의 센서 신호는 서버를 거치지 않아 신호 id가 곧 호출 id다. 도움 요청은 앱이 직접 사이렌을 켜므로 서비스가 다시 켜지 않게 한다.
  * 서버 모드의 도움 요청은 서비스가 괜찮다는 응답으로 보내므로 표시하지 않는다.
  */
+/**
+ * 감시 서비스가 사람의 종료 없이 사라졌을 때 다시 켤지(U9). 서비스는 정상 종료하면 monitoring을 false로 남기므로,
+ * monitoring이 true로 남았는데 서비스가 없으면 프로세스가 죽은 것이다. 휴대 중이고 근무 기록이 있으며 같은 모드(체험·연결)일 때만 켠다.
+ */
+internal fun shouldRestartMonitoring(deviceState:String?,attendanceId:String?,previewMonitoring:Boolean,preview:Boolean):Boolean=
+ deviceState=="carried"&&!attendanceId.isNullOrBlank()&&previewMonitoring==preview
 internal fun answeredSensorAlert(callId:String,response:String,preview:Boolean,localAlert:String?,localCallId:String?):String?=when{
  localAlert==null->null
  response=="safe"&&callId==localCallId->localAlert

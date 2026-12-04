@@ -101,7 +101,8 @@ class SafetyService : Service(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") stopSelf()
-        return START_NOT_STICKY
+        // 앱 프로세스가 죽으면 시스템이 감시를 다시 켠다(U9). 사람이 끈 감시(stopSelf·stopService)는 다시 켜지 않는다.
+        return START_STICKY
     }
     override fun onSensorChanged(event: SensorEvent) {
         val now = SystemClock.elapsedRealtime()
