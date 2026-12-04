@@ -284,7 +284,7 @@
 | `sensorWindow` | 충격 전후 15초의 `offsetMs`·`accelerationG` 표본, 최대 300개 |
 
 - **새 사건** · `201`과 `incident`
-- **같은 사용자의 같은 현장에 진행 중 사건 있음** · 새 `requestId`여도 `200`과 기존 사건
+- **같은 사용자의 같은 현장에 진행 중 사건 있음** · 새 `requestId`여도 `200`과 기존 사건. 기존 사건이 `unanswered`이면 새 도움 요청·충격을 기록하고 재호출과 같은 방식으로 바로 다시 호출
 - **다른 현장에 진행 중 사건 있음** · `409 INCIDENT_STATE_CONFLICT`
 
 **목록** · `GET /incidents/active`
@@ -302,7 +302,7 @@
 | --- | --- |
 | `awaiting_worker` | `workerDueAt`까지 15초간 당사자 응답 대기. 직접 도움 요청은 이 단계를 건너뜀 |
 | `calling` | 근무 중인 지정 동료와 반장 호출. 30초 무응답 시 같은 구역 동료 한 명씩 확대(고위험 작업·다른 사건 대응 중인 대체 동료 제외) |
-| `unanswered` | 수락자가 없고 추가로 호출할 동료가 없음. 기존 초대는 수락 가능 |
+| `unanswered` | 수락자가 없고 지금 호출할 동료가 없음. 기존 초대는 수락 가능. 당사자가 근무 중이면 30초마다 새로 대응할 수 있게 된 동료를 찾아 호출하고 `calling`으로 돌아감. 이 상태의 `nextCallAt`은 `null` |
 | `responding` · `arrived` | 수락자가 이동 중 · 현장 도착 |
 | `closed` | 사건 종료. `resolution`과 `closedAt`에 종료 사유와 시각 |
 
@@ -312,7 +312,7 @@
 
 | `response` | 처리 |
 | --- | --- |
-| `help_needed` | 도움 요청 |
+| `help_needed` | 도움 요청. `unanswered`이면 같은 응답을 다시 보내도 바로 다시 호출 |
 | `okay` | 본인 확인 15초 안이면 오탐 종료. 동료 호출을 시작한 뒤에는 응답만 기록하고 현장 확인 계속 |
 
 **초대받은 동료·반장** · 사건 변경 응답은 모두 `incident`.
@@ -337,11 +337,13 @@
 2. **관찰** · `PUT /incidents/{id}/observation`에 `condition` 전송. 값은 `unconscious`, `immobile`, `conscious`, `appears_safe`. `observation`과 `observedAt`에 기록되며 반장에게 보내는 상태 알림은 `notices[]`에서 확인.
 3. **완료** · `PUT /incidents/{id}/resolution`에 `reason` 필수. 도움 불필요 `no_help_needed`, 현장 조치 완료 `onsite_action_completed`, 인계 확인 `handoff_confirmed` 중 하나. 현장 사진 `photoId`는 선택. 도착 전 업로드한 사진은 `409 PHOTO_BEFORE_ARRIVAL`.
 
+**반장 확인 종료** · `unanswered`일 때 현장 반장은 수락하지 않아도 같은 `PUT /incidents/{id}/resolution`으로 닫을 수 있음. 반장이 직접 확인한 결과를 `reason`으로 보냄. 도착 기록이 없어 `photoId`는 받지 않음(`409 INCIDENT_STATE_CONFLICT`).
+
 **현장 확인 지연** · 수락 후 120초 동안 상태 관찰 기록이 없으면 반장에게 한 번 알림. 수락자는 계속 대응 가능.
 
 **재호출** · `PUT /incidents/{id}/retry`
 
-`unanswered`일 때 당사자나 현장 반장이 `{}` 전송. `409 NO_RESPONDER_AVAILABLE`이면 직접 연락 안내.
+`unanswered`일 때 당사자나 현장 반장이 `{}` 전송. 거절하지 않은 초대에 다시 알리고 아직 부르지 않은 동료를 한 명 더 호출. 거절한 사람은 다시 부르지 않음. `409 NO_RESPONDER_AVAILABLE`이면 직접 연락 안내.
 
 **119 전화 기록**
 
@@ -525,6 +527,7 @@
 | `incident.accepted` | `details.role`은 수락자 역할, `details.responseSeconds`는 해당 수락자 호출부터 수락까지 걸린 초 |
 | `incident.responder_unavailable` | 수락자가 대응할 수 없어 다른 동료에게 다시 요청 |
 | `incident.verification_overdue` | 수락 후 120초간 현장 상태 미확인으로 반장에게 확인 요청 |
+| `incident.closed` | `details.reason`은 종료 사유. 반장이 수락자 없이 닫으면 `details.withoutResponder`가 `true` |
 
 **원본 검사** · `GET /sites/{siteId}/timeline/verify`
 

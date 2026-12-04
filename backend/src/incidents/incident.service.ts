@@ -259,6 +259,8 @@ export class IncidentService {
         managing);
     return {
       ...evidence,
+      // 응답 없음의 다음 찾기 시각은 서버 안의 주기라 응답 기한처럼 내보내지 않는다.
+      nextCallAt: c.status === 'unanswered' ? null : c.nextCallAt,
       worker,
       recipients,
       dialIntents,
@@ -392,7 +394,11 @@ export class IncidentService {
     if (!candidate) {
       if (c.status !== 'unanswered')
         await this.log(tx, c, 'no_responder', null);
-      return this.change(tx, c, { status: 'unanswered', nextCallAt: null });
+      // 응답 없음에서도 새로 대응할 수 있게 된 사람을 30초마다 다시 찾는다.
+      return this.change(tx, c, {
+        status: 'unanswered',
+        nextCallAt: new Date(now.getTime() + responderWait),
+      });
     }
     await this.invite(tx, c, candidate.userId, 'zone', now);
     await this.log(tx, c, 'zone_requested', null, {
@@ -402,6 +408,50 @@ export class IncidentService {
       status: 'calling',
       nextCallAt: new Date(now.getTime() + responderWait),
     });
+  }
+  // 응답 없음 사건을 바로 다시 부른다. 거절하지 않은 초대는 다시 알리고, 아직 부르지 않은 사람을 한 명 더 찾는다.
+  // 거절한 사람은 다시 부르지 않는다.
+  private async callAgain(tx: Tx, c: Call, now: Date) {
+    const invited = await tx
+      .select({ userId: incidentRecipients.userId })
+      .from(incidentRecipients)
+      .where(
+        and(
+          eq(incidentRecipients.incidentId, c.id),
+          isNull(incidentRecipients.declinedAt),
+        ),
+      );
+    const next = await this.nextCandidate(tx, c, now);
+    const eligible = [];
+    for (const r of invited) {
+      if (await this.contactEligible(tx, c, r.userId, now))
+        eligible.push(r.userId);
+    }
+    if (!eligible.length)
+      return { call: next, found: next.status !== 'unanswered' };
+    await tx
+      .update(incidentPushes)
+      .set({
+        status: 'queued',
+        attempts: 0,
+        requestedAt: now,
+        nextAttemptAt: now,
+      })
+      .where(
+        and(
+          eq(incidentPushes.incidentId, c.id),
+          inArray(incidentPushes.userId, eligible),
+          eq(incidentPushes.type, 'alert'),
+          inArray(incidentPushes.status, ['unavailable', 'failed', 'sent']),
+        ),
+      );
+    return {
+      call: await this.change(tx, next, {
+        status: 'calling',
+        nextCallAt: new Date(now.getTime() + responderWait),
+      }),
+      found: true,
+    };
   }
   private async advance(tx: Tx, c: Call, now: Date) {
     if (
@@ -471,6 +521,12 @@ export class IncidentService {
     }
     if (c.status === 'calling' && c.nextCallAt && c.nextCallAt <= now) {
       await this.log(tx, c, 'response_delayed', null);
+      return this.nextCandidate(tx, c, now);
+    }
+    if (c.status === 'unanswered' && c.nextCallAt && c.nextCallAt <= now) {
+      // 당사자가 퇴근했으면 더 찾지 않는다. 남은 사건은 반장이 확인하고 닫는다.
+      if (!(await this.onShift(tx, c, c.workerId, now)))
+        return this.change(tx, c, { nextCallAt: null });
       return this.nextCandidate(tx, c, now);
     }
     if (
@@ -636,6 +692,24 @@ export class IncidentService {
       });
       await this.log(tx, c, 'help_requested', userId);
       c = await this.startCalls(tx, c, now);
+    } else if (c.status === 'unanswered') {
+      // 응답 없음 사건에 온 새 도움 요청·충격은 묻어 두지 않고 기록한 뒤 바로 다시 부른다.
+      if (input.source === 'manual_help') {
+        c = await this.change(tx, c, {
+          workerResponse: 'help_needed',
+          workerRespondedAt: now,
+        });
+        await this.log(tx, c, 'help_requested', userId);
+      } else {
+        const detected = input.detectedAt ? new Date(input.detectedAt) : null;
+        await this.log(tx, c, 'signal_detected', null, {
+          ...(input.peakG === undefined ? {} : { peakG: input.peakG }),
+          ...(detected && detected <= now
+            ? { detectedAt: detected.toISOString() }
+            : {}),
+        });
+      }
+      c = (await this.callAgain(tx, c, now)).call;
     }
     const stored = await tx
       .insert(incidentRequests)
@@ -811,7 +885,9 @@ export class IncidentService {
           throw new IncidentError('REQUEST_ID_CONFLICT');
         return c;
       }
-      if (c.workerResponse === response) return c;
+      // 응답 없음일 때 다시 누른 도움 요청은 같은 응답이어도 다시 부른다.
+      const askAgain = response === 'help_needed' && c.status === 'unanswered';
+      if (c.workerResponse === response && !askAgain) return c;
       if (c.closedAt) throw new IncidentError('INCIDENT_STATE_CONFLICT');
       let updated = await this.change(tx, c, {
         workerResponse: response,
@@ -823,6 +899,7 @@ export class IncidentService {
         response === 'okay' ? 'worker_safe' : 'help_requested',
         userId,
       );
+      if (askAgain) return (await this.callAgain(tx, updated, now)).call;
       if (response === 'help_needed')
         return c.status === 'awaiting_worker'
           ? this.startCalls(tx, updated, now)
@@ -1078,7 +1155,10 @@ export class IncidentService {
   }
   close(userId: string, id: string, input: ResolutionInput) {
     return this.action(userId, id, async (tx, c, now) => {
-      if (c.responderId !== userId)
+      const responder = c.responderId === userId;
+      // 수락자 없이 멈춘 사건은 현장 반장이 직접 확인한 결과로 닫는다.
+      const manager = !responder && (await this.foreman(tx, c, userId));
+      if (!responder && !manager)
         throw new IncidentError('INCIDENT_ACTION_FORBIDDEN');
       if (
         c.closedAt &&
@@ -1086,6 +1166,25 @@ export class IncidentService {
         c.photoId === (input.photoId ?? null)
       )
         return c;
+      if (manager) {
+        // 도착 기록이 없어 현장 사진을 확인할 기준이 없다.
+        if (c.status !== 'unanswered' || input.photoId)
+          throw new IncidentError('INCIDENT_STATE_CONFLICT');
+        const updated = await this.change(tx, c, {
+          status: 'closed',
+          resolution: input.reason,
+          closedAt: now,
+          nextCallAt: null,
+        });
+        await this.log(tx, c, 'closed', userId, {
+          reason: input.reason,
+          photoId: null,
+          withoutResponder: true,
+        });
+        await this.cancelQueuedAlerts(tx, c);
+        await this.updateContacts(tx, c, userId, 'closed', now);
+        return updated;
+      }
       if (c.status !== 'arrived' || !c.arrivedAt || !c.observedAt)
         throw new IncidentError('INCIDENT_STATE_CONFLICT');
       if (input.photoId)
@@ -1120,47 +1219,11 @@ export class IncidentService {
       if (c.status === 'calling') return c;
       if (c.status !== 'unanswered')
         throw new IncidentError('INCIDENT_STATE_CONFLICT');
-      const available = await tx
-        .select()
-        .from(incidentRecipients)
-        .where(
-          and(
-            eq(incidentRecipients.incidentId, id),
-            isNull(incidentRecipients.declinedAt),
-          ),
-        );
-      const next = await this.nextCandidate(tx, c, now);
-      const eligible = [];
-      for (const r of available) {
-        if (await this.contactEligible(tx, c, r.userId, now))
-          eligible.push(r.userId);
-      }
-      if (!eligible.length) {
-        if (next.status === 'unanswered')
-          throw new IncidentError('NO_RESPONDER_AVAILABLE');
-        return next;
-      }
-      await tx
-        .update(incidentPushes)
-        .set({
-          status: 'queued',
-          attempts: 0,
-          requestedAt: now,
-          nextAttemptAt: now,
-        })
-        .where(
-          and(
-            eq(incidentPushes.incidentId, id),
-            inArray(incidentPushes.userId, eligible),
-            eq(incidentPushes.type, 'alert'),
-            inArray(incidentPushes.status, ['unavailable', 'failed', 'sent']),
-          ),
-        );
+      // 새 사람만 찾아 성공해도 누가 다시 요청했는지 남긴다. 찾지 못하면 기록째 되돌린다.
       await this.log(tx, c, 'retry', userId);
-      return this.change(tx, next, {
-        status: 'calling',
-        nextCallAt: new Date(now.getTime() + responderWait),
-      });
+      const { call, found } = await this.callAgain(tx, c, now);
+      if (!found) throw new IncidentError('NO_RESPONDER_AVAILABLE');
+      return call;
     });
   }
   async processDue() {
@@ -1175,7 +1238,10 @@ export class IncidentService {
             eq(incidents.status, 'awaiting_worker'),
             lte(incidents.workerDueAt, now),
           ),
-          and(eq(incidents.status, 'calling'), lte(incidents.nextCallAt, now)),
+          and(
+            inArray(incidents.status, ['calling', 'unanswered']),
+            lte(incidents.nextCallAt, now),
+          ),
           and(
             inArray(incidents.status, ['responding', 'arrived']),
             sql`(

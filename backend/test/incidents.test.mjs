@@ -530,6 +530,158 @@ test(
       },
     );
     await t.test(
+      '모두 거절한 응답 없음에서도 새로 생긴 사람을 30초마다 찾고, 다시 누른 도움 요청은 바로 찾으며, 반장이 확인해 닫음',
+      async () => {
+        const events = async () =>
+          (
+            await ok(
+              manager,
+              '/sites/' + siteId + '/timeline?scope=site&limit=100',
+            )
+          ).events.filter((e) => e.entityId === caseId);
+        const count = async (type) =>
+          (await events()).filter((e) => e.type === 'incident.' + type).length;
+        const invited = async (who) =>
+          (await ok(worker, path(''))).incident.recipients.find(
+            (r) => r.userId === who.id,
+          );
+        async function arrive(name) {
+          const who = await user(name);
+          await db.query(
+            "insert into site_memberships(site_id,user_id,occupation,zone) values ($1,$2,'목공','2층')",
+            [siteId, who.id],
+          );
+          await db.query(
+            "insert into attendances(user_id,site_id,work_date,checked_in_at,zone) values($1,$2,'2026-10-30',$3,'2층')",
+            [who.id, siteId, new Date(clock)],
+          );
+          return who;
+        }
+        caseId = (
+          await start({
+            siteId,
+            requestId: randomUUID(),
+            source: 'manual_help',
+          })
+        ).id;
+        await ok(buddy, path('/decline'), 'PUT', {});
+        await ok(zone, path('/decline'), 'PUT', {});
+        const stuck = (await ok(manager, path('/decline'), 'PUT', {})).incident;
+        assert.equal(stuck.status, 'unanswered');
+        assert.equal(stuck.nextCallAt, null);
+        const none = await req(worker, path('/retry'), 'PUT', {});
+        assert.equal(none.data.error.code, 'NO_RESPONDER_AVAILABLE');
+        assert.equal(await count('retry'), 0);
+        // 다시 누른 도움 요청은 같은 사건에 기록되고, 부를 사람이 없으면 응답 없음 그대로 돌려준다.
+        const again = await ok(worker, '/incidents', 'POST', {
+          siteId,
+          requestId: randomUUID(),
+          source: 'manual_help',
+        });
+        assert.equal(again.incident.id, caseId);
+        assert.equal(again.incident.status, 'unanswered');
+        assert.equal(await count('help_requested'), 2);
+        // 거절한 사람은 다시 부르지 않고, 나중에 출근한 사람은 30초 주기에 자동으로 부른다.
+        const late = await arrive('검사 늦은 동료');
+        clock += 29999;
+        await service.processDue();
+        assert.equal(await invited(late), undefined);
+        clock += 1;
+        await service.processDue();
+        assert.equal((await ok(worker, path(''))).incident.status, 'calling');
+        assert.equal((await invited(late)).role, 'zone');
+        assert.ok((await invited(buddy)).declinedAt);
+        await ok(late, path('/decline'), 'PUT', {});
+        // 새 사람만 찾아 성공한 다시 요청도 누가 요청했는지 남긴다.
+        const later = await arrive('검사 더 늦은 동료');
+        assert.equal(
+          (await ok(worker, path('/retry'), 'PUT', {})).incident.status,
+          'calling',
+        );
+        assert.ok(await invited(later));
+        assert.equal(await count('retry'), 1);
+        await ok(later, path('/decline'), 'PUT', {});
+        assert.equal(
+          (
+            await ok(worker, path('/worker-response'), 'PUT', {
+              requestId: randomUUID(),
+              response: 'help_needed',
+            })
+          ).incident.status,
+          'unanswered',
+        );
+        assert.equal(await count('help_requested'), 3);
+        // 당사자가 퇴근하면 자동으로 찾기를 멈춘다.
+        await db.query(
+          'UPDATE attendances SET checked_out_at=$3 WHERE site_id=$1 AND user_id=$2',
+          [siteId, worker.id, new Date(clock)],
+        );
+        clock += 30000;
+        await service.processDue();
+        assert.equal(
+          (
+            await db.query('select next_call_at from incidents where id=$1', [
+              caseId,
+            ])
+          ).rows[0].next_call_at,
+          null,
+        );
+        await db.query(
+          'UPDATE attendances SET checked_out_at=NULL WHERE site_id=$1 AND user_id=$2',
+          [siteId, worker.id],
+        );
+        await db.query(
+          'UPDATE attendances SET checked_out_at=$3 WHERE site_id=$1 AND user_id=ANY($2::uuid[])',
+          [siteId, [late.id, later.id], new Date(clock)],
+        );
+        // 반장만 수락자 없이 닫을 수 있고, 도착 기록이 없어 사진은 받지 않는다.
+        const closing = { reason: 'no_help_needed' };
+        assert.equal(
+          (await req(buddy, path('/resolution'), 'PUT', closing)).status,
+          403,
+        );
+        assert.equal(
+          (
+            await req(manager, path('/resolution'), 'PUT', {
+              ...closing,
+              photoId: randomUUID(),
+            })
+          ).status,
+          409,
+        );
+        const closed = (await ok(manager, path('/resolution'), 'PUT', closing))
+          .incident;
+        assert.equal(closed.status, 'closed');
+        assert.equal(closed.resolution, 'no_help_needed');
+        assert.equal(
+          (await ok(manager, path('/resolution'), 'PUT', closing)).incident
+            .closedAt,
+          closed.closedAt,
+        );
+        const record = (await events()).find(
+          (e) => e.type === 'incident.closed',
+        );
+        assert.equal(record.source, 'human');
+        assert.equal(record.details.withoutResponder, true);
+        assert.equal(
+          (await ok(worker, '/incidents/active?siteId=' + siteId)).incidents
+            .length,
+          0,
+        );
+        // 다음 시험이 자기 사건의 발송만 보도록 이 사건의 알림을 모두 보낸다.
+        while (
+          (
+            await db.query(
+              "select 1 from incident_pushes where status='queued' and next_attempt_at <= $1 limit 1",
+              [new Date(clock)],
+            )
+          ).rowCount
+        ) {
+          await service.dispatchPending();
+        }
+      },
+    );
+    await t.test(
       '기기 토큰 무효·푸시 장애·수동 복구 후에도 수신 증거는 단말이 보낼 때만 기록',
       async () => {
         // Drain previous closures so each assertion observes only the new incident.
