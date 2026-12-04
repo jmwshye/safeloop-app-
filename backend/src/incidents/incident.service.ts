@@ -47,6 +47,9 @@ type Push = typeof incidentPushes.$inferSelect;
 const selfWait = 15_000;
 const responderWait = 30_000;
 const verificationWait = 120_000;
+// 퇴근을 누르지 않은 근무는 출근 24시간 뒤부터 호출·대응 대상에서 뺀다.
+const shiftLimit = 24 * 60 * 60_000;
+const shiftStart = (now: Date) => new Date(now.getTime() - shiftLimit);
 // Keep server evidence time distinct from when the phone observed an event.
 // 폰 시계가 서버와 조금 달라도 기기 기록을 버리지 않는다. 서버 시각보다 늦은 값은 지금으로,
 // 기준(출근·호출 요청·사건 시작)보다 이른 값은 기준 시각으로 맞춘다.
@@ -153,6 +156,7 @@ export class IncidentService {
           eq(attendances.siteId, c.siteId),
           eq(attendances.userId, userId),
           lte(attendances.checkedInAt, now),
+          gt(attendances.checkedInAt, shiftStart(now)),
           isNull(attendances.checkedOutAt),
           excludeHighRisk ? isNull(attendances.highRiskTask) : undefined,
         ),
@@ -451,6 +455,7 @@ export class IncidentService {
           eq(attendances.zone, c.zone),
           isNull(attendances.highRiskTask),
           lte(attendances.checkedInAt, now),
+          gt(attendances.checkedInAt, shiftStart(now)),
           isNull(attendances.checkedOutAt),
           ne(attendances.userId, c.workerId),
           notExists(alreadyInvited),
@@ -1348,7 +1353,7 @@ export class IncidentService {
             exists (select 1 from incidents own where own.worker_id = ${incidents.responderId} and own.closed_at is null)
             or (not exists (select 1 from sites s where s.id = ${incidents.siteId} and s.foreman_user_id = ${incidents.responderId})
                 and not exists (select 1 from attendances a join site_memberships m on m.site_id=a.site_id and m.user_id=a.user_id
-                   where a.site_id=${incidents.siteId} and a.user_id=${incidents.responderId} and a.checked_out_at is null and (a.user_id=${incidents.buddyId} or a.high_risk_task is null)))
+                   where a.site_id=${incidents.siteId} and a.user_id=${incidents.responderId} and a.checked_out_at is null and a.checked_in_at > ${shiftStart(now).toISOString()}::timestamptz and (a.user_id=${incidents.buddyId} or a.high_risk_task is null)))
           )`,
           ),
           and(

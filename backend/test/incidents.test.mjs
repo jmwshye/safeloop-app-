@@ -1195,5 +1195,53 @@ test(
         await confirmAtSite(zone);
       },
     );
+    await t.test(
+      '퇴근을 누르지 않은 채 출근 24시간이 지난 근무는 짝·같은 구역 동료로 부르지 않음',
+      async () => {
+        await db.query(
+          'UPDATE attendances SET checked_out_at=$2 WHERE site_id=$1 AND checked_out_at IS NULL',
+          [siteId, new Date(clock)],
+        );
+        clock += 86400000;
+        const stale = await user('검사 퇴근 누락 동료');
+        await db.query(
+          "insert into site_memberships(site_id,user_id,occupation,zone) values ($1,$2,'목공','3층')",
+          [siteId, stale.id],
+        );
+        const shift = (who, day, at, partner) =>
+          db.query(
+            "insert into attendances(user_id,site_id,work_date,checked_in_at,zone,buddy_user_id) values($1,$2,$3,$4,'3층',$5)",
+            [who.id, siteId, day, new Date(at), partner?.id ?? null],
+          );
+        // 어제 출근하고 퇴근을 누르지 않은 동료가 오늘 짝으로 남아 있다.
+        await shift(stale, '2026-10-31', clock - 86400000 - 1000);
+        await shift(worker, '2026-11-01', clock, stale);
+        await shift(zone, '2026-11-01', clock);
+        caseId = (
+          await start({
+            siteId,
+            requestId: randomUUID(),
+            source: 'manual_help',
+          })
+        ).id;
+        const invited = async () =>
+          (await ok(worker, path(''))).incident.recipients.map((r) => r.userId);
+        assert.deepEqual(await invited(), [manager.id]);
+        clock += 30000;
+        await service.processDue();
+        assert.deepEqual(
+          (await invited()).sort(),
+          [manager.id, zone.id].sort(),
+        );
+        await ok(zone, path('/decline'), 'PUT', {});
+        await ok(manager, path('/decline'), 'PUT', {});
+        const after = (await ok(worker, path(''))).incident;
+        assert.equal(after.status, 'unanswered');
+        assert.ok(!after.recipients.some((r) => r.userId === stale.id));
+        await ok(manager, path('/resolution'), 'PUT', {
+          reason: 'no_help_needed',
+        });
+      },
+    );
   },
 );
