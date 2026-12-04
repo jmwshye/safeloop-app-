@@ -66,6 +66,36 @@ class FallAssessmentTest {
         assertTrue(a.reasons.any { it.contains("승강기") })
     }
 
+    @Test fun elevatorThatKeepsMovingAfterImpactIsNotAFallFromHeight() {
+        // 충격 순간 승강기가 내려가기 시작해 초속 1.5m로 계속 내려감. 충격 전에는 멈춰 있었다(공개 데이터에서 남던 경우).
+        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> if (t < 0) 0.0 else -1.5 * t / 1000.0 })
+        assertTrue(a.features.pressureDropM!! >= FallAssessment.HEIGHT_DROP_M)
+        assertNotEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertNull(a.dropRangeM)
+        assertTrue(a.reasons.any { it.contains("충격 뒤에도") })
+    }
+
+    @Test fun realDropThenLyingStillKeepsTheHeight() {
+        // 3m 떨어진 뒤 바닥에 멈춰 있음. 충격 뒤 기압이 그대로라 높이를 쓴다.
+        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> if (t < 0) 3.0 else 0.0 })
+        assertEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertEquals(0.0, a.features.pressureAfterMovingM!!, 0.05)
+    }
+
+    @Test fun slowSteadyDescentIsARampNotAFall() {
+        // 에스컬레이터·느린 승강기처럼 초속 0.4m로 계속 내려감. 앞뒤 구간 각각은 기준(0.75m)을 못 넘지만, 넘어짐(계단 모양)이 아니라 비탈 모양이다.
+        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> -0.4 * t / 1000.0 })
+        assertTrue(a.features.pressureDropM!! >= FallAssessment.HEIGHT_DROP_M)
+        assertNull(a.dropRangeM)
+        assertTrue(a.reasons.any { it.contains("천천히 계속") })
+    }
+
+    @Test fun walkingDownStairsThenFallingKeepsTheHeight() {
+        // 초속 0.3m로 계단을 내려가다 3m 떨어지고 멈춤. 충격 뒤에는 멈춰 있으니 비탈이 아니다.
+        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> if (t < 0) -0.3 * t / 1000.0 + 3.0 else 0.0 })
+        assertEquals(FallKind.HEIGHT_DROP, a.kind)
+    }
+
     @Test fun climbingEarlierDoesNotHideARealDrop() {
         // 10~6초 전에 사다리로 3m 올라간 뒤 멈춰 있다가 3m 떨어짐. 직전 구간만 기준으로 삼아 떨어진 높이를 그대로 본다.
         val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> when { t < -6_000 -> 0.0; t < 0 -> 3.0; else -> 0.0 } })

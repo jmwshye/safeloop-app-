@@ -34,6 +34,8 @@ data class FallFeatures(
     val pressureNoiseM: Double? = null,
     /** 충격 직전 구간 안에서 이미 바뀌던 높이(m, 양수면 내려가던 중). 계단·승강기. 모르면 null */
     val pressureMovingM: Double? = null,
+    /** 충격 1초 뒤부터 판정 때까지 계속 바뀐 높이(m, 양수면 내려가는 중). 넘어진 사람은 멈추고, 승강기는 계속 움직인다. 모르면 null */
+    val pressureAfterMovingM: Double? = null,
 ) {
     /** 주머니·조끼 속: 가까움이면서 어둡다. 밝기를 모르면 근접만 본다. */
     val inPocket: Boolean? get() = near?.let { n -> n && (lux?.let { it < FallAssessment.DARK_LUX } ?: true) }
@@ -61,6 +63,7 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
         features.screenOnBefore?.let { put("screenOnBefore", it) }
         features.pressureNoiseM?.let { put("pressureNoiseM", round(it * 10) / 10) }
         features.pressureMovingM?.let { put("pressureMovingM", round(it * 10) / 10) }
+        features.pressureAfterMovingM?.let { put("pressureAfterMovingM", round(it * 10) / 10) }
         dropRangeM?.let { put("dropFromM", it.start).put("dropToM", it.endInclusive) }
         if (phoneOnly) put("phoneOnly", true)
     }
@@ -72,6 +75,8 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
         const val PRESSURE_NOISE_FACTOR = 3.0
         /** 충격 직전 약 1.75초 사이에 이만큼 이상 높이가 바뀌고 있었으면(약 0.4m/s, 승강기 등) 기압 높이를 쓰지 않는다. */
         const val PRESSURE_MOVING_M = 0.75
+        /** 충격 앞뒤가 모두 이 속도(m/s) 이상으로 같은 쪽으로 움직이면 비탈(에스컬레이터·느린 승강기)로 본다. 넘어진 뒤에는 멈추므로 뒤 속도가 0에 가깝다. */
+        const val RAMP_M_PER_S = 0.2
         /** 몸에 지닌 폰이 이만큼 자유낙하하면 약 1.8m 이상 떨어진 것이다. 제자리 넘어짐은 몸이 자유낙하하지 않는다. */
         const val BODY_FREE_FALL_MS = 600L
         /** 손에서 놓친 폰은 허리 높이(약 1m)에서도 약 0.45초 자유낙하한다. 짧은 흔들림은 거른다. */
@@ -96,7 +101,7 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
                     events.any { it.x == 1.0 && it.at in impactAt - SCREEN_LOOKBACK_MS..impactAt }
             }
             val p = pressure(samples, impactAt, detectedAt)
-            return FallFeatures(freeFallMs(samples, impactAt), p?.dropM, near, lux, screen, p?.noiseM, p?.movingM)
+            return FallFeatures(freeFallMs(samples, impactAt), p?.dropM, near, lux, screen, p?.noiseM, p?.movingM, p?.afterMovingM)
         }
 
         /** 충격 직전 2초 안에서, 충격 0.5초 전까지 이어진 가장 긴 저가속 구간 */
@@ -117,7 +122,7 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
             return best
         }
 
-        private class Pressure(val dropM: Double, val noiseM: Double, val movingM: Double)
+        private class Pressure(val dropM: Double, val noiseM: Double, val movingM: Double, val afterMovingM: Double?)
 
         /**
          * 충격 직전(5~1.5초 전)과 뒤(1초 뒤~판정)의 기압 중앙값 차이. 충격 순간의 압력 튐은 뺀다.
@@ -136,7 +141,11 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
             val early = median(values(impactAt - 5_000, impactAt - 3_250)) ?: before
             val late = median(values(impactAt - 3_250, impactAt - 1_500)) ?: before
             val drop = (after - before) * 8.3
-            return if (drop.isFinite() && noise.isFinite()) Pressure(drop, noise, (late - early) * 8.3) else null
+            // 충격 뒤 구간을 반으로 나눠 앞뒤를 비교한다. 넘어진 사람은 멈춰 있고, 승강기는 계속 오르내린다.
+            fun center(v: List<Double>) = v.takeIf { it.isNotEmpty() }?.let { it[it.size / 2] }
+            val mid = impactAt + 1_000 + (detectedAt - impactAt - 1_000) / 2
+            val afterMoving = center(values(impactAt + 1_000, mid))?.let { a -> center(values(mid + 1, detectedAt))?.let { b -> (b - a) * 8.3 } }
+            return if (drop.isFinite() && noise.isFinite()) Pressure(drop, noise, (late - early) * 8.3, afterMoving?.takeIf { it.isFinite() }) else null
         }
 
         fun classify(f: FallFeatures): FallAssessment {
@@ -146,10 +155,27 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
             f.freeFallMs?.takeIf { it >= 150 }?.let { reasons += "자유낙하 %.2f초(약 %.1fm)".format(java.util.Locale.ROOT, it / 1000.0, f.freeFallHeightM) }
             f.pressureDropM?.takeIf { it >= 0.5 }?.let { reasons += "기압 %.1fm 아래".format(java.util.Locale.ROOT, it) }
             // 기압 높이를 믿을 수 있는지: 충격 전에도 높이가 바뀌던 중이거나, 흔들림에 묻힐 만큼 작으면 쓰지 않는다.
-            val moving = abs(f.pressureMovingM ?: 0.0) >= max(PRESSURE_MOVING_M, 2 * (f.pressureNoiseM ?: 0.0))
+            val movingBar = max(PRESSURE_MOVING_M, 2 * (f.pressureNoiseM ?: 0.0))
+            val movingBefore = abs(f.pressureMovingM ?: 0.0) >= movingBar
+            // 충격 뒤 반쪽 구간은 약 1초 간격이라, 앞 구간(1.75초에 0.75m, 약 0.43m/s)과 같은 속도 기준으로 바꾼다.
+            val movingAfter = abs(f.pressureAfterMovingM ?: 0.0) >= max(PRESSURE_MOVING_M / 1.75, 2 * (f.pressureNoiseM ?: 0.0))
+            // 넘어짐은 계단 모양(내려간 뒤 멈춤), 느린 승강기·에스컬레이터는 비탈 모양(앞뒤로 같은 쪽으로 계속 바뀜)이다.
+            // 앞(약 1.75초 간격)과 뒤(약 1초 간격) 모두 같은 쪽으로 움직이고, 그 속도로 두 구간 사이(약 5.25초)를 가면 변화의 절반 이상이 설명되면 비탈로 본다.
+            val rateBefore = (f.pressureMovingM ?: 0.0) / 1.75
+            val rateAfter = (f.pressureAfterMovingM ?: 0.0) / 1.0
+            val noiseM = f.pressureNoiseM ?: 0.0
+            val ramp = f.pressureDropM?.let { d ->
+                val sameWay = rateBefore * d > 0 && rateAfter * d > 0
+                sameWay && abs(rateBefore) >= RAMP_M_PER_S && abs(rateAfter) >= RAMP_M_PER_S &&
+                    abs(f.pressureMovingM ?: 0.0) >= noiseM && abs(f.pressureAfterMovingM ?: 0.0) >= noiseM &&
+                    (abs(rateBefore) + abs(rateAfter)) / 2 * 5.25 >= abs(d) / 2
+            } == true
+            val moving = movingBefore || movingAfter || ramp
             val limit = max(HEIGHT_DROP_M, PRESSURE_NOISE_FACTOR * (f.pressureNoiseM ?: 0.0))
             val candidate = f.pressureDropM?.takeIf { it >= HEIGHT_DROP_M }
-            if (candidate != null && moving) reasons += "충격 전에도 높이가 바뀌던 중(계단·승강기 등)이라 기압 높이는 쓰지 않음"
+            if (candidate != null && movingBefore) reasons += "충격 전에도 높이가 바뀌던 중(계단·승강기 등)이라 기압 높이는 쓰지 않음"
+            else if (candidate != null && movingAfter) reasons += "충격 뒤에도 높이가 계속 바뀌는 중(승강기 등)이라 기압 높이는 쓰지 않음"
+            else if (candidate != null && ramp) reasons += "충격 앞뒤로 높이가 천천히 계속 바뀌어(에스컬레이터·느린 승강기 등) 기압 높이는 쓰지 않음"
             else if (candidate != null && candidate < limit) reasons += "기압 흔들림이 커서(바람·문 등) 기압 높이는 쓰지 않음"
             val fromPressure = candidate?.takeIf { !moving && it >= limit }
             // 기압계는 폰의 높이만 잰다. 폰이 몸에 있었다는 근거(주머니·조끼 속)가 있을 때만 사람의 높이로 본다.
@@ -178,7 +204,7 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
             fun d(key: String) = if (json.has(key)) json.getDouble(key) else null
             val features = FallFeatures(if (json.has("freeFallMs")) json.getLong("freeFallMs") else null, d("pressureDropM"),
                 if (json.has("near")) json.getBoolean("near") else null, d("lux"), if (json.has("screenOnBefore")) json.getBoolean("screenOnBefore") else null,
-                d("pressureNoiseM"), d("pressureMovingM"))
+                d("pressureNoiseM"), d("pressureMovingM"), d("pressureAfterMovingM"))
             val from = d("dropFromM"); val to = d("dropToM")
             FallAssessment(kind, features, reasons, if (from != null && to != null) from..to else null, json.optBoolean("phoneOnly", false))
         }.getOrNull()
