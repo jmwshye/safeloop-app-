@@ -45,4 +45,28 @@ class UxScreenTest {
         rule.onAllNodes(isToggleable())[0].performClick()
         assertEquals(true to true, changes.last())
     }
+
+    @Test fun savedPeerPhotoReturnsToProgress() {
+        val state = WorkerState.preview().attend()
+        var camera by mutableStateOf<CapturedImage?>(CapturedImage("preview", "peer_check", "preview-buddy", "missing.jpg", false))
+        val actions = WorkerActions(dial = {}, capture = { _, _ -> }, attend = {}, monitor = {}, export = { _, _, _, _ -> }, notificationSettings = {}, notifications = {},
+            cameraResult = camera, consumeCamera = { camera = null })
+        var pending: (() -> Unit)? = null
+        rule.setContent {
+            WorkerTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PeerSheet(state, busy = false, actions = actions.copy(cameraResult = camera), discardPhoto = {}, onDone = {}) { observed, photo, saved ->
+                        assertEquals("착용", observed); assertEquals("missing.jpg", photo); pending = saved
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("사진과 확인 저장").performClick()
+        // 저장이 끝나기 전에는 그대로 둔다.
+        rule.onNodeWithText("사진과 확인 저장").assertExists()
+        // 저장되면 찍은 사진의 저장 화면을 닫는다(U26).
+        rule.runOnIdle { pending!!.invoke() }
+        rule.onNodeWithText("사진과 확인 저장").assertDoesNotExist()
+        rule.onNodeWithText("서로 한 장씩", substring = true).assertExists()
+    }
 }

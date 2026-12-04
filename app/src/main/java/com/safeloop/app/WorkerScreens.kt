@@ -91,8 +91,10 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
 }}
 @Composable private fun BuddySummary(s:WorkerState){SLCard{
  Text("오늘의 안전 동료",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
- Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text(s.buddyZone,fontSize=14.sp,color=Muted)};SLPill(peerLabel(s.peerStatus),amber=!s.peerChecked)}
+ Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text(s.buddyZone,fontSize=14.sp,color=Muted)};SLPill(if(s.waitingForBuddyPhoto())"동료 촬영 대기" else peerLabel(s.peerStatus),amber=!s.peerChecked)}
 }}
+/** 내가 동료를 찍어 저장했고 동료가 나를 찍기를 기다린다. "촬영 전"으로 두면 내 사진이 사라진 것처럼 보인다(U26). */
+internal fun WorkerState.waitingForBuddyPhoto()=peerStatus=="pending"&&peerEvidence.any{it.checkerId==uid}
 internal fun peerLabel(status:String)=when(status){"photo_confirmed"->"사진 교차 확인";"statement_only"->"사진 없는 확인";"mismatch"->"불일치";else->"촬영 전"}
 // 1초마다 바뀌는 근무 시간은 이 칸에서만 읽어, 오늘 탭 전체가 매초 다시 그려지지 않게 한다.
 @Composable private fun WorkSummary(s:WorkerState,next:WorkPrompt?,now:()->Long){FlatCard(listOfNotNull("근무 시간" to durationText(s.currentShift!!.start,now()),"안전 동료" to "${s.buddyName} · ${if(s.peerChecked)peerLabel(s.peerStatus) else s.buddyState}",next?.let{"다음 확인" to clockText(it.dueAt)}))}
@@ -112,7 +114,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
  }
  val next=s.prompts.firstOrNull{it.state=="scheduled"}
  WorkSummary(s,next,now)
- if(s.checkCount<3||!s.peerChecked)SLCard(Modifier.clickable{onSheet(if(s.checkCount<3)"checklist" else "peer")}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text("남은 작업 전 확인",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("3가지 확인 ${s.checkCount}/3 · 동료 ${peerLabel(s.peerStatus)}",fontSize=14.sp,color=Muted)};SLIcon("chevron",Modifier.size(20.dp),Muted)}}
+ if(s.checkCount<3||!s.peerChecked)SLCard(Modifier.clickable{onSheet(if(s.checkCount<3)"checklist" else "peer")}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text("남은 작업 전 확인",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("3가지 확인 ${s.checkCount}/3 · ${if(s.waitingForBuddyPhoto())"동료 촬영 대기" else "동료 "+peerLabel(s.peerStatus)}",fontSize=14.sp,color=Muted)};SLIcon("chevron",Modifier.size(20.dp),Muted)}}
  // 2-4 지금 하는 작업을 말로 남긴다. 녹음은 이 폰에만 저장한다.
  if(Features.TASK_VOICE)SLCard{Text("지금 하는 작업 말하기",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("말로 남기면 내 기록이 되고, 고위험 작업이면 감시가 더 민감해져요. 녹음은 이 폰에만 저장돼요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("말로 작업 남기기",{onSheet("task-voice")},secondary=true,icon="mic")}
  if(s.highRiskTask==null)SLCard{Text("비계·사다리·개구부 작업이에요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고위험 작업으로 켜면 감시가 더 민감해져요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("고위험 작업 시작",{onSheet("high-risk")},secondary=true)}

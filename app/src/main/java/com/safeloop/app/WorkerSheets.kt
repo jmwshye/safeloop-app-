@@ -34,7 +34,7 @@ private val WarnInk=Color(0xFF5E3A00)
 }
 
 // 1-4 안전 동료, 1-6 불일치, 1-7 교차 인증 완료. 촬영은 1-5 앱 카메라에서 한다.
-@Composable fun PeerSheet(s:WorkerState,busy:Boolean,actions:WorkerActions,discardPhoto:(String?)->Unit,onDone:()->Unit,onSave:(String,String?)->Unit){var observed by rememberSaveable{mutableStateOf("")};var photo by rememberSaveable{mutableStateOf<String?>(null)}
+@Composable fun PeerSheet(s:WorkerState,busy:Boolean,actions:WorkerActions,discardPhoto:(String?)->Unit,onDone:()->Unit,onSave:(String,String?,()->Unit)->Unit){var observed by rememberSaveable{mutableStateOf("")};var photo by rememberSaveable{mutableStateOf<String?>(null)}
  val subject=s.buddyAttendanceId ?: if(s.preview)"preview-buddy" else ""
  val ready=!busy&&(s.preview||s.buddyAttendanceId!=null)
  OnCameraResult(actions,"peer_check",subject){result->
@@ -43,18 +43,21 @@ private val WarnInk=Color(0xFF5E3A00)
   photo=result.path
  }
  val capture={actions.capture("peer_check",subject)}
+ val myCheck=s.peerEvidence.firstOrNull{it.checkerId==s.uid}
+ // 저장되면 찍은 사진의 저장 화면을 닫고 진행 상태(1-4)로 돌아간다. 같은 화면에 남으면 저장이 안 된 것처럼 보인다(U26).
+ val saved={observed="";photo=null}
  when{
   s.peerChecked->PeerDone(s,onDone)
   observed=="착용"&&photo!=null->{
    ScreenHead("이 사진으로\n저장할까요?",s.buddyName+" 님의 안전모·턱끈·안전대가 보이면 충분해요.")
    PhotoPreview(reviewPathOf(photo!!))
    NoteText("기록에 저장할 때 얼굴은 자동으로 가려요.")
-   SLButton("사진과 확인 저장",{onSave("착용",photo)},enabled=ready,icon="check")
+   SLButton("사진과 확인 저장",{onSave("착용",photo,saved)},enabled=ready,icon="check")
    SLButton("다시 찍기",capture,enabled=ready,secondary=true,icon="camera")
   }
   observed=="미착용"&&s.peerStatus!="mismatch"->{
    ScreenHead("말한 것과\n달라 보여요","불일치로 기록하고 고친 뒤 다시 찍어요. 달라 보이는 모습은 사진으로 남기지 않아요.")
-   SLButton("불일치 기록",{onSave("미착용",null);observed=""},enabled=ready,icon="check")
+   SLButton("불일치 기록",{onSave("미착용",null){};observed=""},enabled=ready,icon="check")
    GhostButton("취소",{observed=""})
   }
   s.peerStatus=="mismatch"->{
@@ -65,16 +68,17 @@ private val WarnInk=Color(0xFF5E3A00)
    SLButton("고쳤어요, 다시 찍기",capture,enabled=ready,icon="camera")
   }
   else->{
-   val mine=s.peerEvidence.any{it.checkerId==s.uid};val theirs=s.peerEvidence.any{it.checkerId!=s.uid}
+   val mine=myCheck!=null;val theirs=s.peerEvidence.any{it.checkerId!=s.uid}
    ScreenHead("서로 한 장씩\n찍어요","내가 찍고, 동료가 나를 찍으면 확인이 끝나요.")
-   SLCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(s.buddyName,fontSize=19.sp,fontWeight=FontWeight.Bold,color=Ink);Text("오늘의 안전 동료 · ${s.buddyZone}",fontSize=14.sp,lineHeight=20.sp,color=Muted);Row{SLPill(peerLabel(s.peerStatus),amber=true)}}}}
+   SLCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(s.buddyName,fontSize=19.sp,fontWeight=FontWeight.Bold,color=Ink);Text("오늘의 안전 동료 · ${s.buddyZone}",fontSize=14.sp,lineHeight=20.sp,color=Muted);Row{SLPill(if(s.waitingForBuddyPhoto())"동료 촬영 대기" else peerLabel(s.peerStatus),amber=true)}}}}
    FlatBox{StepRow("1. 내가 ${s.buddyName} 님을 찍어요"){if(mine)SLPill("완료",fact=true)else SLPill("대기",neutral=true)};HorizontalDivider(color=Line);StepRow("2. ${s.buddyName} 님이 나를 찍어요"){if(theirs)SLPill("완료",fact=true)else SLPill("대기",neutral=true)}}
    NoteText("얼굴은 안 나와도 돼요. 안전모, 턱끈, 안전대가 보이면 충분해요.")
    if(!s.preview&&s.buddyAttendanceId==null)SmallNote("동료가 출근하면 찍을 수 있어요.",amber=true)
+   myCheck?.let{SmallNote((if(it.photoId!=null)"${s.buddyName} 님 사진을 저장했어요. " else "${s.buddyName} 님 확인을 저장했어요. ")+if(theirs)"" else "${s.buddyName} 님이 나를 찍으면 확인이 끝나요.")}
    if(mine)SLButton("작업 화면으로",onDone,secondary=true)
    else{
     SLButton("${s.buddyName} 님 찍기",capture,enabled=ready,icon="camera")
-    SLButton("사진 없이 확인하기",{onSave("착용",null)},enabled=ready,secondary=true)
+    SLButton("사진 없이 확인하기",{onSave("착용",null){}},enabled=ready,secondary=true)
     GhostButton("보호구가 달라 보여요",{observed="미착용"},enabled=ready)
    }
   }

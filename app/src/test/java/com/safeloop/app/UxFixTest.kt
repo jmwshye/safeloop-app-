@@ -56,6 +56,18 @@ class UxFixTest {
         assertNull(callingStatus(accepted))
     }
 
+    @Test fun myPeerPhotoIsNotShownAsNotTaken() {
+        val state = WorkerState.preview().attend()
+        assertFalse(state.waitingForBuddyPhoto())
+        // 내가 동료를 찍어 저장했으면 "촬영 전"이 아니라 동료 차례로 보인다(U26).
+        val mine = state.copy(peerEvidence = listOf(PeerEvidence(state.uid, "buddy-attendance", "photo_confirmed", 1L, "photo-1")))
+        assertTrue(mine.waitingForBuddyPhoto())
+        // 동료가 나를 찍은 것만 있으면 아직 내 차례다.
+        assertFalse(state.copy(peerEvidence = listOf(PeerEvidence("buddy", "my-attendance", "photo_confirmed", 1L))).waitingForBuddyPhoto())
+        // 둘 다 끝나면 서버 상태(사진 교차 확인)를 따른다.
+        assertFalse(mine.copy(peerStatus = "photo_confirmed").waitingForBuddyPhoto())
+    }
+
     @Test fun sensorAlertIsClearedOnlyWhenItsIncidentEnded() {
         // 사건이 진행 중 목록에서 빠지면 충격 알림을 지운다(U19).
         assertTrue(sensorAlertEnded("incident-1", setOf("incident-2")))
