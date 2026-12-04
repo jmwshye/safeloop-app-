@@ -439,7 +439,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun loadMonth(month:String){val next=YearMonth.parse(month).toString();if(next!=recordsMonth)incidentPages=1;recordsMonth=next;if(!state.preview)action{refresh()}}
  fun loadDay(day:String){if(day!=timelineDay){timelinePages=1;if(!state.preview)state=state.copy(events=emptyList(),nextTimeline=null)};timelineDay=day;if(!state.preview)action{refresh()}}
  fun refreshNow(){if(!state.preview)action{refresh()}}
- fun correctEvent(id:String,note:String)=action{require(note.isNotBlank());if(state.preview)event("정정 요청",note)else{val key="correction:$id:$note";val site=state.events.firstOrNull{it.id==id&&it.canCorrect}?.siteId?.takeIf{it.isNotBlank()}?:error("선택한 안전 기록을 다시 열어 주세요.");repository.request("POST","/sites/$site/timeline/$id/corrections",mapOf("requestId" to requestId(key),"note" to note));requestIds.remove(key);changed()};feedback="원본을 보존하고 정정 요청을 저장했어요."}
+ fun correctEvent(id:String,note:String)=action{require(note.isNotBlank());if(state.preview){update(state.copy(correctionsByEvent=state.correctionsByEvent+(id to (state.correctionsByEvent[id].orEmpty()+correctionText("pending",note,null)))));event("정정 요청",note)}else{val key="correction:$id:$note";val site=state.events.firstOrNull{it.id==id&&it.canCorrect}?.siteId?.takeIf{it.isNotBlank()}?:error("선택한 안전 기록을 다시 열어 주세요.");repository.request("POST","/sites/$site/timeline/$id/corrections",mapOf("requestId" to requestId(key),"note" to note));requestIds.remove(key);changed()};feedback="원본을 보존하고 정정 요청을 저장했어요."}
  fun loadMoreRisks()=action{if(state.nextRisks!=null){riskPages++;refresh()}}
  fun loadMoreTimeline()=action{if(state.nextTimeline!=null){timelinePages++;refresh()}}
  fun loadMoreIncidents()=action{if(state.nextIncidents!=null){incidentPages++;refresh()}}
@@ -497,7 +497,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    carried=deviceState=="carried",deviceState=deviceState,peerChecked=peerStatus in listOf("photo_confirmed","statement_only"),peerStatus=peerStatus,peerEvidence=pairs,highRiskTask=today.nullText("highRiskTask"),highRiskStartedAt=parseTime(today["highRiskStartedAt"]),
    prompts=context.rows("prompts").map{WorkPrompt(it.text("id"),it.text("kind"),parseTime(it["dueAt"])?:0,it.text("state"),it.nullText("response"))},
    risks=risks.rows("risks").map(::mapRisk),selectedRisk=if(openRiskId==detailId)detail?.let(::mapRisk) else state.selectedRisk,riskCounts=mapOf("open" to (risks.obj("counts").number("open")?.toInt()?:0),"resolved" to (risks.obj("counts").number("awaiting_recheck")?.toInt()?:0),"verified" to (risks.obj("counts").number("resolved")?.toInt()?:0)),nextRisks=risks.number("nextOffset")?.toInt(),events=timeline.rows("events").map(::mapEvent),nextTimeline=timeline.number("nextBefore")?.toInt(),calls=allCalls,reportCallIds=summaryCalls.map{it.id}.toSet(),nextIncidents=reports.number("nextOffset")?.toInt(),
-   emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{"${when(it.text("status")){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · ${it.text("note")}"+(it.nullText("reviewNote")?.let{review->"\n검토 의견 · $review"}?:"")},connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
+   emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))},correctionsByEvent=corrections.groupBy({it.text("eventId")},{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))}),connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
   monitoringPrefs.edit().putString("attendanceId",state.currentShift?.id).putString("highRiskTask",state.highRiskTask).putString("deviceState",state.deviceState).apply()
   if(state.currentShift==null&&state.monitoring){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
   // 사건이 끝났으면 충격 감지 알림(103)을 지운다. 남아 있으면 끝난 사건을 다시 확인하라고 읽힌다(U19).
@@ -554,6 +554,8 @@ internal fun userMessage(e:Throwable,next:String):String{
   else->next
  }
 }
+/** 정정 요청 한 건. 원본은 그대로 두고 요청과 검토 결과만 보인다. */
+internal fun correctionText(status:String,note:String,review:String?)="${when(status){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · $note"+(review?.let{"\n검토 의견 · $it"}?:"")
 /** 충격 감지 알림이 가리키는 서버 사건이 진행 중 목록에 없다: 끝났다. 아직 서버에 못 보낸 신호(사건 id 없음)는 끝난 것이 아니다. */
 internal fun sensorAlertEnded(localCallId:String?,activeIds:Set<String>)=localCallId!=null&&localCallId !in activeIds
 internal fun answeredSensorAlert(callId:String,response:String,preview:Boolean,localAlert:String?,localCallId:String?):String?=when{

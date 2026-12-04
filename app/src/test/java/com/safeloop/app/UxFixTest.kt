@@ -95,6 +95,12 @@ class UxFixTest {
         assertTrue(impactDetail(WorkerCall("c", peakG = 2.123456789)).contains("최대 2.1G"))
     }
 
+    @Test fun correctionTextKeepsStatusAndReview() {
+        // 같은 기록을 다시 열면 보일 요청 한 줄(U27).
+        assertEquals("검토 대기 · 출근 시각이 틀려요", correctionText("pending", "출근 시각이 틀려요", null))
+        assertEquals("반려 · 메모\n검토 의견 · 원본과 같아요", correctionText("declined", "메모", "원본과 같아요"))
+    }
+
     @Test fun previewPdfWrapsAndSaysItDoesNotDecide() {
         // 글자 하나를 폭 1로 재면 10글자 폭에서 줄을 나눈다. 글자를 버리지 않는다(U21).
         val line = "시스템 기록 · 12:00 감지 또는 체험 호출 생성 · 시스템이 추정 · 최대 3.4G"

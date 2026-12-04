@@ -64,7 +64,9 @@ data class WorkerState(
  val deviceState:String="carried",val wageKnown:Boolean=true,val siteId:String="",val locationStatus:String="unverified",val buddyId:String?=null,val buddyAttendanceId:String?=null,val liveAttendanceId:String?=null,
  val peerEvidence:List<PeerEvidence> = emptyList(),val peerStatus:String="pending",val highRiskTask:String?=null,val highRiskStartedAt:Long?=null,val prompts:List<WorkPrompt> = emptyList(),
  val emergencyPush:Boolean=true,val sitePush:Boolean=true,val connectionProblem:String?=null,val lastSyncedAt:Long?=null,
- val foremanPhone:String?=null,val corrections:List<String> = emptyList(),val nextTimeline:Int?=null,val nextRisks:Int?=null,val nextIncidents:Int?=null,val beforeLocation:String="unverified",val riskCounts:Map<String,Int> = emptyMap()
+ val foremanPhone:String?=null,val corrections:List<String> = emptyList(),
+ /** 기록 줄마다 보낸 정정 요청. 다시 열면 보낸 요청을 보인다(U27). */
+ val correctionsByEvent:Map<String,List<String>> = emptyMap(),val nextTimeline:Int?=null,val nextRisks:Int?=null,val nextIncidents:Int?=null,val beforeLocation:String="unverified",val riskCounts:Map<String,Int> = emptyMap()
 ) {
  fun riskDetail(id:String):WorkerRisk? {
   val detail=selectedRisk?.takeIf{it.id==id}
