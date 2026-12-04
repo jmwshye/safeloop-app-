@@ -174,6 +174,7 @@ private val WarnInk=Color(0xFF5E3A00)
  callingStatus(c)?.let{SLPill(it,fact=true,danger=c.workerResponse=="help_needed")}?:SLPill("안전 미확인",amber=true,estimate=true)
  // 촬영 중임을 알리고 바로 끌 수 있어야 하므로 맨 위에 둔다.
  if(SituationRecorder.active){SLPill("영상 녹화 중 · 소리 없음",danger=true);GhostButton("녹화 끄기",{SituationRecorder.stop()})}
+ if(SituationRecorder.skipped==c.id)SmallNote("카메라 권한이 없어 상황 녹화를 하지 않았어요.",amber=true)
  if(SafetyAlarm.beaconOn)GhostButton("사이렌·손전등 끄기",{SafetyAlarm.stop()})
  val (title,lead)=callingHeadline(c,s.preview)
  ScreenHead(title,lead)

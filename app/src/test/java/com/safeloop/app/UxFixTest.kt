@@ -108,6 +108,13 @@ class UxFixTest {
         assertEquals("저장했어요", staleFeedback("저장했어요", null))
     }
 
+    @Test fun recordingWithoutCameraIsSkippedButSaid() {
+        // 켜 두었는데 카메라 권한이 없으면 건너뛰되 알린다(U30).
+        assertEquals(RecordingPlan.NO_CAMERA, recordingPlan(enabled = true, cameraGranted = false))
+        assertEquals(RecordingPlan.RECORD, recordingPlan(enabled = true, cameraGranted = true))
+        assertEquals(RecordingPlan.OFF, recordingPlan(enabled = false, cameraGranted = false))
+    }
+
     @Test fun previewPdfWrapsAndSaysItDoesNotDecide() {
         // 글자 하나를 폭 1로 재면 10글자 폭에서 줄을 나눈다. 글자를 버리지 않는다(U21).
         val line = "시스템 기록 · 12:00 감지 또는 체험 호출 생성 · 시스템이 추정 · 최대 3.4G"

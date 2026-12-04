@@ -125,7 +125,7 @@ class MainActivity:ComponentActivity(){
  }
  // 화면이 꺼지면 카메라가 멈추므로 녹화하는 동안만 켜 둔다.
  private fun recordSituation(callId:String){
-  if(!SituationRecorder.enabled(this)||ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return
+  when(recordingPlan(SituationRecorder.enabled(this),SituationRecorder.cameraAllowed(this))){RecordingPlan.OFF->return;RecordingPlan.NO_CAMERA->{SituationRecorder.skipped=callId;return};RecordingPlan.RECORD->{}}
   window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   SituationRecorder.start(this,callId){seconds->window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);controller.noteVideo(seconds)}
  }
