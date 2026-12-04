@@ -37,8 +37,11 @@ object SafetyAlarm {
         stop()
         val app = context.applicationContext
         if (listening) pulse(app, 700) else vibrate(app)
-        if (voice != null) SafetySpeech.say(app, voice, if (listening) .6f else 1f)
-        if (!listening) ringAfter(app, if (voice != null && SafetySpeech.enabled(app)) VOICE_MS else 0)
+        if (listening) { if (voice != null) SafetySpeech.say(app, voice, .6f) }
+        else {
+            ringAfter(app, voiceWait(voice != null, SafetySpeech.enabled(app), SafetySpeech.unavailable))
+            if (voice != null) SafetySpeech.say(app, voice, onDone = ::ringNow)
+        }
         handler.postDelayed(stopLater, durationMs.coerceAtLeast(1_000))
     }
 
@@ -49,8 +52,8 @@ object SafetyAlarm {
         // 시끄러운 현장에서 사이렌은 묻히고 낮에는 손전등이 보이지 않는다. 찾기는 동료 화면의 블루투스·GPS로 한다.
         if (!Features.FINDING_BEACON) { if (voice != null) SafetySpeech.say(app, voice); return }
         vibrate(app)
-        if (voice != null) SafetySpeech.say(app, voice)
-        ringAfter(app, if (voice != null && SafetySpeech.enabled(app)) VOICE_MS else 0)
+        ringAfter(app, voiceWait(voice != null, SafetySpeech.enabled(app), SafetySpeech.unavailable))
+        if (voice != null) SafetySpeech.say(app, voice, onDone = ::ringNow)
         if (!SituationRecorder.active) startTorch(app)
         beaconOn = true
         handler.postDelayed(stopLater, durationMs)
@@ -83,8 +86,19 @@ object SafetyAlarm {
         vibrator = device
     }
 
+    /**
+     * 안내 음성을 기다리는 시간. 음성을 끄거나 한국어 음성이 없는 폰이면 기다리지 않는다(U11).
+     * 음성이 있어도 이 시간은 상한이다. 안내가 먼저 끝나면 그때 바로 울린다.
+     */
+    internal fun voiceWait(voice: Boolean, speechOn: Boolean, unavailable: Boolean): Long = if (voice && speechOn && !unavailable) VOICE_MS else 0
+
+    /** 안내가 끝났거나 읽을 수 없으면 남은 기다림 없이 울린다. 이미 울렸으면 아무것도 하지 않는다. */
+    private fun ringNow() { handler.post { ringLater?.let { handler.removeCallbacks(it); it.run() } } }
+
     private fun ringAfter(app: Context, delayMs: Long) {
-        val task = Runnable {
+        val task = object : Runnable { override fun run() {
+            if (ringLater !== this) return
+            ringLater = null
             runCatching {
                 val uri = RingtoneManager.getActualDefaultRingtoneUri(app, RingtoneManager.TYPE_ALARM)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -94,7 +108,7 @@ object SafetyAlarm {
                     play()
                 }
             }
-        }
+        } }
         ringLater = task
         handler.postDelayed(task, delayMs)
     }
