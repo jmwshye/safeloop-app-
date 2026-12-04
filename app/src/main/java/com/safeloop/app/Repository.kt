@@ -55,8 +55,8 @@ class Repository(context: Context) {
         catch (_: IOException) { /* Local logout must work while offline. */ }
         finally { withContext(NonCancellable + Dispatchers.IO) { clearLocal(ending.token) } }
     }
-    private fun clearLocal(expectedToken: String? = null) {
-        if (!sessions.clear(expectedToken)) return
+    private fun clearLocal(expectedToken: String? = null): Boolean {
+        if (!sessions.clear(expectedToken)) return false
         context.getSystemService(android.app.NotificationManager::class.java).cancelAll()
         context.stopService(Intent(context, SafetyService::class.java))
         WorkManager.getInstance(context).cancelAllWorkByTag(queueTag)
@@ -65,6 +65,7 @@ class Repository(context: Context) {
         for (folder in listOf("nest-media", "verification")) java.io.File(context.cacheDir, folder).deleteRecursively()
         // 지금 하는 작업 말하기 녹음은 이 계정·현장의 것이므로 로그아웃·계정 만료 때 함께 지운다.
         runCatching { TaskVoiceVault(context).wipe() }
+        return true
     }
     suspend fun request(method: String, path: String, body: Map<String, Any?>? = null): Map<String, Any?> = json(method, path, body)
     suspend fun get(path: String): Map<String, Any?> = request("GET", path)
@@ -83,7 +84,11 @@ class Repository(context: Context) {
         val response = http.execute(method, path, token, contentType, body)
         if (expected != null && !expected.matches(identity)) throw ApiException(403, "SESSION_CHANGED", "계정 또는 현장이 변경되어 이전 응답을 취소했어요.")
         if (response.status !in 200..299) {
-            if (response.status == 401 && token != null) clearLocal(token)
+            if (response.status == 401 && token != null) {
+                // 서버가 로그인을 받지 않으면(만료·폐기) 감시가 꺼진다. 지우기 전에 감시 중이었는지 읽어 알린다(U4).
+                val monitoring = SessionExpiry.monitoring(context)
+                if (clearLocal(token)) SessionExpiry.record(context, monitoring)
+            }
             val json = runCatching { JSONObject(String(response.bytes, Charsets.UTF_8)) }.getOrNull()
             val error = json?.optJSONObject("error")
             val message = error?.optString("message")?.takeIf { it.isNotBlank() }

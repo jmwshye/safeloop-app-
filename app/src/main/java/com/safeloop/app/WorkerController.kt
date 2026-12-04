@@ -36,6 +36,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private var incidentPages=1
  var onboarding by mutableStateOf<String?>(if(session.getBoolean("hasStarted",false)||session.getBoolean("connected",false))null else "welcome");private set
  var choices by mutableStateOf<List<SiteChoice>>(emptyList());private set
+ /** 로그인이 만료돼 로그인 화면으로 왔을 때 보일 이유(U4). */
+ var loginNotice by mutableStateOf<String?>(null);private set
  private val photoCache=mutableMapOf<String,String>()
  private val requestIds=mutableMapOf<String,String>()
 
@@ -80,7 +82,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   monitoringPrefs.registerOnSharedPreferenceChangeListener(preferencesListener)
   if(session.getBoolean("connected",false)&&repository.hasSession&&repository.siteId.isNotEmpty()){
    val user=repository.currentUser;state=WorkerState.live(user?.uid.orEmpty(),user?.name?:"작업자").copy(siteId=repository.siteId);if(session.getBoolean("needsProfile",false))onboarding="profile";listen();registerToken()
-  }else if(repository.hasSession){val user=checkNotNull(repository.currentUser);state=WorkerState.live(user.uid,user.name);onboarding="sites";reloadSites()}else if(session.getBoolean("connected",false)){onboarding="login";state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}
+  }else if(repository.hasSession){val user=checkNotNull(repository.currentUser);state=WorkerState.live(user.uid,user.name);onboarding="sites";reloadSites()}else if(session.getBoolean("connected",false)){onboarding="login";loginNotice=SessionExpiry.notice(app)?:expiryNotice(false);state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}
   refreshMonitoring();readPreviewSensor()
   viewModelScope.launch{while(isActive){now=System.currentTimeMillis();if(state.preview){
    val expired=state.calls.filter{it.stage=="self"&&it.status=="pending"&&now>=it.deadline}.map{it.id}
@@ -99,7 +101,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private fun event(title:String,detail:String,estimate:Boolean=false){check(state.preview);val entry=WorkerEvent(UUID.randomUUID().toString(),title,detail,estimate=estimate);update(state.copy(events=listOf(entry.copy(hash=eventHash(state.events.firstOrNull()?.hash.orEmpty(),entry)))+state.events))}
  var serverDown by mutableStateOf(false)
  private fun action(block:suspend()->Unit){if(busy)return;busy=true;viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);feedback=e.localizedMessage?:"연결을 확인하고 다시 시도해 주세요."}finally{busy=false}}}
- private fun handleSessionError(e:Exception){if(e is ApiException&&e.status==401&&!repository.hasSession&&!state.preview){generation++;polling?.cancel();photoCache.clear();requestIds.clear();pendingSite=null;onboarding="login";app.stopService(Intent(app,SafetyService::class.java));state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}}
+ private fun handleSessionError(e:Exception){if(e is ApiException&&e.status==401&&!repository.hasSession&&!state.preview){generation++;polling?.cancel();photoCache.clear();requestIds.clear();pendingSite=null;onboarding="login";loginNotice=SessionExpiry.notice(app)?:expiryNotice(false);app.stopService(Intent(app,SafetyService::class.java));state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}}
  val captureScope get()=if(state.preview)"preview" else "${repository.sessionId}:${repository.siteId}"
  val sessionVersion get()=generation
  fun acceptsNotification(site:String?,recipient:String?)=if(state.preview)recipient==null&&site.isNullOrBlank() else pushBelongsTo(recipient,site,repository.currentUser?.uid,repository.siteId)
@@ -281,6 +283,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   try{if(signUp) repository.signUp(email.trim(),password,name.trim()) else repository.signIn(email.trim(),password)}
   catch(e:java.io.IOException){if(e is ApiException)throw e;serverDown=true;throw java.io.IOException("서버에 연결할 수 없어요.",e)}
   session.edit().putBoolean("connected",false).apply()
+  SessionExpiry.clear(app);loginNotice=null
   generation++;polling?.cancel();photoCache.clear();requestIds.clear()
   val user=checkNotNull(repository.currentUser)
   state=WorkerState.live(user.uid,user.name)

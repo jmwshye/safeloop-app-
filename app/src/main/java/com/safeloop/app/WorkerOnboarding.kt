@@ -57,6 +57,8 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     var email by rememberSaveable { mutableStateOf("") }
                     var password by remember { mutableStateOf("") }
                     PageHeading(if (signup) "가입 1 / 4" else "로그인", if (signup) "계정을 만들어요" else "다시 만나서 반가워요", "내 근로 기록의 주인은 나예요. 기록은 이 계정에 남아요.")
+                    // 로그인이 만료돼 이 화면으로 왔으면 이유를 먼저 알린다(U4).
+                    if (!signup) controller.loginNotice?.let { SmallNote(it, amber = true) }
                     if (controller.serverDown) {
                         SmallNote("지금은 서버에 연결할 수 없어요. 체험 모드로 이어서 볼 수 있어요. 기록은 이 폰에만 저장돼요.", amber = true)
                         SLButton("체험 모드로 계속", { controller.continueOffline(name) }, enabled = !busy, secondary = true)
