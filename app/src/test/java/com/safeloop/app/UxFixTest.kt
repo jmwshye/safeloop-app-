@@ -76,6 +76,13 @@ class UxFixTest {
         assertEquals("다시 시도해 주세요.", userMessage(IllegalArgumentException("Failed requirement."), "다시 시도해 주세요."))
     }
 
+    @Test fun peakIsShownWithOneDecimal() {
+        // 소수 15자리 대신 한 자리(U25).
+        assertEquals("3.4G", peakText(3.4123456789012345))
+        assertEquals("최대 충격 3.4G", "최대 충격 " + peakText(3.38))
+        assertTrue(impactDetail(WorkerCall("c", peakG = 2.123456789)).contains("최대 2.1G"))
+    }
+
     @Test fun previewPdfWrapsAndSaysItDoesNotDecide() {
         // 글자 하나를 폭 1로 재면 10글자 폭에서 줄을 나눈다. 글자를 버리지 않는다(U21).
         val line = "시스템 기록 · 12:00 감지 또는 체험 호출 생성 · 시스템이 추정 · 최대 3.4G"

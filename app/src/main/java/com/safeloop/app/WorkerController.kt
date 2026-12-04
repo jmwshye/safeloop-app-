@@ -581,7 +581,7 @@ private fun eventDetail(type:String,d:Map<String,Any?>):String=when{
  type=="work.check_in_answered"->if(d.text("response")=="okay")"괜찮아요" else "도움이 필요해요"
  type=="work.high_risk_started"->mapOf("scaffold" to "비계","ladder" to "사다리","opening" to "개구부","aerial_lift" to "고소작업대")[d.text("task")]?:"고위험 작업"
  type=="work.high_risk_ended"->"고위험 작업 종료 후 안부 확인"
- type=="incident.signal_detected"->d.number("peakG")?.let{"최대 충격 ${it}G · 사고 확정 아님"}?:"센서 추정 신호 · 사고 확정 아님"
+ type=="incident.signal_detected"->d.number("peakG")?.let{"최대 충격 ${peakText(it.toDouble())} · 사고 확정 아님"}?:"센서 추정 신호 · 사고 확정 아님"
  type=="incident.observation"->mapOf("unconscious" to "의식 없음","immobile" to "움직이기 어려움","conscious" to "의식 있음","appears_safe" to "안전해 보임")[d.text("condition")]?:"직접 본 상태 기록"
  type=="incident.dialer_opened"->"전화 화면 열기 · 실제 통화·신고 접수 증명 아님"
  else->"서버에 저장된 원본 기록"

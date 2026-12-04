@@ -39,7 +39,7 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     DetailRow("발생 시각", incident["createdAt"]?.toString()?.let { java.time.Instant.parse(it).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) } ?: "미확인")
     val gaps = data["dataGaps"] as? List<*> ?: emptyList<Any>()
     SmallNote("데이터 누락 · " + gaps.joinToString(" / ").ifEmpty { "없음" }, amber = gaps.isNotEmpty())
-    (incident["peakG"] as? Number)?.let { DetailRow("최대 충격 · 시스템 추정", "${it.toDouble()} G") }
+    (incident["peakG"] as? Number)?.let { DetailRow("최대 충격 · 시스템 추정", peakText(it.toDouble())) }
     val ppe = incident["ppeEvidence"] as? Map<*, *>
     for (check in (ppe?.get("checks") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()) {
         val from = (check["photographer"] as? Map<*, *>)?.get("name") ?: "촬영자 미확인"
