@@ -55,4 +55,12 @@ class UxFixTest {
         assertEquals("본인이 괜찮다고 응답", callingStatus(accepted.copy(workerResponse = "okay")))
         assertNull(callingStatus(accepted))
     }
+
+    @Test fun sensorAlertIsClearedOnlyWhenItsIncidentEnded() {
+        // 사건이 진행 중 목록에서 빠지면 충격 알림을 지운다(U19).
+        assertTrue(sensorAlertEnded("incident-1", setOf("incident-2")))
+        assertFalse(sensorAlertEnded("incident-1", setOf("incident-1")))
+        // 아직 서버에 못 보낸 신호는 끝난 것이 아니다.
+        assertFalse(sensorAlertEnded(null, emptySet()))
+    }
 }

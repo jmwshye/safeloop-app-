@@ -469,6 +469,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   })?.takeIf{it.isNotBlank()} ?: siteId
   val timeline=pages("/sites/$recordSite/timeline?scope=self&day=$selectedDay&limit=100","events","nextBefore","before",timelinePages)
   val revision=incidentRevision
+  // 목록을 받기 전에 읽어야, 받은 뒤 막 생긴 사건의 알림을 지우지 않는다.
+  val sensorCall=monitoringPrefs.getString("localCallId",null)
   val active=withPendingAnswer(repository.get("/incidents/active?siteId=$siteId").rows("incidents").map(::mapCall),monitoringPrefs.getString(PendingInput.ANSWER,null))
   val reports=pages("/sites/$siteId/reports/incidents?month=$selectedMonth&limit=100","incidents","nextOffset","offset",incidentPages)
   val prefs=repository.get("/me/notification-preferences")
@@ -498,6 +500,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{"${when(it.text("status")){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · ${it.text("note")}"+(it.nullText("reviewNote")?.let{review->"\n검토 의견 · $review"}?:"")},connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
   monitoringPrefs.edit().putString("attendanceId",state.currentShift?.id).putString("highRiskTask",state.highRiskTask).putString("deviceState",state.deviceState).apply()
   if(state.currentShift==null&&state.monitoring){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
+  // 사건이 끝났으면 충격 감지 알림(103)을 지운다. 남아 있으면 끝난 사건을 다시 확인하라고 읽힌다(U19).
+  if(sensorAlertEnded(sensorCall,active.map{it.id}.toSet()))app.getSystemService(NotificationManager::class.java).cancel(103)
   alertNewCalls(siteId,uid)
  }
  /** 푸시가 오지 않아도 폴링으로 받은 새 호출을 울리고 3-4 화면을 연다(U3). 이미 알린 호출은 다시 울리지 않는다. */
@@ -536,6 +540,8 @@ private fun Map<String,Any?>.number(key:String)=this[key] as? Number
  */
 internal fun shouldRestartMonitoring(deviceState:String?,attendanceId:String?,previewMonitoring:Boolean,preview:Boolean):Boolean=
  deviceState=="carried"&&!attendanceId.isNullOrBlank()&&previewMonitoring==preview
+/** 충격 감지 알림이 가리키는 서버 사건이 진행 중 목록에 없다: 끝났다. 아직 서버에 못 보낸 신호(사건 id 없음)는 끝난 것이 아니다. */
+internal fun sensorAlertEnded(localCallId:String?,activeIds:Set<String>)=localCallId!=null&&localCallId !in activeIds
 internal fun answeredSensorAlert(callId:String,response:String,preview:Boolean,localAlert:String?,localCallId:String?):String?=when{
  localAlert==null->null
  response=="safe"&&callId==localCallId->localAlert
