@@ -64,6 +64,18 @@ class UxFixTest {
         assertFalse(sensorAlertEnded(null, emptySet()))
     }
 
+    @Test fun offlineBannerHasNoTechnicalText() {
+        // 기술 문구 대신 사람이 읽을 문장(U24).
+        val refused = userMessage(java.net.ConnectException("Failed to connect to /10.0.2.2:3000"), "연결되면 다시 불러와요.")
+        assertEquals("서버에 연결하지 못했어요. 연결되면 다시 불러와요.", refused)
+        assertFalse(refused.contains("10.0.2.2"))
+        // 서버가 준 한국어 문장과 앱이 쓴 한국어 문장은 그대로 쓴다.
+        assertEquals("현장 코드를 다시 확인해 주세요.", userMessage(ApiException(404, "SITE_NOT_FOUND", "현장 코드를 다시 확인해 주세요."), "x"))
+        assertEquals("먼저 출근 기록을 확인해 주세요.", userMessage(IllegalStateException("먼저 출근 기록을 확인해 주세요."), "x"))
+        assertEquals("서버가 요청을 처리하지 못했어요. 다시 시도해 주세요.", userMessage(ApiException(500, "HTTP_500", "Internal Server Error"), "다시 시도해 주세요."))
+        assertEquals("다시 시도해 주세요.", userMessage(IllegalArgumentException("Failed requirement."), "다시 시도해 주세요."))
+    }
+
     @Test fun previewPdfWrapsAndSaysItDoesNotDecide() {
         // 글자 하나를 폭 1로 재면 10글자 폭에서 줄을 나눈다. 글자를 버리지 않는다(U21).
         val line = "시스템 기록 · 12:00 감지 또는 체험 호출 생성 · 시스템이 추정 · 최대 3.4G"

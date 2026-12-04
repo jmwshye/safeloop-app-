@@ -55,7 +55,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   viewModelScope.launch {
    try { block() }
    catch(e:CancellationException){throw e}
-   catch(e:Exception){handleSessionError(e);feedback=e.localizedMessage?:"긴급 요청의 연결 상태를 확인해 주세요."}
+   catch(e:Exception){handleSessionError(e);feedback=userMessage(e,"긴급 요청의 연결 상태를 확인해 주세요.")}
    finally{incidentActions.remove(id)}
   }
  }
@@ -100,7 +100,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private fun update(next:WorkerState){state=next;if(next.preview)storage.save(next)}
  private fun event(title:String,detail:String,estimate:Boolean=false){check(state.preview);val entry=WorkerEvent(UUID.randomUUID().toString(),title,detail,estimate=estimate);update(state.copy(events=listOf(entry.copy(hash=eventHash(state.events.firstOrNull()?.hash.orEmpty(),entry)))+state.events))}
  var serverDown by mutableStateOf(false)
- private fun action(block:suspend()->Unit){if(busy)return;busy=true;viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);feedback=e.localizedMessage?:"연결을 확인하고 다시 시도해 주세요."}finally{busy=false}}}
+ private fun action(block:suspend()->Unit){if(busy)return;busy=true;viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);feedback=userMessage(e,"연결을 확인하고 다시 시도해 주세요.")}finally{busy=false}}}
  private fun handleSessionError(e:Exception){if(e is ApiException&&e.status==401&&!repository.hasSession&&!state.preview){generation++;polling?.cancel();photoCache.clear();requestIds.clear();pendingSite=null;onboarding="login";loginNotice=SessionExpiry.notice(app)?:expiryNotice(false);app.stopService(Intent(app,SafetyService::class.java));state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}}
  val captureScope get()=if(state.preview)"preview" else "${repository.sessionId}:${repository.siteId}"
  val sessionVersion get()=generation
@@ -445,7 +445,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun loadMoreIncidents()=action{if(state.nextIncidents!=null){incidentPages++;refresh()}}
  private suspend fun pages(path:String,field:String,nextKey:String,cursorKey:String,count:Int):Map<String,Any?>{val values=mutableListOf<Map<String,Any?>>();var cursor:Number?=null;var result:Map<String,Any?> = emptyMap();repeat(count){result=repository.get(path+(cursor?.let{"&$cursorKey=$it"}?:""));values+=result.rows(field);cursor=result.number(nextKey);if(cursor==null)return result+mapOf(field to values)};return result+mapOf(field to values)}
 
- private fun listen(){polling?.cancel();polling=viewModelScope.launch{while(isActive&&!state.preview){try{refresh()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);if(repository.hasSession)state=state.copy(connectionProblem=e.localizedMessage?:"서버 연결을 확인해 주세요.")};delay(5000)}}}
+ private fun listen(){polling?.cancel();polling=viewModelScope.launch{while(isActive&&!state.preview){try{refresh()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);if(repository.hasSession)state=state.copy(connectionProblem=userMessage(e,"연결되면 다시 불러와요."))};delay(5000)}}}
  private suspend fun refresh()=refreshMutex.withLock {
   if(state.preview)return@withLock
   val version=generation;val siteId=repository.siteId;val uid=state.uid;val selectedMonth=recordsMonth;val selectedDay=timelineDay
@@ -540,6 +540,20 @@ private fun Map<String,Any?>.number(key:String)=this[key] as? Number
  */
 internal fun shouldRestartMonitoring(deviceState:String?,attendanceId:String?,previewMonitoring:Boolean,preview:Boolean):Boolean=
  deviceState=="carried"&&!attendanceId.isNullOrBlank()&&previewMonitoring==preview
+/**
+ * 화면에 보일 오류 문장. 서버가 준 한국어 문장은 그대로 쓰고,
+ * "Failed to connect to /10.0.2.2:3000" 같은 기술 문구는 보이지 않는다(U24).
+ */
+internal fun userMessage(e:Throwable,next:String):String{
+ val text=e.localizedMessage?.trim().orEmpty()
+ val korean=text.any{it in '가'..'힣'}
+ return when{
+  korean->text
+  e is ApiException->"서버가 요청을 처리하지 못했어요. $next"
+  e is java.io.IOException->"서버에 연결하지 못했어요. $next"
+  else->next
+ }
+}
 /** 충격 감지 알림이 가리키는 서버 사건이 진행 중 목록에 없다: 끝났다. 아직 서버에 못 보낸 신호(사건 id 없음)는 끝난 것이 아니다. */
 internal fun sensorAlertEnded(localCallId:String?,activeIds:Set<String>)=localCallId!=null&&localCallId !in activeIds
 internal fun answeredSensorAlert(callId:String,response:String,preview:Boolean,localAlert:String?,localCallId:String?):String?=when{
