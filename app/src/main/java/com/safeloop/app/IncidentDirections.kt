@@ -44,7 +44,12 @@ import kotlin.math.sin
  * 내 위치는 이 폰에서만 쓴다. 이 화면 때문에 서버로 보내지 않는다. 방향과 거리는 시스템 추정이다.
  */
 @Composable
-fun IncidentDirections(call: WorkerCall, preview: Boolean, locate: ((Location?) -> Unit) -> Unit) {
+fun IncidentDirections(
+    call: WorkerCall,
+    preview: Boolean,
+    locate: ((Location?) -> Unit) -> Unit,
+    onMap: (Double, Double) -> Unit,
+) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(hasLocation(context)) }
     var first by remember(call.id) { mutableStateOf<Location?>(null) }
@@ -61,12 +66,12 @@ fun IncidentDirections(call: WorkerCall, preview: Boolean, locate: ((Location?) 
         val lat = call.latitude; val lng = call.longitude
         when {
             lat != null && lng != null -> lat to lng
-            // 건물 안에서는 위치 오차가 25m를 넘기 쉽다. 가상 위치는 오차의 2배 이상(최대 150m) 떨어뜨려 방향이 보이게 한다.
+            // 가상 위치는 처음 수신한 위치의 오차를 고려해 배치한다.
             preview -> anchor?.let { Direction.offset(it.latitude, it.longitude, 45.0, Direction.previewMeters(it.takeIf { l -> l.hasAccuracy() }?.accuracy)) }
             else -> null
         }
     }
-    val virtual = call.latitude == null && preview
+    val virtual = preview && (call.latitude == null || call.longitude == null)
 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         SLPill("시스템이 추정", amber = true, estimate = true)
@@ -86,20 +91,27 @@ fun IncidentDirections(call: WorkerCall, preview: Boolean, locate: ((Location?) 
     Location.distanceBetween(here.latitude, here.longitude, target.first, target.second, result)
     val meters = result[0]
     val bearing = (result[1] + 360) % 360
-    val accuracy = here.takeIf { it.hasAccuracy() }?.accuracy?.plus(call.accuracy?.toFloat() ?: 0f)
-    val reliable = Direction.directionReliable(meters, accuracy)
-    val rel = heading?.let { Direction.relative(bearing, it) }
-
-    DirectionBoard(call.id, heading, here, target, here.takeIf { it.hasAccuracy() }?.accuracy, call.accuracy?.toFloat())
+    val myAccuracy = here.accuracy.takeIf { here.hasAccuracy() }
+    val targetAccuracy = if (virtual) 0f else call.accuracy?.toFloat()
+    val accuracy = Direction.combinedAccuracy(myAccuracy, targetAccuracy)
+    if (!Direction.distanceReliable(meters, accuracy)) {
+        SmallNote("위치 오차로 거리와 방향을 안내할 수 없어요. 동료의 작업 구역을 확인하거나 직접 연락해 주세요.", amber = true)
+        return
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(Direction.distanceText(meters, accuracy), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Text(when {
-            !reliable -> "방향이 정확하지 않아요. 주변을 직접 살펴 주세요"
-            rel == null -> "나침반이 없어요 · 위쪽이 북쪽"
-            else -> Direction.turnText(rel)
-        }, fontSize = 17.sp, color = if (rel != null && Direction.ahead(rel) && reliable) Brand else Muted)
+        Text("추정 직선거리", fontSize = 14.sp, color = Muted)
+        Text(Direction.distanceText(meters), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+    }
+    if (!Direction.directionReliable(meters, accuracy)) return
+
+    val rel = heading?.let { Direction.relative(bearing, it) }
+    DirectionBoard(call.id, heading, here, target, myAccuracy, targetAccuracy.takeUnless { virtual })
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(rel?.let(Direction::turnText) ?: "나침반이 없어요 · 위쪽이 북쪽",
+            fontSize = 17.sp, color = if (rel != null && Direction.ahead(rel)) Brand else Muted)
     }
     NoteText("지도 위쪽이 북쪽이에요. 파란 점이 나, 빨간 점이 ${call.subjectName} 님이고, 하늘색 부채꼴이 내가 보는 방향이에요. 위치 오차가 있어요. 실제 길과 위험은 현장에서 확인하세요.")
+    if (!virtual) SLButton("지도에서 신고 위치 보기", { onMap(target.first, target.second) }, secondary = true, icon = "pin")
 }
 
 /**

@@ -18,6 +18,7 @@ import {
 import { DatabaseService } from '../database.service.js';
 import {
   attendances,
+  shiftDevices,
   siteMemberships,
   sites,
   users,
@@ -34,6 +35,7 @@ import {
 import { PushSender } from '../notifications/push-sender.js';
 import { appendEvent, bindPhoto, siteAccess } from '../records/records.js';
 import { IncidentError } from './incident.errors.js';
+import { closestCandidate } from './candidate-selection.js';
 import type {
   CreateIncidentInput,
   ResolutionInput,
@@ -333,6 +335,17 @@ export class IncidentService {
       escalatedAt: now,
       nextCallAt: new Date(now.getTime() + responderWait),
     });
+    if (c.zone && c.location?.capturedAt) {
+      const candidates = await this.availableCandidates(tx, c, now);
+      const closest = closestCandidate(
+        c.location,
+        c.createdAt,
+        candidates,
+        now,
+      );
+      if (closest)
+        return this.requestCandidate(tx, next, closest.userId, now, true);
+    }
     if (
       c.buddyId &&
       c.buddyId !== c.foremanId &&
@@ -343,7 +356,7 @@ export class IncidentService {
     await this.log(tx, next, 'contacts_requested', null);
     return next;
   }
-  private async nextCandidate(tx: Tx, c: Call, now: Date) {
+  private async availableCandidates(tx: Tx, c: Call, now: Date) {
     const alreadyInvited = tx
       .select({ id: incidentRecipients.id })
       .from(incidentRecipients)
@@ -365,14 +378,21 @@ export class IncidentService {
           ),
         ),
       );
-    const [candidate] = await tx
-      .select({ userId: attendances.userId })
+    return tx
+      .select({ userId: attendances.userId, location: shiftDevices.location })
       .from(attendances)
       .innerJoin(
         siteMemberships,
         and(
           eq(siteMemberships.siteId, c.siteId),
           eq(siteMemberships.userId, attendances.userId),
+        ),
+      )
+      .leftJoin(
+        shiftDevices,
+        and(
+          eq(shiftDevices.attendanceId, attendances.id),
+          eq(shiftDevices.state, 'carried'),
         ),
       )
       .where(
@@ -383,20 +403,44 @@ export class IncidentService {
           lte(attendances.checkedInAt, now),
           isNull(attendances.checkedOutAt),
           ne(attendances.userId, c.workerId),
+          ne(attendances.userId, c.foremanId),
           notExists(alreadyInvited),
           notExists(busy),
         ),
       )
-      .orderBy(asc(attendances.checkedInAt), asc(attendances.id))
-      .limit(1);
+      .orderBy(asc(attendances.checkedInAt), asc(attendances.id));
+  }
+  private async nextCandidate(tx: Tx, c: Call, now: Date) {
+    await this.invite(tx, c, c.foremanId, 'foreman', now);
+    const candidates = await this.availableCandidates(tx, c, now);
+    const closest = c.zone
+      ? closestCandidate(c.location, c.createdAt, candidates, now)
+      : undefined;
+    const candidate = closest ?? candidates[0];
     if (!candidate) {
       if (c.status !== 'unanswered')
         await this.log(tx, c, 'no_responder', null);
       return this.change(tx, c, { status: 'unanswered', nextCallAt: null });
     }
-    await this.invite(tx, c, candidate.userId, 'zone', now);
+    return this.requestCandidate(
+      tx,
+      c,
+      candidate.userId,
+      now,
+      Boolean(closest),
+    );
+  }
+  private async requestCandidate(
+    tx: Tx,
+    c: Call,
+    userId: string,
+    now: Date,
+    byDistance: boolean,
+  ) {
+    await this.invite(tx, c, userId, 'zone', now);
     await this.log(tx, c, 'zone_requested', null, {
-      recipientId: candidate.userId,
+      recipientId: userId,
+      ...(byDistance ? { selection: 'distance' } : {}),
     });
     return this.change(tx, c, {
       status: 'calling',

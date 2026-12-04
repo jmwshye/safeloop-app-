@@ -33,6 +33,7 @@ export type EmergencyLocation = {
   latitude: number;
   longitude: number;
   accuracyMeters: number;
+  capturedAt?: string;
 };
 export type SensorSample = { offsetMs: number; accelerationG: number };
 
