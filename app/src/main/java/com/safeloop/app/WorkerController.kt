@@ -393,7 +393,12 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    photoCache.clear();requestIds.clear();finishOnboarding()
   }
  }
- fun resetPreview(){if(!state.preview)return;app.stopService(Intent(app,SafetyService::class.java));update(WorkerState.preview());runCatching{taskVault.wipe()};taskVoices=emptyList();feedback="체험 기록을 초기화했어요."}
+ // 체험 기록이 쓰던 사진·상황 영상도 함께 지운다(U22). 연결 모드에서 남겨 둔 파일은 체험 기록이 쓰지 않으므로 남는다.
+ fun resetPreview(){if(!state.preview)return;app.stopService(Intent(app,SafetyService::class.java));val media=previewMedia(state,app.filesDir);update(WorkerState.preview());runCatching{taskVault.wipe()};viewModelScope.launch(Dispatchers.IO){runCatching{media.delete()}};taskVoices=emptyList();feedback="체험 기록을 초기화했어요."}
+ /** 연결 종료 전에 물을 이 폰의 사진·상황 영상(U22). 체험 기록과 현장 사진(따로 보관 기간이 있음)이 쓰는 것은 빼고 센다. */
+ internal fun connectedMedia(siteShots:Collection<String> =emptyList()):LocalMedia=if(state.preview)LocalMedia() else localMedia(app.filesDir,previewMedia(storage.load(),app.filesDir).paths+siteShots.map{java.io.File(it).absolutePath})
+ /** 연결을 끝내며 이 폰의 사진·상황 영상을 지운다. 서버 기록은 지우지 않는다. */
+ internal fun usePreviewDeleting(media:LocalMedia)=action {withContext(Dispatchers.IO){runCatching{media.delete()}};enterPreview();feedback="이 폰의 사진·상황 영상을 지우고 체험 모드로 바꿨어요."}
  fun emergency(incidentId:String?=null){if(state.preview){event("119 전화 화면 열기","실제 통화·접수 여부는 확인하지 않음");incidentId?.let{id->update(state.copy(calls=state.calls.map{if(it.id==id)it.copy(dialTimes=it.dialTimes+now)else it}))};return};if(!repository.hasSession||repository.siteId.isBlank()){feedback="전화 화면을 열었지만 로그인·현장 연결을 확인할 수 없어 기록은 저장하지 못했어요.";return};val activeId=incidentId?.takeUnless{id->state.calls.any{it.id==id&&it.status=="closed"}}
   val path=if(activeId==null)"$sitePath/dial-intents" else "/incidents/$activeId/dial-intent"
   runCatching{repository.queueRequest(if(activeId==null)"POST" else "PUT",path,mapOf("requestId" to UUID.randomUUID().toString(),"openedAt" to Instant.now().toString()))}.onFailure{feedback="전화 화면은 열었지만 기록 저장을 예약하지 못했어요."}}

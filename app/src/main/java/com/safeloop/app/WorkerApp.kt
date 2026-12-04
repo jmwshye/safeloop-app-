@@ -149,8 +149,11 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="temperature"->TemperatureSheet(safetyTemperature(state.work,state.events),state.preview)
    activeSheet=="guide"->GuideSheet()
    activeSheet=="traces"->TraceSheet{controller.feedback=it}
-   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록이 초기화됩니다. 실제 서버 기록에는 영향을 주지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();sheet=null})}
-   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 모드로 전환",{controller.usePreview();sheet=null})}
+   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워집니다. 실제 서버 기록에는 영향을 주지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
+   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
+    // 이 폰에만 남은 사진·상황 영상을 지울지 본인이 정한다(U22). 현장 사진은 따로 보관 기간이 있어 세지 않는다.
+    val media=remember{controller.connectedMedia(actions.siteScan?.shots?.map{it.path}.orEmpty())}
+    DisconnectChoice(media,controller.busy,{controller.usePreviewDeleting(media);sheet=null}){controller.usePreview();sheet=null}}
   }
  }}
  }}

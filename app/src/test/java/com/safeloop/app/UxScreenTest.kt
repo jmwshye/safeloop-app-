@@ -69,4 +69,22 @@ class UxScreenTest {
         rule.onNodeWithText("사진과 확인 저장").assertDoesNotExist()
         rule.onNodeWithText("서로 한 장씩", substring = true).assertExists()
     }
+
+    @Test fun disconnectAsksAboutPhoneMedia() {
+        val media = LocalMedia(listOf(java.io.File("a.jpg"), java.io.File("b.jpg")), listOf(java.io.File("c.mp4")))
+        var deleted = 0; var kept = 0
+        var current by mutableStateOf(media)
+        rule.setContent { WorkerTheme { Column { DisconnectChoice(current, busy = false, onDelete = { deleted++ }) { kept++ } } } }
+        // 이 폰에 남은 사진·상황 영상이 있으면 지울지 남길지 묻는다(U22).
+        rule.onNodeWithText("이 폰에 남은 사진 2장 · 상황 영상 1개").assertExists()
+        rule.onNodeWithText("상황 영상은 이 폰에만 있어요", substring = true).assertExists()
+        rule.onNodeWithText("사진·영상 지우고 전환").performClick()
+        rule.onNodeWithText("남기고 전환").performClick()
+        assertEquals(1 to 1, deleted to kept)
+        // 없으면 지금처럼 버튼 하나다.
+        current = LocalMedia()
+        rule.onNodeWithText("사진·영상 지우고 전환").assertDoesNotExist()
+        rule.onNodeWithText("체험 모드로 전환").performClick()
+        assertEquals(2, kept)
+    }
 }

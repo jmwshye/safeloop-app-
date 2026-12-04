@@ -48,7 +48,7 @@ object SituationRecorder {
     fun enabled(context: Context) = prefs(context).getBoolean("situationVideo", true)
     fun setEnabled(context: Context, value: Boolean) { prefs(context).edit().putBoolean("situationVideo", value).apply() }
     fun cameraAllowed(context: Context) = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    fun file(context: Context, callId: String) = File(File(context.filesDir, "situation").apply { mkdirs() }, callId.filter { it.isLetterOrDigit() || it == '-' } + ".mp4")
+    fun file(context: Context, callId: String) = situationFile(context.filesDir, callId).also { it.parentFile?.mkdirs() }
 
     fun start(activity: ComponentActivity, callId: String, onFinished: (Int) -> Unit) {
         if (active) return
@@ -134,3 +134,6 @@ fun recordingPlan(enabled: Boolean, cameraGranted: Boolean) = when {
     !cameraGranted -> RecordingPlan.NO_CAMERA
     else -> RecordingPlan.RECORD
 }
+
+/** 호출 하나의 상황 영상 파일. 이 폰에만 있다. */
+internal fun situationFile(filesDir: File, callId: String) = File(File(filesDir, "situation"), callId.filter { it.isLetterOrDigit() || it == '-' } + ".mp4")

@@ -382,3 +382,14 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  SLCard(color=DangerSoft){Text("실제로 위험하다면",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("앱에서 확인하기보다 119에 먼저 연락하세요. 앱은 119에 대신 신고하지 않아요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  NoteText("감시 중에는 배터리를 사용해요. 잠금·절전 동작은 기기마다 다를 수 있어요.")
 }
+
+/** 연결 종료(U22). 이 폰에 남은 사진·상황 영상이 있으면 지우고 바꿀지, 남기고 바꿀지 묻는다. 서버 기록은 어느 쪽이든 그대로다. */
+@Composable internal fun DisconnectChoice(media:LocalMedia,busy:Boolean,onDelete:()->Unit,onKeep:()->Unit){
+ if(media.isEmpty){SLButton("체험 모드로 전환",onKeep,enabled=!busy);return}
+ SLCard(color=PaleAmber){
+  Text("이 폰에 남은 ${mediaCountText(media)}",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Amber)
+  Text(if(media.videos.isNotEmpty())"상황 영상은 이 폰에만 있어요. 지우면 되돌릴 수 없어요." else "지우면 되돌릴 수 없어요. 서버 기록은 그대로예요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)
+ }
+ SLButton("사진·영상 지우고 전환",onDelete,enabled=!busy)
+ SLButton("남기고 전환",onKeep,enabled=!busy,secondary=true)
+}
