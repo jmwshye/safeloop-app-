@@ -397,7 +397,7 @@
 **조치와 재확인** · 아래 요청의 응답은 갱신된 `risk`.
 
 1. **배정** · `PUT /sites/{siteId}/risks/{id}/request`. 반장이 `assigneeId`에 현장 구성원의 사용자 ID 전송. 상태는 `open`(미조치).
-2. **조치** · `PUT /sites/{siteId}/risks/{id}/fix`. 현장 구성원이 **본인이 같은 현장에 `risk_after`로 올린 사진**의 ID를 `afterPhotoId`로 전송. 상태는 `awaiting_recheck`(재확인 대기).
+2. **조치** · `PUT /sites/{siteId}/risks/{id}/fix`. 현장 구성원이 **본인이 같은 현장에 `risk_after`로 올린 사진**의 ID를 `afterPhotoId`로 전송. 신고보다 먼저 올린 사진은 `409 PHOTO_BEFORE_REPORT`. 상태는 `awaiting_recheck`(재확인 대기).
 3. **재확인** · `PUT /sites/{siteId}/risks/{id}/recheck`. 다른 현장 구성원이 `{}`를 보내면 `resolved`(완료). 신고자나 실제 조치자가 재확인하면 `403`.
 
 ## 현장 운영

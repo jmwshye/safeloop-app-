@@ -193,6 +193,17 @@ test(
           ).rows[0].n,
           1,
         );
+        // 신고보다 먼저 올린 사진은 조치 사진으로 받지 않는다.
+        const early = await photo(fixer.id, 'risk_after');
+        await db.query(
+          "UPDATE photos SET created_at=(SELECT created_at FROM risk_reports WHERE id=$2) - interval '1 second' WHERE id=$1",
+          [early, risk.id],
+        );
+        const tooEarly = await call('PUT', item + '/fix', fixer, {
+          afterPhotoId: early,
+        });
+        assert.equal(tooEarly.status, 409);
+        assert.equal((await tooEarly.json()).error.code, 'PHOTO_BEFORE_REPORT');
         const image = await photo(fixer.id, 'risk_after');
         for (let n = 0; n < 2; n++)
           assert.equal(
