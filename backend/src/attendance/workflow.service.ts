@@ -203,6 +203,17 @@ export class WorkflowService {
           purpose: 'ppe',
           entityId: id,
           viewerIds: [target.userId],
+          // 불일치를 고쳤다고 다시 저장할 때는 불일치 기록 뒤에 찍어 올린 사진만 받는다.
+          ...(previous?.outcome === 'mismatch' && input.outcome === 'checked'
+            ? {
+                notBefore: previous.checkedAt,
+                earlyError: {
+                  code: 'PHOTO_BEFORE_MISMATCH',
+                  message:
+                    '불일치를 기록한 뒤 고치고 새로 찍은 사진을 선택해 주세요.',
+                },
+              }
+            : {}),
         });
       const fields = { outcome: input.outcome, photoId, checkedAt: now };
       const [check] = await tx

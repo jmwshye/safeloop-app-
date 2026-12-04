@@ -235,7 +235,7 @@
 | 결과 | 요청 본문 |
 | --- | --- |
 | 확인 | `{"outcome":"checked"}`. 촬영한 보호구 사진이 있으면 `photoId` 추가 |
-| 불일치 | `{"outcome":"mismatch"}`. 사진 없이 전송. 조치 후 `checked`로 다시 저장 |
+| 불일치 | `{"outcome":"mismatch"}`. 사진 없이 전송. 조치 후 `checked`로 다시 저장. 이때 사진은 불일치 기록 뒤에 올린 것만 받고, 그 전 사진은 `409 PHOTO_BEFORE_MISMATCH` |
 
 **응답** `check`에 저장된 점검 기록.
 
