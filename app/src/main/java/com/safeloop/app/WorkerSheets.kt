@@ -124,12 +124,14 @@ private val WarnInk=Color(0xFF5E3A00)
 // 3-2 응답 완료
 @Composable fun AckSheet(call:WorkerCall?,onDone:()->Unit){
  val closed=call?.status=="closed"
+ // 연결이 끊겨 이 폰에만 저장한 응답(U6). 보냈다고 말하지 않는다.
+ val pending=call?.responsePending==true
  SLPill("사람이 확인",fact=true)
  Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
   DoneMark();Text("괜찮다고 기록했어요",fontSize=26.sp,fontWeight=FontWeight.Bold,color=Ink)
-  Text(if(closed)"폰이 흔들린 일로 보고 오탐으로 남겼어요.\n사진은 필요 없어요." else "본인 응답을 남겼어요.\n이미 시작한 동료 호출과 현장 대응은 계속돼요.",fontSize=16.sp,lineHeight=25.sp,color=Muted,textAlign=TextAlign.Center)
+  Text(when{pending->"연결되지 않아 아직 보내지 못했어요.\n연결되면 바로 보내요. 그 전에 동료 호출이 시작될 수 있어요.";closed->"폰이 흔들린 일로 보고 오탐으로 남겼어요.\n사진은 필요 없어요.";else->"본인 응답을 남겼어요.\n이미 시작한 동료 호출과 현장 대응은 계속돼요."},fontSize=16.sp,lineHeight=25.sp,color=Muted,textAlign=TextAlign.Center)
  }
- FlatCard(listOf("충격 감지" to clockText(call?.createdAt),"내 응답" to clockText(call?.respondedAt),"기록" to if(closed)"오탐" else "대응 계속"))
+ FlatCard(listOf("충격 감지" to clockText(call?.createdAt),"내 응답" to clockText(call?.respondedAt),"기록" to when{pending->"전송 대기";closed->"오탐";else->"대응 계속"}))
  SLButton("작업으로 돌아가기",onDone)
 }
 
@@ -154,6 +156,7 @@ private val WarnInk=Color(0xFF5E3A00)
  if(SituationRecorder.active){SLPill("영상 녹화 중 · 소리 없음",danger=true);GhostButton("녹화 끄기",{SituationRecorder.stop()})}
  if(SafetyAlarm.beaconOn)GhostButton("사이렌·손전등 끄기",{SafetyAlarm.stop()})
  ScreenHead("동료를 부르고 있어요","안전 동료와 반장님께 알렸어요. 움직일 수 있으면 119를 누르세요.")
+ if(c.responsePending)SmallNote(if(c.workerResponse=="okay")"연결되지 않아 '괜찮아요'를 아직 보내지 못했어요. 연결되면 바로 보내요." else "연결되지 않아 도움 요청을 아직 보내지 못했어요. 연결되면 바로 보내요. 급하면 119를 누르세요.",amber=true)
  FlatBox{
   if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 동시 통보","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("같은 구역 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
   else if(c.recipients.isEmpty())StepRow("호출 대상을 확인하고 있어요"){SLPill("대기",neutral=true)}

@@ -44,7 +44,9 @@ data class WorkerCall(
  val serverStatus:String="",val observation:String?=null,val photoId:String?=null,val recipients:List<CallRecipient> = emptyList(),
  val detailLoaded:Boolean=true,val latitude:Double?=null,val longitude:Double?=null,val accuracy:Double?=null,val workerResponse:String?=null,val createdAt:Long=0,val respondedAt:Long?=null,val acceptedAt:Long?=null,val dialTimes:List<Long> = emptyList(),val observationNotice:String?=null,val peakG:Double?=null,val dropMeters:Double?=null,
  /** 충격 앞뒤 센서로 본 v1 판정(시스템 추정). 이 폰에서만 계산하고 아직 서버로 보내지 않는다. */
- val assessment:String?=null
+ val assessment:String?=null,
+ /** 본인 응답을 이 폰에만 저장했고 아직 서버에 보내지 못했다(U6). */
+ val responsePending:Boolean=false
 ) {
  fun isSubject(uid:String)=subject==uid
  fun remainingSeconds(now:Long)=((deadline-now+999)/1000).coerceAtLeast(0)
@@ -83,7 +85,8 @@ data class WorkerState(
  val workOccupation get()=todayShift?.occupation?.ifBlank { "미입력" } ?: job
  val checkCount get()=checks.count{it.isNotBlank()}
  val activeCalls get()=calls.filter{it.status!="closed"}
- val selfCall get()=activeCalls.firstOrNull{it.isSubject(uid)&&it.stage=="self"}
+ // 이미 답한 호출은 본인 확인 화면을 다시 열지 않는다. 연결이 끊겨 이 폰에만 저장한 응답도 답한 것이다(U6).
+ val selfCall get()=activeCalls.firstOrNull{it.isSubject(uid)&&it.stage=="self"&&it.workerResponse==null}
  val monthWork get()=work.filter{it.day.startsWith(todayKey().take(7))}
  val monthWage get()=monthWork.sumOf{it.wage}
  fun attend(now:Long=System.currentTimeMillis()):WorkerState {require(todayShift==null){"오늘의 출근 기록이 이미 있습니다."};return copy(checks=listOf("","",""),peerEvidence=emptyList(),peerStatus="pending",peerChecked=false,prompts=emptyList(),highRiskTask=null,highRiskStartedAt=null,work=listOf(WorkEntry("work-$now",todayKey(),now,wage=wage,wageKnown=wageKnown,site=site,zone=zone,occupation=job))+work)}

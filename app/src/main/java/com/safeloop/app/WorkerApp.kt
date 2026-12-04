@@ -59,7 +59,7 @@ import androidx.compose.ui.window.DialogProperties
  // 15초 안에 응답하지 못했거나 도움을 요청하면 3-3 화면을 바로 띄운다.
  val ownCall=state.calls.firstOrNull{it.isSubject(state.uid)&&it.stage=="peer"&&it.status!="closed"}?.id
  val appContext=LocalContext.current
- LaunchedEffect(ownCall){if(ownCall!=null){open("call:$ownCall");if(state.calls.any{it.id==ownCall&&controller.now-it.deadline<60_000})SafetyAlarm.beacon(appContext,voice=if(SituationRecorder.active)SafetySpeech.RECORDING else SafetySpeech.CALLING)}else{if(SafetyAlarm.beaconOn)SafetyAlarm.stop();if(SituationRecorder.active)SituationRecorder.stop()}}
+ LaunchedEffect(ownCall){if(ownCall!=null){open("call:$ownCall");if(state.calls.any{it.id==ownCall&&it.workerResponse!="okay"&&controller.now-it.deadline<60_000})SafetyAlarm.beacon(appContext,voice=if(SituationRecorder.active)SafetySpeech.RECORDING else SafetySpeech.CALLING)}else{if(SafetyAlarm.beaconOn)SafetyAlarm.stop();if(SituationRecorder.active)SituationRecorder.stop()}}
  val onboarding=controller.onboarding
  if(onboarding!=null){WorkerOnboarding(onboarding,controller,actions);return}
  BackHandler(enabled=page!=WorkerPage.TODAY&&sheet==null){navigate(WorkerPage.TODAY)}

@@ -61,7 +61,8 @@ class Repository(context: Context) {
         context.stopService(Intent(context, SafetyService::class.java))
         WorkManager.getInstance(context).cancelAllWorkByTag(queueTag)
         prefs.edit().remove("nestSiteId").remove("localCallId").remove("localAlert").remove("ackAlert")
-            .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt").remove("highRiskTask").putBoolean("monitoring", false).commit()
+            .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt").remove("highRiskTask")
+            .remove(PendingInput.DEVICE).remove(PendingInput.ANSWER).putBoolean("monitoring", false).commit()
         for (folder in listOf("nest-media", "verification")) java.io.File(context.cacheDir, folder).deleteRecursively()
         // 지금 하는 작업 말하기 녹음은 이 계정·현장의 것이므로 로그아웃·계정 만료 때 함께 지운다.
         runCatching { TaskVoiceVault(context).wipe() }
@@ -193,11 +194,17 @@ class CommandWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val repo = Repository(applicationContext)
         val expected = OfflineIdentity(inputData.getString("uid"), inputData.getString("session"), inputData.getString("site"))
-        if (!expected.matches(repo.identity)) return Result.failure()
         val method = inputData.getString("method") ?: return Result.failure()
         val path = inputData.getString("path") ?: return Result.failure()
+        val body = try { jsonMap(JSONObject(inputData.getString("body") ?: "{}")) } catch (_: org.json.JSONException) { return Result.failure() }
+        val result = if (expected.matches(repo.identity)) send(repo, expected, method, path, body) else Result.failure()
+        // 보냈거나 더 보낼 수 없으면 이 폰에만 보이던 대기 입력을 지운다. 그 뒤로는 서버 값이 기준이다.
+        if (result !is Result.Retry) PendingInput.settle(applicationContext, path, body)
+        return result
+    }
+
+    private suspend fun send(repo: Repository, expected: OfflineIdentity, method: String, path: String, body: Map<String, Any?>): Result {
         return try {
-            val body = jsonMap(JSONObject(inputData.getString("body") ?: "{}"))
             try {
                 repo.queuedRequest(expected, method, path, body)
             } catch(error: ApiException) {

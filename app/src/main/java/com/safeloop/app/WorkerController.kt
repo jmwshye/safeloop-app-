@@ -168,7 +168,18 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun setCarried(enabled:Boolean)=action {
   if(!enabled){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
   if(state.preview){update(state.copy(carried=enabled,deviceState=if(enabled)"carried" else "not_carried"));event("기기 휴대 상태",if(enabled)"휴대 중" else "미휴대")}
-  else{repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to if(enabled)"carried" else "not_carried","observedAt" to Instant.now().toString()));changed()}
+  else{
+   val id=shiftId();val reading=if(enabled)"carried" else "not_carried";val observedAt=Instant.now().toString();val body=mapOf("state" to reading,"observedAt" to observedAt)
+   try{repository.request("PUT","/attendances/$id/device-status",body)}catch(e:java.io.IOException){
+    if(enabled||(e is ApiException&&!e.retryable))throw e
+    // 감시는 이미 껐다. 서버와 화면이 "휴대 중"으로 남지 않게 이 폰에 먼저 반영하고, 연결되면 보낸다(U5).
+    repository.queueRequest("PUT","/attendances/$id/device-status",body)
+    monitoringPrefs.edit().putString(PendingInput.DEVICE,pendingDevice(id,reading,observedAt)).putString("deviceState",reading).apply()
+    state=state.copy(carried=false,deviceState=reading);feedback="연결되지 않아 미휴대를 이 폰에만 반영했어요. 연결되면 서버에 보내요."
+    return@action
+   }
+   monitoringPrefs.edit().remove(PendingInput.DEVICE).apply();changed()
+  }
  }
  fun setMonitoring(enabled:Boolean)=action {
   require(!enabled||state.currentShift!=null){"먼저 출근을 기록해 주세요."};require(!enabled||state.carried){"휴대폰을 몸에 휴대한 뒤 시작해 주세요."}
@@ -235,6 +246,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun simulateIncoming(){if(!state.preview)return;val call=WorkerCall(UUID.randomUUID().toString(),subject="preview-buddy",subjectName=state.buddyName,zone=state.buddyZone,stage="peer",createdAt=now);update(state.copy(calls=listOf(call)+state.calls));openCallId=call.id}
  fun respond(callId:String,response:String,localPhoto:String?=null)=runIncidentAction(callId) {
   val call=state.calls.firstOrNull{it.id==callId}?:error("요청 정보를 다시 불러와 주세요.")
+  var queued=false
   if(state.preview){val next=when{
    response=="safe"->{require(call.isSubject(state.uid));if((call.stage=="self"&&now<call.deadline)||call.acceptedBy==null)call.copy(status="closed",resolution="worker_confirmed_okay",respondedAt=now)else call.copy(workerResponse="okay",respondedAt=now)}
    response=="help"->call.copy(stage="peer")
@@ -247,12 +259,16 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    else->error("지원하지 않는 응답입니다.")
   };update(state.copy(calls=state.calls.map{if(it.id==callId)next else it}));event(responseLabel(response),call.subjectName)}
   else{val path="/incidents/$callId";val result=when{
-   response=="safe"||response=="help"->{val key="$callId:$response";val body=mapOf("requestId" to requestId(key),"response" to if(response=="safe")"okay" else "help_needed")
-    val r=try{repository.request("PUT","$path/worker-response",body)}catch(e:java.io.IOException){
+   response=="safe"||response=="help"->{val key="$callId:$response";val answer=if(response=="safe")"okay" else "help_needed";val id=requestId(key);val body=mapOf("requestId" to id,"response" to answer)
+    try{repository.request("PUT","$path/worker-response",body).also{requestIds.remove(key);if(monitoringPrefs.getString(PendingInput.ANSWER,null)?.startsWith("$callId|")==true)monitoringPrefs.edit().remove(PendingInput.ANSWER).apply()}}catch(e:java.io.IOException){
      if(e is ApiException&&!e.retryable)throw e
-     feedback="연결되지 않아 응답을 전달하지 못했어요. 다시 시도하거나 119에 직접 연락해 주세요."
-     return@runIncidentAction
-    };requestIds.remove(key);r}
+     // 응답을 버리지 않는다. 같은 requestId로 연결되면 보내고, 그 사이 화면은 이 폰의 응답을 보인다(U6).
+     val at=System.currentTimeMillis()
+     repository.queueRequest("PUT","$path/worker-response",body)
+     monitoringPrefs.edit().putString(PendingInput.ANSWER,pendingAnswer(callId,answer,id,at)).apply()
+     state=state.copy(calls=state.calls.map{if(it.id==callId)it.answeredOffline(answer,at) else it})
+     queued=true;null
+    }}
    response=="accepted"->repository.request("PUT","$path/accept",emptyMap())
    response=="arrived"->repository.request("PUT","$path/arrival",emptyMap())
    response=="declined"->repository.request("PUT","$path/decline",emptyMap())
@@ -260,11 +276,16 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    response.startsWith("observe:")->repository.request("PUT","$path/observation",mapOf("condition" to response.substringAfter(':')))
    response.startsWith("finish:")->{val body=mutableMapOf<String,Any?>("reason" to response.substringAfter(':'));if(localPhoto!=null)body["photoId"]=upload(localPhoto,"incident_scene");repository.request("PUT","$path/resolution",body)}
    else->error("지원하지 않는 응답입니다.")
-  };rememberCall(result.obj("incident"));viewModelScope.launch{changed()}}
+  };if(result!=null){rememberCall(result.obj("incident"));viewModelScope.launch{changed()}}}
   answeredSensorAlert(callId,response,state.preview,monitoringPrefs.getString("localAlert",null),monitoringPrefs.getString("localCallId",null))?.let{val edit=monitoringPrefs.edit().putString("ackAlert",it);if(response=="safe")edit.putLong("safeAnswerAt",System.currentTimeMillis());edit.apply();app.getSystemService(NotificationManager::class.java).cancel(103)}
   if(response=="safe")requestedRoute="ack:$callId"
   if(response=="help")requestedRoute="call:$callId"
-  app.getSystemService(NotificationManager::class.java).cancel(callId.hashCode());feedback="응답을 저장했어요."
+  app.getSystemService(NotificationManager::class.java).cancel(callId.hashCode())
+  feedback=when{
+   !queued->"응답을 저장했어요."
+   response=="safe"->"연결되지 않아 이 폰에 저장했어요. 연결되면 바로 보내요."
+   else->"연결되지 않아 도움 요청을 이 폰에 저장했어요. 연결되면 바로 보내요. 급하면 119를 누르세요."
+  }
  }
  private suspend fun upload(path:String,purpose:String):String{val key="$purpose:$path";photoCache[key]?.let{return it};val bitmap=withContext(Dispatchers.IO){BitmapFactory.decodeFile(path)}?:error("촬영 사진을 읽을 수 없어요.");return try{repository.upload(bitmap,purpose).also{id->photoCache[key]=id;uploadOriginal(path,id)}}finally{bitmap.recycle()}}
  // 원본 저장이 실패해도 얼굴을 가린 사진은 이미 기록에 들어갔으므로 흐름을 막지 않는다.
@@ -434,11 +455,13 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   })?.takeIf{it.isNotBlank()} ?: siteId
   val timeline=pages("/sites/$recordSite/timeline?scope=self&day=$selectedDay&limit=100","events","nextBefore","before",timelinePages)
   val revision=incidentRevision
-  val active=repository.get("/incidents/active?siteId=$siteId").rows("incidents").map(::mapCall)
+  val active=withPendingAnswer(repository.get("/incidents/active?siteId=$siteId").rows("incidents").map(::mapCall),monitoringPrefs.getString(PendingInput.ANSWER,null))
   val reports=pages("/sites/$siteId/reports/incidents?month=$selectedMonth&limit=100","incidents","nextOffset","offset",incidentPages)
   val prefs=repository.get("/me/notification-preferences")
   val corrections=repository.get("/sites/$recordSite/corrections").rows("corrections")
   if(version!=generation||state.preview||repository.siteId!=siteId||selectedMonth!=recordsMonth||selectedDay!=timelineDay)return@withLock
+  // 연결되면 보낼 미휴대가 남아 있으면 서버의 앞선 "휴대 중"보다 이 폰의 값을 보인다(U5).
+  val deviceState=pendingDeviceState(monitoringPrefs.getString(PendingInput.DEVICE,null),today.nullText("id"))?:context.obj("device").text("state").ifBlank{"unverified"}
   val buddy=context.obj("buddy");val checks=today.obj("safetyCheck");val pairs=context.rows("peerChecks").map{PeerEvidence(it.text("checkerUserId"),it.text("attendanceId"),it.text("outcome"),parseTime(it["checkedAt"])?:0,it.nullText("photoId"),photoCache[it.nullText("photoId")])}
   val peerStatus=peerVerificationStatus(today.text("id"),uid,buddy.nullText("userId"),buddy.nullText("attendanceId"),site.text("foremanId"),pairs)
   val reportRows=reports.rows("incidents")
@@ -455,7 +478,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   state=state.copy(name=signedInUser.name.ifBlank{state.name},siteId=siteId,site=site.text("name"),code=site.text("code"),job=site.text("occupation"),zone=site.text("zone"),wage=site.number("expectedWage")?.toInt()?:0,wageKnown=site["expectedWage"]!=null,
    work=(currentWork+work+state.work.filter{!it.day.startsWith(recordsMonth)}).distinctBy{it.id}.sortedByDescending{it.start},checks=listOf("fallHazard","floorAndGuardrail","protectiveEquipment").map{answerLabel(checks[it])},
    locationStatus=today.text("locationStatus").ifBlank{"unverified"},liveAttendanceId=today.nullText("id"),buddyId=buddy.nullText("userId"),buddyAttendanceId=buddy.nullText("attendanceId"),buddyName=buddy.text("name").ifBlank{"배정 대기"},buddyZone=buddy.nullText("zone")?:"구역 미확인",buddyState=buddy.obj("device").text("state").let{when(it){"carried"->"휴대 중";"not_carried"->"미휴대";else->"연결 미확인"}},
-   carried=context.obj("device").text("state")=="carried",deviceState=context.obj("device").text("state").ifBlank{"unverified"},peerChecked=peerStatus in listOf("photo_confirmed","statement_only"),peerStatus=peerStatus,peerEvidence=pairs,highRiskTask=today.nullText("highRiskTask"),highRiskStartedAt=parseTime(today["highRiskStartedAt"]),
+   carried=deviceState=="carried",deviceState=deviceState,peerChecked=peerStatus in listOf("photo_confirmed","statement_only"),peerStatus=peerStatus,peerEvidence=pairs,highRiskTask=today.nullText("highRiskTask"),highRiskStartedAt=parseTime(today["highRiskStartedAt"]),
    prompts=context.rows("prompts").map{WorkPrompt(it.text("id"),it.text("kind"),parseTime(it["dueAt"])?:0,it.text("state"),it.nullText("response"))},
    risks=risks.rows("risks").map(::mapRisk),selectedRisk=if(openRiskId==detailId)detail?.let(::mapRisk) else state.selectedRisk,riskCounts=mapOf("open" to (risks.obj("counts").number("open")?.toInt()?:0),"resolved" to (risks.obj("counts").number("awaiting_recheck")?.toInt()?:0),"verified" to (risks.obj("counts").number("resolved")?.toInt()?:0)),nextRisks=risks.number("nextOffset")?.toInt(),events=timeline.rows("events").map(::mapEvent),nextTimeline=timeline.number("nextBefore")?.toInt(),calls=allCalls,reportCallIds=summaryCalls.map{it.id}.toSet(),nextIncidents=reports.number("nextOffset")?.toInt(),
    emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{"${when(it.text("status")){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · ${it.text("note")}"+(it.nullText("reviewNote")?.let{review->"\n검토 의견 · $review"}?:"")},connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
