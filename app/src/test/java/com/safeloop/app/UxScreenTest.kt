@@ -1,0 +1,48 @@
+package com.safeloop.app
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h1500dp-xhdpi")
+class UxScreenTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun emergencyAlertAsksBeforeTurningOff() {
+        var emergency by mutableStateOf(true)
+        val changes = mutableListOf<Pair<Boolean, Boolean>>()
+        rule.setContent {
+            WorkerTheme { Column { NotificationSwitches(emergency, site = true, busy = false) { e, s -> changes += e to s; emergency = e } } }
+        }
+        // 스위치를 끄려 해도 바로 끄지 않고 묻는다(U17).
+        rule.onAllNodes(isToggleable())[0].performClick()
+        assertTrue(changes.isEmpty())
+        rule.onNodeWithText("긴급 안전 확인을 끌까요?").assertExists()
+        rule.onNodeWithText("켜 두기").performClick()
+        assertTrue(changes.isEmpty())
+        rule.onNodeWithText("긴급 안전 확인을 끌까요?").assertDoesNotExist()
+        // 확인하면 끄고, 꺼져 있는 동안 계속 알린다.
+        rule.onAllNodes(isToggleable())[0].performClick()
+        rule.onNodeWithText("알림 끄기").performClick()
+        assertEquals(listOf(false to true), changes)
+        rule.onNodeWithText("긴급 안전 확인이 꺼져 있어요. 동료 호출을 휴대폰 알림으로 받지 못해요.").assertExists()
+        // 다시 켤 때는 묻지 않는다.
+        rule.onAllNodes(isToggleable())[0].performClick()
+        assertEquals(true to true, changes.last())
+    }
+}

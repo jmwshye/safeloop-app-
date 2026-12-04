@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -119,6 +120,20 @@ private val WarnInk=Color(0xFF5E3A00)
  if(prompt.state=="pending"){SLButton("괜찮아요",{onAnswer("okay")},enabled=!busy,color=Ok,large=true);SLButton("도움이 필요해요",{onAnswer("help_needed")},enabled=!busy,color=Danger)}
  else SmallNote("응답이 없어서 안전 미확인으로 남았어요.",amber=true)
  NoteText("답하지 않으면 사고가 아니라 '안전 미확인'으로 기록돼요.",center=true)
+}
+
+// 6-1 알림 설정. 긴급 안전 확인은 끄기 전에 한 번 더 묻고, 꺼져 있으면 계속 알린다(U17).
+@Composable fun NotificationSwitches(emergency:Boolean,site:Boolean,busy:Boolean,onChange:(Boolean,Boolean)->Unit){
+ var confirmOff by rememberSaveable{mutableStateOf(false)}
+ Row(verticalAlignment=Alignment.CenterVertically){Text("긴급 안전 확인",Modifier.weight(1f),color=Ink);Switch(emergency&&!confirmOff,{on->if(on){confirmOff=false;if(!emergency)onChange(true,site)}else confirmOff=true},enabled=!busy)}
+ if(confirmOff)SLCard(color=PaleAmber){
+  Text("긴급 안전 확인을 끌까요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
+  Text("끄면 동료가 응답하지 않을 때 오는 호출을 휴대폰 알림으로 받지 못해요. 내 움직임 감시와 119 전화는 그대로예요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)
+  SLButton("알림 끄기",{confirmOff=false;onChange(false,site)},enabled=!busy,color=Danger)
+  SLButton("켜 두기",{confirmOff=false},secondary=true)
+ }
+ else if(!emergency)SmallNote("긴급 안전 확인이 꺼져 있어요. 동료 호출을 휴대폰 알림으로 받지 못해요.",amber=true)
+ Row(verticalAlignment=Alignment.CenterVertically){Text("현장 점검·조치 알림",Modifier.weight(1f),color=Ink);Switch(site,{onChange(emergency,it)},enabled=!busy)}
 }
 
 // 3-2 응답 완료
