@@ -115,6 +115,11 @@ class UxFixTest {
         assertEquals(RecordingPlan.OFF, recordingPlan(enabled = false, cameraGranted = false))
     }
 
+    @Test fun traceListShowsKoreanTime() {
+        // 에뮬레이터 기본 시간대(UTC)가 아니라 한국 시각(U31).
+        assertEquals("12/03 23:01:05", TraceStore.clock(java.time.Instant.parse("2026-12-03T14:01:05Z").toEpochMilli()))
+    }
+
     @Test fun previewPdfWrapsAndSaysItDoesNotDecide() {
         // 글자 하나를 폭 1로 재면 10글자 폭에서 줄을 나눈다. 글자를 버리지 않는다(U21).
         val line = "시스템 기록 · 12:00 감지 또는 체험 호출 생성 · 시스템이 추정 · 최대 3.4G"

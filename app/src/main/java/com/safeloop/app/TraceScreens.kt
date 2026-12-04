@@ -73,7 +73,7 @@ import kotlinx.coroutines.withContext
     var position by remember(entry.name, entry.position) { mutableStateOf(entry.position) }
     fun save() { val s = situation; val p = position; if (s != null && p != null && (s != entry.situation || p != entry.position)) onLabel(s, p) }
     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val time = entry.name.removePrefix("trace-").removeSuffix(".csv").let { "${it.substring(4, 6)}/${it.substring(6, 8)} ${it.substring(9, 11)}:${it.substring(11, 13)}:${it.substring(13, 15)}" }
+        val time = TraceStore.clock(entry.savedAt)
         Text("$time · ${if (entry.detectedLive) "감지됨" else "감지 안 됨"}${entry.kind?.let { " · ${it.label}" }.orEmpty()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TraceSituation.entries.forEach { s -> FilterChip(situation == s, { situation = s; save() }, { Text(s.label, fontSize = 13.sp) }) }
