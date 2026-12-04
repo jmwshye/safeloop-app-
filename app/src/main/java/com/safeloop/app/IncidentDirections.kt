@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +55,7 @@ fun IncidentDirections(
     var granted by remember { mutableStateOf(hasLocation(context)) }
     var first by remember(call.id) { mutableStateOf<Location?>(null) }
     var failed by remember(call.id) { mutableStateOf(false) }
+    var soundEnabled by rememberSaveable(call.id) { mutableStateOf(true) }
     // 처음 한 번은 앱의 위치 요청(권한 안내 포함)으로 읽고, 그 뒤로는 화면이 보이는 동안 2초마다 다시 읽는다.
     LaunchedEffect(call.id) { locate { first = it; failed = it == null; granted = hasLocation(context) } }
     val live by rememberLiveLocation(granted)
@@ -101,6 +103,10 @@ fun IncidentDirections(
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("추정 직선거리", fontSize = 14.sp, color = Muted)
         Text(Direction.distanceText(meters), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+    }
+    GhostButton(if (soundEnabled) "거리 안내음 끄기" else "거리 안내음 켜기", { soundEnabled = !soundEnabled })
+    if (soundEnabled && granted) {
+        IncidentProximityCue(call.id, Direction.proximityVolume(meters, checkNotNull(accuracy)), here.elapsedRealtimeNanos)
     }
     if (!Direction.directionReliable(meters, accuracy)) return
 

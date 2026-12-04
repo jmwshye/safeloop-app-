@@ -44,6 +44,15 @@ object Direction {
         meters.isFinite() && meters > 0f && accuracyMeters != null &&
             accuracyMeters in 0f..MAX_DISTANCE_ACCURACY_M
 
+    /** 위치 오차 범위 안으로 들어오면 안내음을 더 키우지 않는다. */
+    internal fun proximityVolume(meters: Float, accuracyMeters: Float): Float {
+        val nearMeters = 5f
+        val farMeters = 75f
+        val effectiveMeters = maxOf(meters, accuracyMeters).coerceIn(nearMeters, farMeters)
+        val proximity = (farMeters - effectiveMeters) / (farMeters - nearMeters)
+        return 0.12f + proximity * (0.75f - 0.12f)
+    }
+
     fun directionReliable(meters: Float, accuracyMeters: Float?): Boolean =
         accuracyMeters != null && distanceReliable(meters, accuracyMeters) &&
             accuracyMeters <= MAX_DIRECTION_ACCURACY_M &&
