@@ -173,7 +173,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(!enabled){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
   if(state.preview){update(state.copy(carried=enabled,deviceState=if(enabled)"carried" else "not_carried"));event("기기 휴대 상태",if(enabled)"휴대 중" else "미휴대")}
   else{
-   val id=shiftId();val reading=if(enabled)"carried" else "not_carried";val observedAt=Instant.now().toString();val body=mapOf("state" to reading,"observedAt" to observedAt)
+   val id=shiftId();val reading=if(enabled)"carried" else "not_carried";val observedAt=serverInstantNow();val body=mapOf("state" to reading,"observedAt" to observedAt)
    try{repository.request("PUT","/attendances/$id/device-status",body)}catch(e:java.io.IOException){
     if(enabled||(e is ApiException&&!e.retryable))throw e
     // 감시는 이미 껐다. 서버와 화면이 "휴대 중"으로 남지 않게 이 폰에 먼저 반영하고, 연결되면 보낸다(U5).
@@ -188,7 +188,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun setMonitoring(enabled:Boolean)=action {
   require(!enabled||state.currentShift!=null){"먼저 출근을 기록해 주세요."};require(!enabled||state.carried){"휴대폰을 몸에 휴대한 뒤 시작해 주세요."}
   monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState",state.deviceState).apply()
-  if(!state.preview&&enabled)repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to "carried","observedAt" to Instant.now().toString()))
+  if(!state.preview&&enabled)repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to "carried","observedAt" to serverInstantNow()))
   if(enabled)ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))else app.stopService(Intent(app,SafetyService::class.java))
   update(state.copy(monitoring=enabled));feedback=if(enabled)"감시 중에는 휴대폰을 몸에 휴대해 주세요." else "움직임 감시를 종료했어요."
  }

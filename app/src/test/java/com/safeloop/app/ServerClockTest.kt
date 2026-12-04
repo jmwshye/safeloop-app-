@@ -33,4 +33,13 @@ class ServerClockTest {
         assertEquals("응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요.", selfCheckNote(0, preview = false, connected = false))
         assertEquals("응답 시간이 지났어요. 체험이라 실제로 알리지 않아요.", selfCheckNote(0, preview = true, connected = true))
     }
+
+    @Test fun deviceReadingsAreSentInServerTimeSoAFastPhoneIsNotRejected() {
+        // 폰이 서버보다 90초 빠르면 폰 시각 그대로는 서버가 미래 값(10초 초과)이라 거절한다.
+        val phoneNow = System.currentTimeMillis()
+        ServerClock.record(serverDateMs = phoneNow - 90_000L, receivedAtMs = phoneNow)
+        val sent = java.time.Instant.parse(serverInstantNow()).toEpochMilli()
+        val serverNow = phoneNow - 89_500L
+        assertTrue(sent - serverNow in -1_000L..10_000L)
+    }
 }

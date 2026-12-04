@@ -162,7 +162,7 @@ class MainActivity:ComponentActivity(){
   val callback=responderLocation
   responderLocation=null
   if(purpose==null)return
-  val fix=location?.let{mapOf("latitude" to it.latitude,"longitude" to it.longitude,"accuracyMeters" to it.accuracy.toDouble(),"capturedAt" to java.time.Instant.ofEpochMilli(it.time).toString())}
+  val fix=location?.let{mapOf("latitude" to it.latitude,"longitude" to it.longitude,"accuracyMeters" to it.accuracy.toDouble(),"capturedAt" to java.time.Instant.ofEpochMilli(ServerClock.toServer(it.time)).toString())}
   when(purpose) {
    LocationPurpose.CHECK_IN -> controller.checkIn(fix)
    LocationPurpose.CHECK_ONLY -> controller.verifyLocation(fix)

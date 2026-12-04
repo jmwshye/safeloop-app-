@@ -29,3 +29,9 @@ object ServerClock {
 
     internal fun reset() { offsetMs = 0L }
 }
+
+/**
+ * 서버가 폰 시각을 엄격히 보는 값(기기 휴대 상태 observedAt: 10초 넘게 미래면 409 DEVICE_READING_STALE)에 쓴다.
+ * 폰 시계가 서버보다 빨라도 거절되지 않게 서버 기준으로 바꿔 보낸다.
+ */
+fun serverInstantNow(): String = java.time.Instant.ofEpochMilli(ServerClock.toServer(System.currentTimeMillis())).toString()

@@ -115,7 +115,7 @@ class SafetyService : Service(), SensorEventListener {
                 val id = attendance["id"] as String
                 val observed = prefs.getString("deviceState", null)
                 if (id == prefs.getString("attendanceId", null) && observed in setOf("carried", "not_carried")) {
-                    repo.request("PUT", "/attendances/$id/device-status", mapOf("state" to observed, "observedAt" to Instant.now().toString()))
+                    repo.request("PUT", "/attendances/$id/device-status", mapOf("state" to observed, "observedAt" to serverInstantNow()))
                 }
             } catch (error: ApiException) {
                 if (error.status == 401 || error.status == 403 || error.code == "SHIFT_NOT_ACTIVE") { stopSelf(); return }
