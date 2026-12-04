@@ -101,6 +101,13 @@ class UxFixTest {
         assertEquals("반려 · 메모\n검토 의견 · 원본과 같아요", correctionText("declined", "메모", "원본과 같아요"))
     }
 
+    @Test fun retryClearsOldErrorOnlyDuringSignUp() {
+        // 가입·로그인 화면은 오류를 계속 보이므로 다시 시도하면 지운다(U28).
+        assertNull(staleFeedback("현장 코드를 다시 확인해 주세요.", "code"))
+        // 본 화면은 스낵바가 지운다. 보이는 중인 안내를 끊지 않는다.
+        assertEquals("저장했어요", staleFeedback("저장했어요", null))
+    }
+
     @Test fun previewPdfWrapsAndSaysItDoesNotDecide() {
         // 글자 하나를 폭 1로 재면 10글자 폭에서 줄을 나눈다. 글자를 버리지 않는다(U21).
         val line = "시스템 기록 · 12:00 감지 또는 체험 호출 생성 · 시스템이 추정 · 최대 3.4G"

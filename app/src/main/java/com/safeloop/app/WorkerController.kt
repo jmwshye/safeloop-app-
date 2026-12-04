@@ -100,7 +100,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private fun update(next:WorkerState){state=next;if(next.preview)storage.save(next)}
  private fun event(title:String,detail:String,estimate:Boolean=false){check(state.preview);val entry=WorkerEvent(UUID.randomUUID().toString(),title,detail,estimate=estimate);update(state.copy(events=listOf(entry.copy(hash=eventHash(state.events.firstOrNull()?.hash.orEmpty(),entry)))+state.events))}
  var serverDown by mutableStateOf(false)
- private fun action(block:suspend()->Unit){if(busy)return;busy=true;viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);feedback=userMessage(e,"연결을 확인하고 다시 시도해 주세요.")}finally{busy=false}}}
+ // 가입·로그인 화면은 오류를 화면 위에 계속 보인다. 다시 시도하면 앞선 오류를 지운다(U28).
+ private fun action(block:suspend()->Unit){if(busy)return;busy=true;feedback=staleFeedback(feedback,onboarding);viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);feedback=userMessage(e,"연결을 확인하고 다시 시도해 주세요.")}finally{busy=false}}}
  private fun handleSessionError(e:Exception){if(e is ApiException&&e.status==401&&!repository.hasSession&&!state.preview){generation++;polling?.cancel();photoCache.clear();requestIds.clear();pendingSite=null;onboarding="login";loginNotice=SessionExpiry.notice(app)?:expiryNotice(false);app.stopService(Intent(app,SafetyService::class.java));state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}}
  val captureScope get()=if(state.preview)"preview" else "${repository.sessionId}:${repository.siteId}"
  val sessionVersion get()=generation
@@ -554,6 +555,8 @@ internal fun userMessage(e:Throwable,next:String):String{
   else->next
  }
 }
+/** 새 동작을 시작할 때 남길 안내. 가입·로그인 화면(onboarding)에서는 앞선 오류를 지운다. 본 화면은 스낵바가 알아서 지운다. */
+internal fun staleFeedback(current:String?,onboarding:String?)=if(onboarding!=null)null else current
 /** 정정 요청 한 건. 원본은 그대로 두고 요청과 검토 결과만 보인다. */
 internal fun correctionText(status:String,note:String,review:String?)="${when(status){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · $note"+(review?.let{"\n검토 의견 · $it"}?:"")
 /** 충격 감지 알림이 가리키는 서버 사건이 진행 중 목록에 없다: 끝났다. 아직 서버에 못 보낸 신호(사건 id 없음)는 끝난 것이 아니다. */
