@@ -458,6 +458,18 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{"${when(it.text("status")){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · ${it.text("note")}"+(it.nullText("reviewNote")?.let{review->"\n검토 의견 · $review"}?:"")},connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
   monitoringPrefs.edit().putString("attendanceId",state.currentShift?.id).putString("highRiskTask",state.highRiskTask).putString("deviceState",state.deviceState).apply()
   if(state.currentShift==null&&state.monitoring){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
+  alertNewCalls(siteId,uid)
+ }
+ /** 푸시가 오지 않아도 폴링으로 받은 새 호출을 울리고 3-4 화면을 연다(U3). 이미 알린 호출은 다시 울리지 않는다. */
+ private fun alertNewCalls(siteId:String,uid:String){
+  val incoming=callsToAlert(state.calls,uid)
+  PeerAlert.clearAnswered(app,incoming.map{it.id}.toSet())
+  incoming.forEach{call->
+   if(!PeerAlert.firstTime(app,call.id))return@forEach
+   repository.queueRequest("PUT","/incidents/${call.id}/receipt",mapOf("stage" to "received","occurredAt" to Instant.now().toString()))
+   PeerAlert.show(app,siteId,call.id,uid)
+   if(visibleCallId==null)openCallId=call.id
+  }
  }
  private fun mapWork(m:Map<String,Any?>)=WorkEntry(m.text("id"),m.text("workDate"),parseTime(m["checkedInAt"])?:0,parseTime(m["checkedOutAt"]),m.number("expectedWage")?.toInt()?:0,wageKnown=m["expectedWage"]!=null,zone=m.text("zone"),siteId=m.text("siteId"),occupation=m.text("occupation"))
  private fun mapRisk(m:Map<String,Any?>)=WorkerRisk(id=m.text("id"),title=m.text("title"),zone=m.text("zone"),note=m.text("note"),category=categoryLabel(m.text("category")),status=when(m.text("status")){"resolved"->"verified";"awaiting_recheck"->"resolved";else->"open"},photo=photoCache[m.nullText("beforePhotoId")],time=parseTime(m["createdAt"])?:0,anonymous=m["anonymous"]==true,beforePhotoId=m.nullText("beforePhotoId"),afterPhotoId=m.nullText("afterPhotoId"),afterPhoto=photoCache[m.nullText("afterPhotoId")],fixerName=m.nullText("fixerName"),verifierName=m.nullText("verifierName"),fixedAt=parseTime(m["fixedAt"]),verifiedAt=parseTime(m["verifiedAt"]),canRecheck=m["canRecheck"]==true)
