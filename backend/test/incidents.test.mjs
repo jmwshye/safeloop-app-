@@ -905,8 +905,10 @@ test(
         await service.dispatchPending();
         assert.deepEqual(
           sent
-            .filter(({ payload }) =>
-              payload.incidentId === caseId && payload.type === 'incident_alert',
+            .filter(
+              ({ payload }) =>
+                payload.incidentId === caseId &&
+                payload.type === 'incident_alert',
             )
             .map(({ payload }) => payload.recipientId),
           [zone.id],
