@@ -502,7 +502,13 @@ export class IncidentService {
           eq(incidentPushes.incidentId, c.id),
           inArray(incidentPushes.userId, eligible),
           eq(incidentPushes.type, 'alert'),
-          inArray(incidentPushes.status, ['unavailable', 'failed', 'sent']),
+          // 보낼 때 대응할 수 없어 취소된 알림도 지금 대응할 수 있으면 다시 보낸다.
+          inArray(incidentPushes.status, [
+            'unavailable',
+            'failed',
+            'sent',
+            'cancelled',
+          ]),
         ),
       );
     return {

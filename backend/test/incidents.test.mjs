@@ -1084,5 +1084,40 @@ test(
         assert.equal((await ok(worker, path(''))).incident.status, 'closed');
       },
     );
+    await t.test(
+      '다시 요청은 보낼 때 대응할 수 없어 취소됐던 알림도 다시 보냄',
+      async () => {
+        caseId = (
+          await start({
+            siteId,
+            requestId: randomUUID(),
+            source: 'manual_help',
+          })
+        ).id;
+        // 오늘 짝이 거절하면 부를 사람이 없어 응답 없음. 반장 초대는 남아 있다.
+        await ok(zone, path('/decline'), 'PUT', {});
+        assert.equal(
+          (await ok(worker, path(''))).incident.status,
+          'unanswered',
+        );
+        const managerAlert = async () =>
+          (
+            await db.query(
+              "select status from incident_pushes where incident_id=$1 and user_id=$2 and type='alert'",
+              [caseId, manager.id],
+            )
+          ).rows[0].status;
+        await db.query(
+          "update incident_pushes set status='cancelled' where incident_id=$1 and user_id=$2 and type='alert'",
+          [caseId, manager.id],
+        );
+        assert.equal(
+          (await ok(worker, path('/retry'), 'PUT', {})).incident.status,
+          'calling',
+        );
+        assert.equal(await managerAlert(), 'queued');
+        await confirmAtSite(manager);
+      },
+    );
   },
 );
