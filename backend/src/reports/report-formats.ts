@@ -71,6 +71,10 @@ export function workPeriod(q: { from?: string; to?: string; month?: string }) {
 export function displayTime(value: Date | string | null | undefined) {
   return value ? kstDateTime.format(new Date(value)) : null;
 }
+// 최대 충격은 앱과 같이 소수 한 자리로 보인다. JSON은 받은 값 그대로 둔다.
+export function displayG(value: number | null) {
+  return value === null ? null : value.toFixed(1);
+}
 type Cell = string | number | null;
 export type ReportSection = {
   title: string;

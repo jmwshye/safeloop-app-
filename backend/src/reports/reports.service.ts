@@ -25,6 +25,7 @@ import { requireSiteForeman, requireSiteMember } from '../sites/site-access.js';
 import { peerHistory, peerSummary } from '../records/peer-summary.js';
 import {
   disclaimer,
+  displayG,
   displayTime,
   displayValue,
   type ReportFile,
@@ -998,7 +999,7 @@ export class ReportsService {
               zone,
               displayTime(createdAt),
               displayValue(source),
-              peakG,
+              displayG(peakG),
               displayValue(workerResponse),
               displayTime(workerRespondedAt),
               displayTime(escalatedAt),

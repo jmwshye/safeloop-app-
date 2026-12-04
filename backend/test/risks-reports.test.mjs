@@ -466,7 +466,7 @@ test(
         ]);
         await db.query(
           `INSERT INTO incidents(id,worker_id,site_id,attendance_id,foreman_id,zone,source,status,created_at,closed_at,peak_g,photo_id,location)
-       VALUES($1,$2,$3,$4,$5,'2층','abnormal_movement','closed',now(),now(),3.4,$6,'{"latitude":37.99,"longitude":127.99,"accuracyMeters":20}')`,
+       VALUES($1,$2,$3,$4,$5,'2층','abnormal_movement','closed',now(),now(),3.4567,$6,'{"latitude":37.99,"longitude":127.99,"accuracyMeters":20}')`,
           [id, worker.id, siteId, shift, manager.id, photoId],
         );
         await database.db.transaction((tx) =>
@@ -493,7 +493,13 @@ test(
         const response = await call('GET', route, worker);
         assert.equal(response.status, 200);
         const content = await response.json();
-        assert.equal(content.incident.peakG, 3.4);
+        assert.equal(content.incident.peakG, 3.4567);
+        // 파일은 최대 충격을 소수 한 자리로. JSON은 받은 값 그대로
+        const incidentCsv = await (
+          await call('GET', route + '?format=csv', worker)
+        ).text();
+        assert.ok(incidentCsv.includes('"3.5"'));
+        assert.ok(!incidentCsv.includes('3.4567'));
         assert.equal(content.incident.scenePhotoId, photoId);
         assert.ok(
           content.events.some(
