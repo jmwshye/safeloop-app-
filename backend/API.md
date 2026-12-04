@@ -279,7 +279,7 @@
 | 선택 필드 | 보낼 값 |
 | --- | --- |
 | `location` | 사건 당시 `latitude`, `longitude`, `accuracyMeters`. 출근용 `capturedAt`은 제외 |
-| `detectedAt` · `attendanceId` | 충격을 감지한 원래 시각(ISO 8601)과 당시 출근 ID. 오프라인 재시도 시 같은 값 사용 |
+| `detectedAt` · `attendanceId` | 충격을 감지한 원래 시각(ISO 8601)과 당시 출근 ID. 오프라인 재시도 시 같은 값 사용. 폰 시계 차이로 서버 시각보다 늦으면 서버 시각, 출근보다 이르면 출근 시각으로 맞추고 원래 값은 기록 `details.deviceTime`에 남김. 수신 `occurredAt`(호출 요청 시각 기준)·전화 화면 `openedAt`(사건 시작 시각 기준)도 같음 |
 | `peakG` | 최대 가속도(g) |
 | `sensorWindow` | 충격 전후 15초의 `offsetMs`·`accelerationG` 표본, 최대 300개 |
 

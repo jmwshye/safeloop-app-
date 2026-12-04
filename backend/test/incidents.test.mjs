@@ -1163,5 +1163,37 @@ test(
         );
       },
     );
+    await t.test(
+      '폰 시계가 서버와 조금 달라도 충격·수신을 버리지 않고 서버 기준 시각으로 기록, 기기 시각은 따로 남김',
+      async () => {
+        const ahead = new Date(clock + 5000).toISOString();
+        const call = await start({ ...startBody(), detectedAt: ahead });
+        caseId = call.id;
+        assert.equal(call.status, 'awaiting_worker');
+        assert.equal(call.createdAt, new Date(clock).toISOString());
+        const [signal] = (
+          await db.query(
+            "select details from audit_events where entity_id=$1 and type='incident.signal_detected'",
+            [caseId],
+          )
+        ).rows;
+        assert.equal(signal.details.detectedAt, new Date(clock).toISOString());
+        assert.equal(signal.details.deviceTime, ahead);
+        // 폰이 조금 느려 호출 요청보다 이른 수신 시각을 보내도 요청 시각으로 기록한다.
+        clock += 15000;
+        await service.processDue();
+        await ok(zone, path('/receipt'), 'PUT', {
+          stage: 'received',
+          occurredAt: new Date(clock - 2000).toISOString(),
+        });
+        assert.equal(
+          (await ok(worker, path(''))).incident.recipients.find(
+            (r) => r.userId === zone.id,
+          ).receivedAt,
+          new Date(clock).toISOString(),
+        );
+        await confirmAtSite(zone);
+      },
+    );
   },
 );

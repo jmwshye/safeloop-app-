@@ -48,11 +48,19 @@ const selfWait = 15_000;
 const responderWait = 30_000;
 const verificationWait = 120_000;
 // Keep server evidence time distinct from when the phone observed an event.
+// 폰 시계가 서버와 조금 달라도 기기 기록을 버리지 않는다. 서버 시각보다 늦은 값은 지금으로,
+// 기준(출근·호출 요청·사건 시작)보다 이른 값은 기준 시각으로 맞춘다.
 function eventTime(value: string | undefined, now: Date, since?: Date) {
   const time = value ? new Date(value) : now;
-  if (time > now || (since && time < since))
-    throw new IncidentError('INVALID_EVENT_TIME');
+  if (time > now) return now;
+  if (since && time < since) return since;
   return time;
+}
+// 맞춘 시각이 기기 값과 다르면 기기 값을 기록에 함께 남긴다.
+function deviceTime(value: string | undefined, time: Date) {
+  return value && new Date(value).getTime() !== time.getTime()
+    ? { deviceTime: value }
+    : {};
 }
 
 @Injectable()
@@ -735,6 +743,7 @@ export class IncidentService {
         {
           ...(input.peakG === undefined ? {} : { peakG: input.peakG }),
           ...(input.detectedAt ? { detectedAt: detected.toISOString() } : {}),
+          ...deviceTime(input.detectedAt, detected),
         },
       );
       c = manual
@@ -785,6 +794,7 @@ export class IncidentService {
         {
           ...(input.peakG === undefined ? {} : { peakG: input.peakG }),
           ...(input.detectedAt ? { detectedAt: detected.toISOString() } : {}),
+          ...deviceTime(input.detectedAt, detected),
         },
       );
       c = manual
@@ -1025,6 +1035,7 @@ export class IncidentService {
         await this.log(tx, c, stage, stage === 'received' ? null : userId, {
           recipientId: userId,
           occurredAt: at.toISOString(),
+          ...deviceTime(occurredAt, at),
         });
       }
       return c;
@@ -1190,6 +1201,7 @@ export class IncidentService {
       if (!inserted.length) throw new IncidentError('REQUEST_ID_CONFLICT');
       await this.log(tx, c, 'dialer_opened', userId, {
         openedAt: opened.toISOString(),
+        ...deviceTime(openedAt, opened),
       });
       return c;
     });
@@ -1218,7 +1230,10 @@ export class IncidentService {
           subjectId: userId,
           entityId: entry.id,
           type: 'incident.dialer_opened',
-          details: { openedAt: entry.openedAt.toISOString() },
+          details: {
+            openedAt: entry.openedAt.toISOString(),
+            ...deviceTime(openedAt, entry.openedAt),
+          },
           source: 'human',
         });
         return { id: entry.id, openedAt: entry.openedAt };
