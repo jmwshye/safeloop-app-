@@ -305,7 +305,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  val shift=s.currentShift
  ScreenHead("오늘도\n수고했어요")
  if(shift!=null)SLCard(color=BrandSoft){
-  Text("${clockText(shift.start)} ~ ${clockText(now)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
+  Text("${if(s.staleShift(now))dayClockText(shift.start) else clockText(shift.start)} ~ ${clockText(now)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("예상 일당",fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
   Text("실제 지급액과 다를 수 있어요.",fontSize=14.sp,color=Muted)

@@ -38,19 +38,21 @@ data class WorkerActions(
  when{
   s.todayShift==null->TodayBeforeWork(s,onSheet,onLocation)
   s.currentShift==null->TodayAfterWork(s,onSheet)
+  s.staleShift(now())->TodayStaleShift(s,now)
   showsTasks(s,skippedTasks)->TodayTasks(s,{route->{onSheet(route)}},onSkip)
   else->TodayWorking(s,now,onSheet,onMonitoring,highRiskCheck)
  }
- if(!pinned)TodayAction(s,skippedTasks,onSheet,onPage)
+ if(!pinned)TodayAction(s,skippedTasks,onSheet,onPage,now())
 }
 
 private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.checkCount==3&&s.peerChecked)&&!skipped&&!s.monitoring
 
 // 오늘 탭의 주 버튼 하나. 글자를 크게 써도 스크롤 없이 보이도록 하단 탭 위에 고정한다.
-@Composable fun TodayAction(s:WorkerState,skipped:Boolean,onSheet:(String)->Unit,onPage:(WorkerPage)->Unit){
+@Composable fun TodayAction(s:WorkerState,skipped:Boolean,onSheet:(String)->Unit,onPage:(WorkerPage)->Unit,now:Long=System.currentTimeMillis()){
  val action: Pair<String,()->Unit> = when{
   s.todayShift==null->"출근하기" to {onSheet("attendance")}
   s.currentShift==null->"오늘의 기록 보기" to {onPage(WorkerPage.RECORDS)}
+  s.staleShift(now)->"퇴근하기" to {onSheet("checkout")}
   showsTasks(s,skipped)->if(s.checkCount==3)"동료 찍기" to {onSheet("peer")} else "3가지 확인하기" to {onSheet("checklist")}
   else->return
  }
@@ -121,6 +123,18 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
  else if(!s.monitoring)SLCard(color=PaleAmber){Text("고위험 작업 중이지만 움직임 감시가 꺼져 있어요.",fontSize=15.sp,color=Amber);SLButton("고위험 작업 끝내기",{onSheet("high-risk")},secondary=true)}
  SLCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("움직임 감시",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Switch(s.monitoring,onMonitoring,colors=SwitchDefaults.colors(checkedTrackColor=Brand))};HorizontalDivider(color=Line);Row(Modifier.fillMaxWidth().clickable{onSheet("carried")}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("기기 휴대 상태",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);SLPill(when(s.deviceState){"carried"->"휴대 중";"not_carried"->"미휴대";else->"확인 안 됨"},amber=!s.carried)}}
  SLButton("퇴근하기",{onSheet("checkout")},secondary=true,icon="logout")
+}
+
+// 퇴근 기록 필요(와이어프레임 7장). 출근 24시간이 지나면 서버가 이 근무를 동료 호출에서 뺀다.
+// 지금 일하는 중이면 퇴근한 뒤 다시 출근해야 다시 호출 대상이 된다. 주 버튼은 TodayAction의 퇴근하기.
+@Composable private fun TodayStaleShift(s:WorkerState,now:()->Long){
+ SLCard(color=PaleAmber){
+  SLPill("퇴근 확인 필요",amber=true)
+  Text("퇴근 기록이\n필요해요",fontSize=26.sp,lineHeight=34.sp,fontWeight=FontWeight.Bold,color=Ink)
+  Text("출근한 지 24시간이 지나 동료 호출에서 빠졌어요. 지금 일하는 중이면 퇴근한 뒤 다시 출근해 주세요.",fontSize=15.sp,lineHeight=23.sp,color=Ink)
+  DetailRow("출근 시각",dayClockText(s.currentShift?.start))
+ }
+ WorkSummary(s,null,now)
 }
 
 // 퇴근 후

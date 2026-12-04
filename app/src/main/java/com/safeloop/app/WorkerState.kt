@@ -25,6 +25,9 @@ fun locationLabel(status:String)=when(status){"inside"->"현장 안";"outside"->
 fun todayKey(): String = LocalDate.now(koreaZone).toString()
 fun moneyText(value: Int): String = String.format(Locale.KOREA,"%,d",value)
 fun clockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("HH:mm").withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
+fun dayClockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("M월 d일 HH:mm",Locale.KOREA).withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
+// 서버(PR #41)는 퇴근을 누르지 않은 채 출근 24시간이 지난 근무를 동료 호출·대응 대상에서 뺀다(backend/API.md `calling`).
+const val STALE_SHIFT_MS=24*60*60_000L
 fun dateLabel(): String = LocalDate.now(koreaZone).format(DateTimeFormatter.ofPattern("M월 d일 EEEE",Locale.KOREA))
 fun highRiskLabel(task:String?)=when(task){"scaffold"->"비계 위 작업";"ladder"->"사다리 작업";"opening"->"개구부 근처 작업";"aerial_lift"->"고소작업대 작업";else->task.orEmpty()}
 fun responseLabel(response:String)=when{response=="safe"->"본인 응답 · 괜찮아요";response=="help"->"본인 응답 · 도움 요청";response=="accepted"->"동료 수락";response=="arrived"->"현장 도착";response=="declined"->"참여 어려움";response=="retry"->"다시 호출";response.startsWith("observe:")->"직접 확인한 상태 기록";response.startsWith("finish:")->"대응 마무리";else->response}
@@ -86,6 +89,8 @@ data class WorkerState(
  val todayShift get()=if(preview)work.firstOrNull{!it.sample&&(it.end==null||it.day==todayKey())}
   else work.firstOrNull{it.id==liveAttendanceId&&it.siteId==siteId}
  val currentShift get()=todayShift?.takeIf{it.end==null}
+ // 체험은 서버 호출이 없어 보지 않는다. 출근 시각은 서버 시각이라 폰 시계를 서버 기준으로 바꿔 잰다.
+ fun staleShift(now:Long)=!preview&&currentShift?.let{ServerClock.toServer(now)-it.start>=STALE_SHIFT_MS}==true
  val workZone get()=todayShift?.zone?.ifBlank { "미입력" } ?: zone
  val workOccupation get()=todayShift?.occupation?.ifBlank { "미입력" } ?: job
  val checkCount get()=checks.count{it.isNotBlank()}
