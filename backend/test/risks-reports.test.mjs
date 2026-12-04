@@ -445,6 +445,10 @@ test(
         assert.ok(!text.includes('전날'));
         assert.ok(text.includes(original));
         assert.ok(text.includes('근무 시각 확인 요청'));
+        // 파일의 사건 칸은 코드 대신 앱 타임라인과 같은 이름
+        for (const label of ['출근', '동료 확인', '작업 중 상태 응답'])
+          assert.ok(text.includes('"' + label + '"'), label);
+        assert.doesNotMatch(text, /"(attendance|peer|work)\.[a-z_]+"/);
         const response = await call('GET', route + 'pdf', worker);
         assert.equal(response.status, 200);
         assert.match(response.headers.get('content-type'), /application\/pdf/);
@@ -494,12 +498,17 @@ test(
         assert.equal(response.status, 200);
         const content = await response.json();
         assert.equal(content.incident.peakG, 3.4567);
-        // 파일은 최대 충격을 소수 한 자리로. JSON은 받은 값 그대로
+        // 파일은 최대 충격을 소수 한 자리로, 사건을 이름으로. JSON은 그대로
         const incidentCsv = await (
           await call('GET', route + '?format=csv', worker)
         ).text();
         assert.ok(incidentCsv.includes('"3.5"'));
         assert.ok(!incidentCsv.includes('3.4567'));
+        assert.ok(incidentCsv.includes('"이상 움직임 감지"'));
+        assert.ok(!incidentCsv.includes('incident.signal_detected'));
+        assert.ok(
+          content.events.some((e) => e.type === 'incident.signal_detected'),
+        );
         assert.equal(content.incident.scenePhotoId, photoId);
         assert.ok(
           content.events.some(

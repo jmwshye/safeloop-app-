@@ -25,6 +25,7 @@ import { requireSiteForeman, requireSiteMember } from '../sites/site-access.js';
 import { peerHistory, peerSummary } from '../records/peer-summary.js';
 import {
   disclaimer,
+  displayEvent,
   displayG,
   displayTime,
   displayValue,
@@ -381,7 +382,7 @@ function evidenceSections({ events, corrections }: Evidence): ReportSection[] {
       rows: events.map((e) => [
         e.id,
         e.entityId,
-        e.type,
+        displayEvent(e.type),
         e.source === 'human' ? '사람이 확인' : '시스템 기록·추정',
         displayTime(e.serverReceivedAt),
         e.correctsId,
@@ -964,7 +965,7 @@ export class ReportsService {
           columns: ['원본 사건 ID', '사건', '서버 수신 시각(KST)', '사진 ID'],
           rows: ppe.data.subsequentChecks.map((c) => [
             c.eventId,
-            c.type,
+            displayEvent(c.type),
             displayTime(c.serverReceivedAt),
             c.photoId,
           ]),
