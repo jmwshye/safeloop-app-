@@ -154,5 +154,12 @@ class UxFixTest {
         assertEquals("본인 응답 없음", reportEventTitle("incident.worker_unanswered", report))
         // 수락 시각을 보내지 않는 응답이면 판단하지 않고 원래 제목을 쓴다.
         assertEquals("대응 완료", reportEventTitle("incident.closed", report - "acceptedAt"))
+        // 기록 내보내기의 사건 목록(서버 요약)도 종료 사유·대응자로 구분한다.
+        val row = mapOf<String, Any?>("id" to "c", "workerName" to "가짜 작업자", "status" to "closed", "createdAt" to "2026-12-04T15:56:07Z",
+            "closedAt" to "2026-12-04T15:57:02Z", "resolution" to "no_help_needed", "responderId" to null)
+        assertEquals("반장 확인 종료", callStatus(reportSummaryCall(row, "worker", worker = true), "worker"))
+        assertEquals("안전 확인 완료", callStatus(reportSummaryCall(row + ("responderId" to "buddy"), "worker", worker = true), "worker"))
+        // 종료 사유를 보내지 않는 서버면 예전처럼 안전 확인 완료로 둔다.
+        assertEquals("안전 확인 완료", callStatus(reportSummaryCall(row - "resolution" - "responderId", "worker", worker = true), "worker"))
     }
 }

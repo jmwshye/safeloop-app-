@@ -490,7 +490,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   val buddy=context.obj("buddy");val checks=today.obj("safetyCheck");val pairs=context.rows("peerChecks").map{PeerEvidence(it.text("checkerUserId"),it.text("attendanceId"),it.text("outcome"),parseTime(it["checkedAt"])?:0,it.nullText("photoId"),photoCache[it.nullText("photoId")])}
   val peerStatus=peerVerificationStatus(today.text("id"),uid,buddy.nullText("userId"),buddy.nullText("attendanceId"),site.text("foremanId"),pairs)
   val reportRows=reports.rows("incidents")
-  val summaryCalls=reportRows.map{row->WorkerCall(id=row.text("id"),subject=if(site.text("role")=="worker")uid else "",detailLoaded=false,subjectName=row.text("workerName"),zone=row.text("zone"),stage="peer",status=if(row["closedAt"]!=null)"closed" else "pending",serverStatus=row.text("status"),createdAt=parseTime(row["createdAt"])?:0)}
+  val summaryCalls=reportRows.map{reportSummaryCall(it,uid,site.text("role")=="worker")}
   val selected=visibleCallId
   val openDetail=selected?.takeUnless{id->active.any{it.id==id}}?.let{id->
    state.calls.firstOrNull{it.id==id&&it.status=="closed"&&it.detailLoaded}
@@ -535,6 +535,12 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
 }
 @Suppress("UNCHECKED_CAST") private fun Map<String,Any?>.obj(key:String)=(this[key] as? Map<String,Any?>)?:emptyMap()
 @Suppress("UNCHECKED_CAST") private fun Map<String,Any?>.rows(key:String)=(this[key] as? List<*>)?.mapNotNull{it as? Map<String,Any?>}?:emptyList()
+/** 사고 보고서 목록 한 줄을 사건 요약으로 바꾼다. 닫힌 사건은 종료 사유·대응자로 반장 확인 종료를 구분한다(서버 PR #41). 값이 없으면 예전처럼 안전 확인 완료로 본다. */
+internal fun reportSummaryCall(row:Map<String,Any?>,uid:String,worker:Boolean):WorkerCall{
+ val closed=row["closedAt"]!=null
+ return WorkerCall(id=row.text("id"),subject=if(worker)uid else "",detailLoaded=false,subjectName=row.text("workerName"),zone=row.text("zone"),stage="peer",status=if(closed)"closed" else "pending",serverStatus=row.text("status"),createdAt=parseTime(row["createdAt"])?:0,
+  acceptedBy=row.nullText("responderId").takeIf{closed},resolution=row.nullText("resolution"))
+}
 private fun Map<String,Any?>.text(key:String)=this[key]?.toString().orEmpty()
 private fun Map<String,Any?>.nullText(key:String)=this[key]?.toString()?.takeIf{it.isNotBlank()}
 private fun Map<String,Any?>.number(key:String)=this[key] as? Number
