@@ -164,6 +164,16 @@ export class IncidentService {
       .limit(1);
     return Boolean(shift);
   }
+  // 작업 맥락의 buddy.callable. 지금 사건이 나면 이 사람에게 호출이 가는지를
+  // 실제 호출과 같은 기준(현장 반장이거나, 퇴근하지 않았고 출근 24시간 안의 근무)으로 본다.
+  callable(siteId: string, userId: string, now: Date) {
+    const c = { siteId } as Call;
+    return this.database.db.transaction(
+      async (tx) =>
+        (await this.foreman(tx, c, userId)) ||
+        (await this.onShift(tx, c, userId, now)),
+    );
+  }
   private async canView(tx: Tx, c: Call, userId: string) {
     if (c.workerId === userId || (await this.foreman(tx, c, userId))) return;
     const [member] = await tx

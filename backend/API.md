@@ -222,7 +222,7 @@
 
 | 응답 필드 | 의미 |
 | --- | --- |
-| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID, `zone`은 근무 구역(미확인 시 `null`) |
+| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID, `zone`은 근무 구역(미확인 시 `null`), `callable`은 지금 사건이 나면 이 동료에게 호출이 가는지. 현장 반장이거나, 이 현장에서 퇴근하지 않았고 출근 24시간이 지나지 않은 근무가 있으면 `true`(출근 전·퇴근·24시간 지난 근무는 `false`) |
 | `device` | 내 기기 휴대 상태 |
 | `peerChecks[]` | `checkerUserId`가 `attendanceId`의 작업자를 확인한 기록. 결과는 `outcome`, 사진은 `photoId`, 시각은 `checkedAt` |
 | `prompts[]` | 응답할 안전 확인 알림. `id`, `kind`, `state`, 시작 `dueAt`, 만료 `expiresAt` |

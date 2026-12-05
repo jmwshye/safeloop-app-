@@ -109,6 +109,7 @@ export class WorkflowService {
       zone: string | null;
       highRiskTask: string | null;
       device: ReturnType<typeof deviceStatus> | null;
+      callable: boolean;
     } = null;
     if (shift.siteId && shift.buddyUserId) {
       const [row] = await db
@@ -141,6 +142,12 @@ export class WorkflowService {
             active && !ended && row.attendanceId
               ? deviceStatus(deviceRow, now)
               : null,
+          // 출근 전·퇴근·출근 24시간이 지난 근무면 지정 동료로 부르지 않는다(반장은 늘 부름).
+          callable: await this.incidents.callable(
+            shift.siteId,
+            row.userId,
+            now,
+          ),
         };
       }
     }
