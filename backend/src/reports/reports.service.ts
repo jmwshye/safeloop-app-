@@ -717,6 +717,9 @@ export class ReportsService {
         status: calls.status,
         createdAt: calls.createdAt,
         closedAt: calls.closedAt,
+        // 목록에서도 반장이 수락자 없이 닫은 사건을 대응 완료와 구분할 수 있게 한다.
+        resolution: calls.resolution,
+        responderId: calls.responderId,
       })
       .from(calls)
       .innerJoin(users, eq(users.id, calls.workerId))

@@ -479,6 +479,15 @@ test(
           })
         ).incident;
         assert.equal(done.status, 'closed');
+        const handled = (
+          await ok(
+            worker,
+            '/sites/' + siteId + '/reports/incidents?month=2026-10',
+          )
+        ).incidents.find((row) => row.id === caseId);
+        assert.equal(handled.resolution, 'onsite_action_completed');
+        assert.equal(handled.responderId, done.responderId);
+        assert.ok(handled.responderId);
         assert.equal(done.photoId, null);
         assert.equal(done.location, null);
         assert.equal(
@@ -680,6 +689,14 @@ test(
         );
         assert.equal(record.source, 'human');
         assert.equal(record.details.withoutResponder, true);
+        const listed = (
+          await ok(
+            worker,
+            '/sites/' + siteId + '/reports/incidents?month=2026-10',
+          )
+        ).incidents.find((row) => row.id === closed.id);
+        assert.equal(listed.resolution, 'no_help_needed');
+        assert.equal(listed.responderId, null);
         assert.equal(
           (await ok(worker, '/incidents/active?siteId=' + siteId)).incidents
             .length,

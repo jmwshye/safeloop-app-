@@ -586,6 +586,7 @@
 
 - **요청** `month`, `offset`, `limit` 선택. 기본 30건, 최대 100건.
 - **응답** `period`, `incidents[]`, `nextOffset`. 종료된 사건 포함. 당사자는 본인 사건, 반장은 현장 전체 사건.
+- **항목** `id`, `workerName`, `zone`, `source`, `status`, `createdAt`, `closedAt`, `resolution`(종료 사유, 열린 사건은 `null`), `responderId`(지금 수락한 대응자, 없으면 `null`). 반장이 수락자 없이 닫은 사건은 `resolution`이 있고 `responderId`가 `null`.
 
 **개별 사고 보고서** · `GET /sites/{siteId}/reports/incidents/{id}`
 
