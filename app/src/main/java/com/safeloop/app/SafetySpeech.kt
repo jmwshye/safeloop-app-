@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,6 +23,11 @@ object SafetySpeech {
     private var ready = false
     private var pending: String? = null
     private var volume = 1f
+    /** 지금 읽는 안내가 끝나면(또는 읽을 수 없으면) 부를 일. 알람음은 안내가 끝나야 울린다. */
+    private var onDone: (() -> Unit)? = null
+    /** 지금 읽는 안내의 번호. 앞 안내가 늦게 끝났다고 알려 와도 새 안내의 알람음을 앞당기지 않게 한다. */
+    @Volatile private var current: String? = null
+    private var count = 0
     /** 한국어 음성을 쓸 수 없는 폰이면 true. 이때는 진동과 소리로만 알린다. */
     var unavailable by mutableStateOf(false)
         private set
@@ -44,26 +50,48 @@ object SafetySpeech {
                 if (ready) {
                     voice?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    voice?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) { if (utteranceId == current) finish() }
+                        @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) { if (utteranceId == current) finish() }
+                    })
                     pending?.let(::speak)
-                }
+                } else finish()
                 pending = null
             }
         }.getOrNull()
         if (engine == null) unavailable = true
     }
 
-    /** 말을 듣는 동안에는 마이크에 덜 들어가도록 volume을 낮춘다. */
-    fun say(context: Context, text: String, volume: Float = 1f) {
-        if (!enabled(context)) return
+    /**
+     * 말을 듣는 동안에는 마이크에 덜 들어가도록 volume을 낮춘다.
+     * onDone은 안내가 끝났거나, 음성을 끄거나 한국어 음성이 없어 읽지 못할 때 바로 부른다(U11).
+     */
+    fun say(context: Context, text: String, volume: Float = 1f, onDone: (() -> Unit)? = null) {
+        this.onDone = onDone
+        if (!enabled(context)) { finish(); return }
         this.volume = volume
         prepare(context)
-        if (ready) speak(text) else pending = text
+        when {
+            unavailable -> finish()
+            ready -> speak(text)
+            else -> pending = text
+        }
     }
 
-    private fun speak(text: String) { runCatching { engine?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }, "safety") } }
+    private fun speak(text: String) {
+        val id = "safety-${++count}"
+        current = id
+        val queued = runCatching { engine?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }, id) }.getOrNull()
+        if (queued != TextToSpeech.SUCCESS) finish()
+    }
+
+    private fun finish() { val done = onDone; onDone = null; done?.invoke() }
 
     fun stop() {
         pending = null
+        onDone = null
+        current = null
         runCatching { engine?.stop() }
     }
 }

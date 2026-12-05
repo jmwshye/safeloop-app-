@@ -66,6 +66,17 @@ class NestHttpTest {
         assertFalse(saved.matches(OfflineIdentity(null, null, "site-1")))
         assertFalse(OfflineIdentity(null, null, "site-1").matches(OfflineIdentity(null, null, "site-1")))
     }
+    @Test fun serverDateHeaderMeasuresHowFarThePhoneClockIsOff() {
+        val ahead = System.currentTimeMillis() + 90_000
+        val date = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.Instant.ofEpochMilli(ahead).atZone(java.time.ZoneOffset.UTC))
+        try {
+            LocalHttpServer { TestResponse(200, "{}".toByteArray(), mapOf("Date" to date)) }.use { server ->
+                NestHttp(server.url, true).execute("GET", "/health", null)
+            }
+            // 헤더는 초 단위라 1초 안쪽 오차는 남는다.
+            assertTrue(ServerClock.offsetMs in 89_000L..91_000L)
+        } finally { ServerClock.reset() }
+    }
 }
 
 private data class TestRequest(val method: String, val path: String, val headers: Map<String, String>, val body: ByteArray)

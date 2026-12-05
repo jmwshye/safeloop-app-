@@ -114,7 +114,7 @@ fun SiteContent(model: SiteModel, guess: LocationGuess?, pose: () -> SitePose, f
     SLCard {
         Text("이 폰에만 저장돼요", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
         Text("· 현장 사진과 센서 값은 서버로 보내지 않아요. 관리자가 현장별로 켜고 내가 동의한 뒤에만 보내요\n· 얼굴은 찍는 즉시 가리고, 가리지 않은 원본은 남기지 않아요\n· ${SITE_SHOT_KEEP_DAYS}일이 지난 사진과 다른 계정·현장의 사진은 자동으로 지워요\n· 입체 모형을 만드는 외부 서비스에 보낼 때는 무엇을 보내는지 먼저 보여 드려요", fontSize = 14.sp, lineHeight = 22.sp, color = Ink)
-        if (preview) NoteText("체험 모드의 사진은 체험 기록 초기화와 별개로 남아요. 위에서 한 장씩 지울 수 있어요.")
+        if (preview) NoteText("체험 기록을 초기화하면 체험 모드의 사진도 함께 지워져요. 위에서 한 장씩 지울 수도 있어요.")
     }
 }
 
