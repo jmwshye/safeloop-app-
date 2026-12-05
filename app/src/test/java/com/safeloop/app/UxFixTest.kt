@@ -162,4 +162,13 @@ class UxFixTest {
         // 종료 사유를 보내지 않는 서버면 예전처럼 안전 확인 완료로 둔다.
         assertEquals("안전 확인 완료", callStatus(reportSummaryCall(row - "resolution" - "responderId", "worker", worker = true), "worker"))
     }
+
+    @Test fun buddyWhoWillNotBeCalledIsShownFirst() {
+        val state = WorkerState.preview().attend().copy(buddyName = "가짜 동료", buddyState = "휴대 중")
+        assertEquals("가짜 동료 · 휴대 중", buddySummary(state))
+        // 서버가 지금은 이 동료를 부르지 않는다고 하면 휴대·점검 상태보다 먼저 보인다.
+        assertEquals("가짜 동료 · 호출 안 됨", buddySummary(state.copy(buddyCallable = false)))
+        assertEquals("가짜 동료 · 호출 안 됨", buddySummary(state.copy(buddyCallable = false, peerChecked = true, peerStatus = "photo_confirmed")))
+        assertEquals("가짜 동료 · 사진 교차 확인", buddySummary(state.copy(peerChecked = true, peerStatus = "photo_confirmed")))
+    }
 }

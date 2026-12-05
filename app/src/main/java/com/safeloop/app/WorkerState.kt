@@ -64,7 +64,7 @@ data class WorkerCall(
 data class WorkerState(
  val preview:Boolean=true,val uid:String="preview-self",val name:String="김민수",val job:String="설비 작업자",
  val site:String="성수동 근린생활시설 신축",val code:String="SL2026",val zone:String="2층 · 설비 작업",val wage:Int=180000,
- val reportCallIds:Set<String> = emptySet(),val selectedRisk:WorkerRisk?=null,val buddyName:String="박철수",val buddyZone:String="2층 · 설비 작업",val buddyState:String="확인 대기",
+ val reportCallIds:Set<String> = emptySet(),val selectedRisk:WorkerRisk?=null,val buddyName:String="박철수",val buddyZone:String="2층 · 설비 작업",val buddyState:String="확인 대기",val buddyCallable:Boolean=true,
  val carried:Boolean=true,val monitoring:Boolean=false,val checks:List<String> = listOf("","",""),val peerChecked:Boolean=false,
  val work:List<WorkEntry> = emptyList(),val risks:List<WorkerRisk> = emptyList(),val events:List<WorkerEvent> = emptyList(),val calls:List<WorkerCall> = emptyList(),
  val deviceState:String="carried",val wageKnown:Boolean=true,val siteId:String="",val locationStatus:String="unverified",val buddyId:String?=null,val buddyAttendanceId:String?=null,val liveAttendanceId:String?=null,
