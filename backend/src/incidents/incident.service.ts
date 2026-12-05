@@ -47,12 +47,23 @@ type Push = typeof incidentPushes.$inferSelect;
 const selfWait = 15_000;
 const responderWait = 30_000;
 const verificationWait = 120_000;
+// 퇴근을 누르지 않은 근무는 출근 24시간 뒤부터 호출·대응 대상에서 뺀다.
+const shiftLimit = 24 * 60 * 60_000;
+const shiftStart = (now: Date) => new Date(now.getTime() - shiftLimit);
 // Keep server evidence time distinct from when the phone observed an event.
+// 폰 시계가 서버와 조금 달라도 기기 기록을 버리지 않는다. 서버 시각보다 늦은 값은 지금으로,
+// 기준(출근·호출 요청·사건 시작)보다 이른 값은 기준 시각으로 맞춘다.
 function eventTime(value: string | undefined, now: Date, since?: Date) {
   const time = value ? new Date(value) : now;
-  if (time > now || (since && time < since))
-    throw new IncidentError('INVALID_EVENT_TIME');
+  if (time > now) return now;
+  if (since && time < since) return since;
   return time;
+}
+// 맞춘 시각이 기기 값과 다르면 기기 값을 기록에 함께 남긴다.
+function deviceTime(value: string | undefined, time: Date) {
+  return value && new Date(value).getTime() !== time.getTime()
+    ? { deviceTime: value }
+    : {};
 }
 
 @Injectable()
@@ -145,12 +156,23 @@ export class IncidentService {
           eq(attendances.siteId, c.siteId),
           eq(attendances.userId, userId),
           lte(attendances.checkedInAt, now),
+          gt(attendances.checkedInAt, shiftStart(now)),
           isNull(attendances.checkedOutAt),
           excludeHighRisk ? isNull(attendances.highRiskTask) : undefined,
         ),
       )
       .limit(1);
     return Boolean(shift);
+  }
+  // 작업 맥락의 buddy.callable. 지금 사건이 나면 이 사람에게 호출이 가는지를
+  // 실제 호출과 같은 기준(현장 반장이거나, 퇴근하지 않았고 출근 24시간 안의 근무)으로 본다.
+  callable(siteId: string, userId: string, now: Date) {
+    const c = { siteId } as Call;
+    return this.database.db.transaction(
+      async (tx) =>
+        (await this.foreman(tx, c, userId)) ||
+        (await this.onShift(tx, c, userId, now)),
+    );
   }
   private async canView(tx: Tx, c: Call, userId: string) {
     if (c.workerId === userId || (await this.foreman(tx, c, userId))) return;
@@ -171,6 +193,39 @@ export class IncidentService {
         ),
       );
     if (!member) throw new IncidentError('INCIDENT_NOT_FOUND');
+  }
+  private async currentShift(
+    tx: Tx,
+    siteId: string,
+    userId: string,
+    now: Date,
+  ) {
+    const [shift] = await tx
+      .select()
+      .from(attendances)
+      .where(
+        and(
+          eq(attendances.siteId, siteId),
+          eq(attendances.userId, userId),
+          lte(attendances.checkedInAt, now),
+          isNull(attendances.checkedOutAt),
+        ),
+      )
+      .orderBy(desc(attendances.checkedInAt))
+      .limit(1);
+    return shift;
+  }
+  // 퇴근한 뒤 다시 출근해 근무가 바뀌었으면 사건의 근무·구역·안전 동료를 지금 근무로 바꾼다.
+  private shiftFields(
+    c: Call,
+    shift: typeof attendances.$inferSelect | undefined,
+  ): Partial<typeof incidents.$inferInsert> {
+    if (!shift || shift.id === c.attendanceId) return {};
+    return {
+      attendanceId: shift.id,
+      zone: shift.zone ?? c.zone,
+      buddyId: shift.buddyUserId,
+    };
   }
   private async contactEligible(tx: Tx, c: Call, userId: string, now: Date) {
     const [ownIncident] = await tx
@@ -259,6 +314,8 @@ export class IncidentService {
         managing);
     return {
       ...evidence,
+      // 응답 없음의 다음 찾기 시각은 서버 안의 주기라 응답 기한처럼 내보내지 않는다.
+      nextCallAt: c.status === 'unanswered' ? null : c.nextCallAt,
       worker,
       recipients,
       dialIntents,
@@ -333,6 +390,33 @@ export class IncidentService {
       escalatedAt: now,
       nextCallAt: new Date(now.getTime() + responderWait),
     });
+    // 응답 없음 뒤 새 충격·도움 요청으로 다시 시작하면 앞서 부른 사람도 다시 부른다.
+    // 앞선 거절은 타임라인(incident.declined)에 남아 있다. 처음 부를 때는 바뀌는 것이 없다.
+    const earlier = await tx
+      .update(incidentRecipients)
+      .set({ declinedAt: null, requestedAt: now })
+      .where(eq(incidentRecipients.incidentId, c.id))
+      .returning({ userId: incidentRecipients.userId });
+    if (earlier.length)
+      await tx
+        .update(incidentPushes)
+        .set({
+          status: 'queued',
+          attempts: 0,
+          requestedAt: now,
+          nextAttemptAt: now,
+        })
+        .where(
+          and(
+            eq(incidentPushes.incidentId, c.id),
+            eq(incidentPushes.type, 'alert'),
+            inArray(
+              incidentPushes.userId,
+              earlier.map((r) => r.userId),
+            ),
+            ne(incidentPushes.status, 'queued'),
+          ),
+        );
     if (
       c.buddyId &&
       c.buddyId !== c.foremanId &&
@@ -381,6 +465,7 @@ export class IncidentService {
           eq(attendances.zone, c.zone),
           isNull(attendances.highRiskTask),
           lte(attendances.checkedInAt, now),
+          gt(attendances.checkedInAt, shiftStart(now)),
           isNull(attendances.checkedOutAt),
           ne(attendances.userId, c.workerId),
           notExists(alreadyInvited),
@@ -392,7 +477,11 @@ export class IncidentService {
     if (!candidate) {
       if (c.status !== 'unanswered')
         await this.log(tx, c, 'no_responder', null);
-      return this.change(tx, c, { status: 'unanswered', nextCallAt: null });
+      // 응답 없음에서도 새로 대응할 수 있게 된 사람을 30초마다 다시 찾는다.
+      return this.change(tx, c, {
+        status: 'unanswered',
+        nextCallAt: new Date(now.getTime() + responderWait),
+      });
     }
     await this.invite(tx, c, candidate.userId, 'zone', now);
     await this.log(tx, c, 'zone_requested', null, {
@@ -402,6 +491,88 @@ export class IncidentService {
       status: 'calling',
       nextCallAt: new Date(now.getTime() + responderWait),
     });
+  }
+  // 응답 없음 사건을 바로 다시 부른다. 거절하지 않은 초대는 다시 알리고, 아직 부르지 않은 사람을 한 명 더 찾는다.
+  // 거절한 사람은 다시 부르지 않는다.
+  private async callAgain(tx: Tx, c: Call, now: Date) {
+    const invited = await tx
+      .select({ userId: incidentRecipients.userId })
+      .from(incidentRecipients)
+      .where(
+        and(
+          eq(incidentRecipients.incidentId, c.id),
+          isNull(incidentRecipients.declinedAt),
+        ),
+      );
+    const next = await this.nextCandidate(tx, c, now);
+    const eligible = [];
+    for (const r of invited) {
+      if (await this.contactEligible(tx, c, r.userId, now))
+        eligible.push(r.userId);
+    }
+    if (!eligible.length)
+      return { call: next, found: next.status !== 'unanswered' };
+    await tx
+      .update(incidentPushes)
+      .set({
+        status: 'queued',
+        attempts: 0,
+        requestedAt: now,
+        nextAttemptAt: now,
+      })
+      .where(
+        and(
+          eq(incidentPushes.incidentId, c.id),
+          inArray(incidentPushes.userId, eligible),
+          eq(incidentPushes.type, 'alert'),
+          // 보낼 때 대응할 수 없어 취소된 알림도 지금 대응할 수 있으면 다시 보낸다.
+          inArray(incidentPushes.status, [
+            'unavailable',
+            'failed',
+            'sent',
+            'cancelled',
+          ]),
+        ),
+      );
+    return {
+      call: await this.change(tx, next, {
+        status: 'calling',
+        nextCallAt: new Date(now.getTime() + responderWait),
+      }),
+      found: true,
+    };
+  }
+  // 호출·대응 중 새 도움 요청·충격이 오면 거절하지 않은 호출 대상에게 다시 알린다.
+  // 대응자가 정해졌으면 다른 동료 알림은 보낼 때 취소되므로 반장에게만 다시 알린다.
+  private async ringAgain(tx: Tx, c: Call, now: Date) {
+    const invited = await tx
+      .select({ userId: incidentRecipients.userId })
+      .from(incidentRecipients)
+      .where(
+        and(
+          eq(incidentRecipients.incidentId, c.id),
+          isNull(incidentRecipients.declinedAt),
+        ),
+      );
+    const targets = invited
+      .map((r) => r.userId)
+      .filter((id) => !c.responderId || id === c.foremanId);
+    if (!targets.length) return;
+    await tx
+      .update(incidentPushes)
+      .set({
+        status: 'queued',
+        attempts: 0,
+        requestedAt: now,
+        nextAttemptAt: now,
+      })
+      .where(
+        and(
+          eq(incidentPushes.incidentId, c.id),
+          eq(incidentPushes.type, 'alert'),
+          inArray(incidentPushes.userId, targets),
+        ),
+      );
   }
   private async advance(tx: Tx, c: Call, now: Date) {
     if (
@@ -471,6 +642,16 @@ export class IncidentService {
     }
     if (c.status === 'calling' && c.nextCallAt && c.nextCallAt <= now) {
       await this.log(tx, c, 'response_delayed', null);
+      return this.nextCandidate(tx, c, now);
+    }
+    if (c.status === 'unanswered' && c.nextCallAt && c.nextCallAt <= now) {
+      // 당사자가 괜찮다고 답했거나 퇴근했으면 더 찾지 않는다. 남은 사건은 반장이 확인하고 닫는다.
+      // 다시 도움을 요청하거나 새 충격이 오면 처음처럼 다시 부른다.
+      if (
+        c.workerResponse === 'okay' ||
+        !(await this.onShift(tx, c, c.workerId, now))
+      )
+        return this.change(tx, c, { nextCallAt: null });
       return this.nextCandidate(tx, c, now);
     }
     if (
@@ -568,20 +749,8 @@ export class IncidentService {
     if (c && c.siteId !== site.id)
       throw new IncidentError('INCIDENT_STATE_CONFLICT');
     const created = !c;
+    const shift = await this.currentShift(tx, site.id, userId, now);
     if (!c) {
-      const [shift] = await tx
-        .select()
-        .from(attendances)
-        .where(
-          and(
-            eq(attendances.siteId, site.id),
-            eq(attendances.userId, userId),
-            lte(attendances.checkedInAt, now),
-            isNull(attendances.checkedOutAt),
-          ),
-        )
-        .orderBy(desc(attendances.checkedInAt))
-        .limit(1);
       if (!shift && input.source === 'abnormal_movement')
         throw new IncidentError('SHIFT_REQUIRED');
       const manual = input.source === 'manual_help';
@@ -621,6 +790,7 @@ export class IncidentService {
         {
           ...(input.peakG === undefined ? {} : { peakG: input.peakG }),
           ...(input.detectedAt ? { detectedAt: detected.toISOString() } : {}),
+          ...deviceTime(input.detectedAt, detected),
         },
       );
       c = manual
@@ -636,6 +806,56 @@ export class IncidentService {
       });
       await this.log(tx, c, 'help_requested', userId);
       c = await this.startCalls(tx, c, now);
+    } else if (c.status !== 'awaiting_worker') {
+      // 응답 없음 사건에 온 새 도움 요청·충격은 새 상황으로 본다. 지금 근무·위치·더 큰 충격으로 바꾸고,
+      // 도움 요청은 바로, 충격은 15초 본인 확인 뒤 앞서 부른 사람까지 다시 부른다.
+      // 호출·대응 중에 온 것도 기록하고 위치·충격을 바꾼 뒤 부른 사람에게 다시 알린다.
+      const manual = input.source === 'manual_help';
+      const again = c.status === 'unanswered';
+      const detected = manual
+        ? now
+        : eventTime(input.detectedAt, now, shift?.checkedInAt);
+      const patch: Partial<typeof incidents.$inferInsert> = {
+        ...(again ? this.shiftFields(c, shift) : {}),
+        ...(manual
+          ? { workerResponse: 'help_needed', workerRespondedAt: now }
+          : again
+            ? {
+                status: 'awaiting_worker',
+                workerDueAt: new Date(detected.getTime() + selfWait),
+                workerResponse: null,
+                workerRespondedAt: null,
+                nextCallAt: null,
+              }
+            : // 괜찮다고 답한 뒤 새 충격이 오면 앞선 응답은 지운다.
+              c.workerResponse === 'okay'
+              ? { workerResponse: null, workerRespondedAt: null }
+              : {}),
+      };
+      if (input.location && now.getTime() - detected.getTime() <= 120_000)
+        patch.location = input.location;
+      if (
+        input.peakG !== undefined &&
+        (c.peakG === null || input.peakG > c.peakG)
+      )
+        patch.peakG = input.peakG;
+      if (Object.keys(patch).length) c = await this.change(tx, c, patch);
+      await this.log(
+        tx,
+        c,
+        manual ? 'help_requested' : 'signal_detected',
+        manual ? userId : null,
+        {
+          ...(input.peakG === undefined ? {} : { peakG: input.peakG }),
+          ...(input.detectedAt ? { detectedAt: detected.toISOString() } : {}),
+          ...deviceTime(input.detectedAt, detected),
+        },
+      );
+      if (!again) await this.ringAgain(tx, c, now);
+      else
+        c = manual
+          ? await this.startCalls(tx, c, now)
+          : await this.advance(tx, c, now);
     }
     const stored = await tx
       .insert(incidentRequests)
@@ -811,9 +1031,20 @@ export class IncidentService {
           throw new IncidentError('REQUEST_ID_CONFLICT');
         return c;
       }
-      if (c.workerResponse === response) return c;
+      // 응답 없음일 때 다시 누른 도움 요청은 같은 응답이어도 다시 부르고,
+      // 호출·대응 중이면 부른 사람에게 다시 알린다.
+      const askAgain = response === 'help_needed' && c.status === 'unanswered';
+      const ring =
+        response === 'help_needed' &&
+        ['calling', 'responding', 'arrived'].includes(c.status);
+      if (c.workerResponse === response && !askAgain && !ring) return c;
       if (c.closedAt) throw new IncidentError('INCIDENT_STATE_CONFLICT');
+      // POST /incidents의 도움 요청과 같이 새 상황으로 보고, 근무가 바뀌었으면 지금 근무로 바꾼다.
+      const shift = askAgain
+        ? await this.currentShift(tx, c.siteId, userId, now)
+        : undefined;
       let updated = await this.change(tx, c, {
+        ...this.shiftFields(c, shift),
         workerResponse: response,
         workerRespondedAt: now,
       });
@@ -823,6 +1054,8 @@ export class IncidentService {
         response === 'okay' ? 'worker_safe' : 'help_requested',
         userId,
       );
+      if (askAgain) return this.startCalls(tx, updated, now);
+      if (ring) await this.ringAgain(tx, updated, now);
       if (response === 'help_needed')
         return c.status === 'awaiting_worker'
           ? this.startCalls(tx, updated, now)
@@ -863,6 +1096,7 @@ export class IncidentService {
         await this.log(tx, c, stage, stage === 'received' ? null : userId, {
           recipientId: userId,
           occurredAt: at.toISOString(),
+          ...deviceTime(occurredAt, at),
         });
       }
       return c;
@@ -1028,6 +1262,7 @@ export class IncidentService {
       if (!inserted.length) throw new IncidentError('REQUEST_ID_CONFLICT');
       await this.log(tx, c, 'dialer_opened', userId, {
         openedAt: opened.toISOString(),
+        ...deviceTime(openedAt, opened),
       });
       return c;
     });
@@ -1056,7 +1291,10 @@ export class IncidentService {
           subjectId: userId,
           entityId: entry.id,
           type: 'incident.dialer_opened',
-          details: { openedAt: entry.openedAt.toISOString() },
+          details: {
+            openedAt: entry.openedAt.toISOString(),
+            ...deviceTime(openedAt, entry.openedAt),
+          },
           source: 'human',
         });
         return { id: entry.id, openedAt: entry.openedAt };
@@ -1078,7 +1316,10 @@ export class IncidentService {
   }
   close(userId: string, id: string, input: ResolutionInput) {
     return this.action(userId, id, async (tx, c, now) => {
-      if (c.responderId !== userId)
+      const responder = c.responderId === userId;
+      // 수락자 없이 멈춘 사건은 현장 반장이 직접 확인한 결과로 닫는다.
+      const manager = !responder && (await this.foreman(tx, c, userId));
+      if (!responder && !manager)
         throw new IncidentError('INCIDENT_ACTION_FORBIDDEN');
       if (
         c.closedAt &&
@@ -1086,6 +1327,25 @@ export class IncidentService {
         c.photoId === (input.photoId ?? null)
       )
         return c;
+      if (manager) {
+        // 도착 기록이 없어 현장 사진을 확인할 기준이 없다.
+        if (c.status !== 'unanswered' || input.photoId)
+          throw new IncidentError('INCIDENT_STATE_CONFLICT');
+        const updated = await this.change(tx, c, {
+          status: 'closed',
+          resolution: input.reason,
+          closedAt: now,
+          nextCallAt: null,
+        });
+        await this.log(tx, c, 'closed', userId, {
+          reason: input.reason,
+          photoId: null,
+          withoutResponder: true,
+        });
+        await this.cancelQueuedAlerts(tx, c);
+        await this.updateContacts(tx, c, userId, 'closed', now);
+        return updated;
+      }
       if (c.status !== 'arrived' || !c.arrivedAt || !c.observedAt)
         throw new IncidentError('INCIDENT_STATE_CONFLICT');
       if (input.photoId)
@@ -1120,47 +1380,11 @@ export class IncidentService {
       if (c.status === 'calling') return c;
       if (c.status !== 'unanswered')
         throw new IncidentError('INCIDENT_STATE_CONFLICT');
-      const available = await tx
-        .select()
-        .from(incidentRecipients)
-        .where(
-          and(
-            eq(incidentRecipients.incidentId, id),
-            isNull(incidentRecipients.declinedAt),
-          ),
-        );
-      const next = await this.nextCandidate(tx, c, now);
-      const eligible = [];
-      for (const r of available) {
-        if (await this.contactEligible(tx, c, r.userId, now))
-          eligible.push(r.userId);
-      }
-      if (!eligible.length) {
-        if (next.status === 'unanswered')
-          throw new IncidentError('NO_RESPONDER_AVAILABLE');
-        return next;
-      }
-      await tx
-        .update(incidentPushes)
-        .set({
-          status: 'queued',
-          attempts: 0,
-          requestedAt: now,
-          nextAttemptAt: now,
-        })
-        .where(
-          and(
-            eq(incidentPushes.incidentId, id),
-            inArray(incidentPushes.userId, eligible),
-            eq(incidentPushes.type, 'alert'),
-            inArray(incidentPushes.status, ['unavailable', 'failed', 'sent']),
-          ),
-        );
+      // 새 사람만 찾아 성공해도 누가 다시 요청했는지 남긴다. 찾지 못하면 기록째 되돌린다.
       await this.log(tx, c, 'retry', userId);
-      return this.change(tx, next, {
-        status: 'calling',
-        nextCallAt: new Date(now.getTime() + responderWait),
-      });
+      const { call, found } = await this.callAgain(tx, c, now);
+      if (!found) throw new IncidentError('NO_RESPONDER_AVAILABLE');
+      return call;
     });
   }
   async processDue() {
@@ -1175,14 +1399,17 @@ export class IncidentService {
             eq(incidents.status, 'awaiting_worker'),
             lte(incidents.workerDueAt, now),
           ),
-          and(eq(incidents.status, 'calling'), lte(incidents.nextCallAt, now)),
+          and(
+            inArray(incidents.status, ['calling', 'unanswered']),
+            lte(incidents.nextCallAt, now),
+          ),
           and(
             inArray(incidents.status, ['responding', 'arrived']),
             sql`(
             exists (select 1 from incidents own where own.worker_id = ${incidents.responderId} and own.closed_at is null)
             or (not exists (select 1 from sites s where s.id = ${incidents.siteId} and s.foreman_user_id = ${incidents.responderId})
                 and not exists (select 1 from attendances a join site_memberships m on m.site_id=a.site_id and m.user_id=a.user_id
-                   where a.site_id=${incidents.siteId} and a.user_id=${incidents.responderId} and a.checked_out_at is null and (a.user_id=${incidents.buddyId} or a.high_risk_task is null)))
+                   where a.site_id=${incidents.siteId} and a.user_id=${incidents.responderId} and a.checked_out_at is null and a.checked_in_at > ${shiftStart(now).toISOString()}::timestamptz and (a.user_id=${incidents.buddyId} or a.high_risk_task is null)))
           )`,
           ),
           and(

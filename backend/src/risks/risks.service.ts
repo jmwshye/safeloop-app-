@@ -230,6 +230,12 @@ export class RisksService {
         entityId: id,
         purpose: 'risk_after',
         shareWithSite: true,
+        // 조치 사진은 위험 신고 뒤에 찍어 올린 것만 받는다.
+        notBefore: risk.createdAt,
+        earlyError: {
+          code: 'PHOTO_BEFORE_REPORT',
+          message: '위험 신고 뒤 조치하고 찍은 사진을 선택해 주세요.',
+        },
       });
       await tx
         .update(risks)

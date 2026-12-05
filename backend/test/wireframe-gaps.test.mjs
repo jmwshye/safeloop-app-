@@ -319,7 +319,16 @@ test(
             .peerStatus,
           'mismatch',
         );
-        await check(worker, peer, outgoingPhoto);
+        // 불일치 전에 찍은 사진으로는 고쳤다고 다시 저장할 수 없다.
+        const before = await call(
+          worker,
+          'PUT',
+          '/attendances/' + shifts.get(peer.id) + '/peer-check',
+          { outcome: 'checked', photoId: outgoingPhoto },
+        );
+        assert.equal(before.status, 409);
+        assert.equal(before.data.error.code, 'PHOTO_BEFORE_MISMATCH');
+        await check(worker, peer, await photo(worker, 'ppe'));
         await counts(2, 2);
       },
     );
