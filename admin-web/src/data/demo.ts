@@ -154,7 +154,7 @@ export function demoSnapshot(now = Date.now()): SiteSnapshot {
       dropFromM: 2.0,
       dropToM: 4.0,
     },
-    // 점심 복귀 때(45분 전) 맞춘 기준값보다 약 9.5m 위. 한 폰만으로 본 추정이라 높이 범위로 보이고, 102동은 층 높이(3.2m)를 입력해 두어 괄호로 층 범위가 붙는다.
+    // 점심 복귀 때(45분 전) 맞춘 기준값보다 약 9.5m 위(폰을 들고 맞췄으니 1층 바닥에서 약 10.5m). 한 폰만으로 본 추정이라 높이 범위로 보이고, 102동은 층 높이(3.2m)를 입력해 두어 괄호로 층 범위가 붙는다.
     pressure: { baselineHpa: 1012.4, nowHpa: 1012.4 - 9.5 / 8.3, baselineAt: iso(t - 45 * min) },
   };
 

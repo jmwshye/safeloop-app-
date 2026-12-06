@@ -21,8 +21,12 @@ const DRIFT_M_PER_H = 3;
 const MAX_SPAN = 2;
 /** 높이 범위의 폭이 이보다 넓으면(m) 높이를 말하지 않는다. 앱 FloorEstimate.MAX_SPAN_M과 같은 값(실측 전 가정값) */
 const MAX_SPAN_M = 12;
+/** 기준값을 읽을 때 폰은 지상(1층)에서 주머니·손에 있어 바닥보다 약 1m 위다. 앱 FloorEstimate.BASELINE_PHONE_M과 같은 값(실측 전 가정값) */
+const BASELINE_PHONE_M = 1;
+/** 폰은 바닥 위에 있지 슬래브 바로 아래에 있는 일은 드물어, 어느 층 바닥 아래 이만큼(m)까지는 그 층으로 본다. 앱 FloorEstimate.SLAB_SLACK_M과 같은 값 */
+const SLAB_SLACK_M = 0.5;
 
-/** 출근 위치(기준값을 맞춘 곳)에서 본 폰 높이 범위(m). 1m 단위로 바깥쪽으로 맞춘다. */
+/** 1층 바닥에서 본 폰 높이 범위(m). 1m 단위로 바깥쪽으로 맞춘다. */
 export type HeightRange = { fromM: number; toM: number };
 
 /** 층 정보의 출처. 사람이 고른 층과 시스템 추정을 섞지 않는다. */
@@ -66,7 +70,7 @@ function rawHeight(p: PressureReading, at: string): { center: number; error: num
   if (![p.nowHpa, p.baselineHpa].every((v) => Number.isFinite(v) && v > 300 && v < 1100)) return null;
   const hours = Math.abs(new Date(at).getTime() - new Date(p.baselineAt).getTime()) / 3_600_000;
   if (!Number.isFinite(hours)) return null;
-  return { center: (p.baselineHpa - p.nowHpa) * HPA_M, error: SENSOR_M + DRIFT_M_PER_H * hours };
+  return { center: (p.baselineHpa - p.nowHpa) * HPA_M + BASELINE_PHONE_M, error: SENSOR_M + DRIFT_M_PER_H * hours };
 }
 
 /** 경보가 울리던 자리의 폰 높이 범위(m). 범위 폭이 너무 넓으면 null */
@@ -78,24 +82,31 @@ export function estimateHeight(p: PressureReading, at: string): HeightRange | nu
   return { fromM: Math.floor(cm(h.center - h.error)), toM: Math.ceil(cm(h.center + h.error)) };
 }
 
-/** 예: "출근 위치보다 약 5~10m 위", "출근 위치 높이 근처(위아래 약 3m)" */
+/** 예: "1층 바닥에서 약 5~10m 위", "1층 바닥에서 약 1m 아래~7m 위". 위·아래에 걸친 범위는 감추지 않는다. */
 export function heightLabel(h: HeightRange) {
   const r = (a: number, b: number) => (a === b ? `${a}` : `${a}~${b}`);
-  if (h.fromM >= 1) return `출근 위치보다 약 ${r(h.fromM, h.toM)}m 위`;
-  if (h.toM <= -1) return `출근 위치보다 약 ${r(-h.toM, -h.fromM)}m 아래`;
-  return `출근 위치 높이 근처(위아래 약 ${Math.max(-h.fromM, h.toM)}m)`;
+  if (h.fromM >= 0) return `1층 바닥에서 약 ${r(h.fromM, h.toM)}m 위`;
+  if (h.toM <= 0) return `1층 바닥에서 약 ${r(-h.toM, -h.fromM)}m 아래`;
+  return `1층 바닥에서 약 ${-h.fromM}m 아래~${h.toM}m 위`;
 }
 
 /**
- * 한 폰의 기압으로 본 층 범위. 관리자가 그 동의 층 높이(floorM)를 입력했을 때만 층으로 바꾼다.
- * 층 높이가 없거나, 시간이 지나 범위가 너무 넓으면 null
+ * 한 폰의 기압으로 본 층 범위. 관리자가 그 동의 층 높이(zone.floorHeightM)를 입력했을 때만 층으로 바꾼다.
+ * 그 동의 층 수를 정했으면 그 밖의 층은 잘라 낸다(지하가 없는 동에 "지하 1층"을 말하지 않는다).
+ * 층 높이가 없거나, 시간이 지나 범위가 너무 넓거나, 범위가 통째로 동 밖이면 null
  */
-export function estimateFloors(p: PressureReading, at: string, floorM?: number): { from: Floor; to: Floor } | null {
+export function estimateFloors(p: PressureReading, at: string, zone?: Pick<Zone, 'floorHeightM' | 'floorsAbove' | 'floorsBelow'>): { from: Floor; to: Floor } | null {
+  const floorM = zone?.floorHeightM;
   if (!floorM || !(floorM > 0)) return null;
   const h = rawHeight(p, at);
   if (!h) return null;
-  const from = floorAt(h.center - h.error, floorM);
-  const to = floorAt(h.center + h.error, floorM);
+  let from = floorAt(h.center - h.error + SLAB_SLACK_M, floorM);
+  let to = floorAt(h.center + h.error + SLAB_SLACK_M, floorM);
+  if (zone.floorsAbove) {
+    to = Math.min(to, zone.floorsAbove);
+    from = Math.max(from, zone.floorsBelow ? -zone.floorsBelow : 1);
+  }
+  if (from > to) return null;
   return span(from, to) <= MAX_SPAN ? { from, to } : null;
 }
 
@@ -111,7 +122,7 @@ export function riskFloor(r: Risk, zone?: Zone): FloorFix {
 export function incidentFloor(i: Incident, zone?: Zone): FloorFix {
   if (i.confirmedFloor) return { from: i.confirmedFloor, to: i.confirmedFloor, basis: 'person' };
   // 층 높이를 입력한 동만 층으로 바꾼다. 높이(incidentHeight)는 화면이 따로 먼저 보인다.
-  const est = i.pressure && incidentHeight(i) ? estimateFloors(i.pressure, i.detectedAt, zone?.floorHeightM) : null;
+  const est = i.pressure && incidentHeight(i) ? estimateFloors(i.pressure, i.detectedAt, zone) : null;
   if (est) return { ...est, basis: 'system' };
   // 작업자가 출근 때 고른 구역 글자. 사고 순간의 층이 아닐 수 있다.
   const f = parseFloor(i.zone, top(zone));
