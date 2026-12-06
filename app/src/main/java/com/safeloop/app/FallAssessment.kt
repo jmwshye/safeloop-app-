@@ -82,10 +82,26 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
         /** 손에서 놓친 폰은 허리 높이(약 1m)에서도 약 0.45초 자유낙하한다. 짧은 흔들림은 거른다. */
         const val HAND_FREE_FALL_MS = 250L
         /**
-         * 기압 높이를 "떨어진 높이"로 쓰려면 이만큼 자유낙하가 있어야 한다. 2m를 떨어지면 약 0.64초 자유낙하하니 그 절반 아래로 잡았다.
+         * 기압 높이를 "떨어진 높이"로 쓰려면 적어도 이만큼 자유낙하가 있어야 한다.
          * 승강기·호이스트·에스컬레이터는 천천히 내려가 가속도가 0.5G 아래로 내려가지 않으므로 여기서 걸러진다(12/6 결정: 승강기 이동은 절대 추락으로 판정하지 않는다).
          */
         const val SUDDEN_FREE_FALL_MS = 250L
+        /**
+         * 서 있을 때(주머니·손, 약 1m)와 쓰러진 뒤(바닥 근처) 폰 높이 차이. 기압이 잰 높이에는 이만큼이 더해져 있어
+         * 실제로 자유낙하한 높이는 이만큼 작다고 본다.
+         */
+        const val POSTURE_DROP_M = 1.0
+        /**
+         * 기압 높이만큼 떨어졌다면 나와야 할 자유낙하 시간(√(2h/g))의 이 비율 이상이어야 기압 높이를 쓴다. 비계·벽에 부딪히며 떨어지면
+         * 자유낙하가 끊기므로 절반으로 잡았다. 짧은 승강기 운행 중 발이 걸린 정도(0.3초 안팎)는 3m 이상 높이와 맞지 않아 걸러진다. 실측 전 가정값.
+         */
+        const val FREE_FALL_SHARE = 0.5
+
+        /** 기압으로 dropM 내려갔을 때 갑자기 떨어졌다고 보려면 필요한 자유낙하 시간(ms) */
+        fun neededFreeFallMs(dropM: Double): Long {
+            val fallM = max(0.0, dropM - POSTURE_DROP_M)
+            return max(SUDDEN_FREE_FALL_MS, (FREE_FALL_SHARE * kotlin.math.sqrt(2 * fallM / 9.80665) * 1000).toLong())
+        }
         /** 자유낙하로 보는 가속도(중력 포함). 1G가 멈춤, 0G가 완전한 자유낙하 */
         const val FREE_FALL_G = 0.5
         const val DARK_LUX = 10.0
@@ -175,16 +191,17 @@ data class FallAssessment(val kind: FallKind, val features: FallFeatures, val re
                     abs(f.pressureMovingM ?: 0.0) >= noiseM && abs(f.pressureAfterMovingM ?: 0.0) >= noiseM &&
                     (abs(rateBefore) + abs(rateAfter)) / 2 * 5.25 >= abs(d) / 2
             } == true
-            // 갑자기 떨어졌다는 근거: 충격 직전에 폰이 자유낙하했는지. 승강기·호이스트는 가속도가 0.5G 아래로 내려가지 않는다.
-            // 충격 전후에 멈춰 있던 한 층 운행이 그 사이(충격 1.5초 전~1초 뒤)에 끝나도, 자유낙하가 없으면 떨어졌다고 보지 않는다.
-            val sudden = (f.freeFallMs ?: 0) >= SUDDEN_FREE_FALL_MS
+            // 갑자기 떨어졌다는 근거: 충격 직전 자유낙하가 기압 높이에 맞을 만큼 길었는지. 승강기·호이스트는 가속도가 0.5G 아래로 내려가지 않는다.
+            // 충격 전후에 멈춰 있던 한 층 운행이 그 사이(충격 1.5초 전~1초 뒤)에 끝나도, 자유낙하가 없거나 높이에 비해 짧으면 떨어졌다고 보지 않는다.
+            val sudden = f.pressureDropM?.let { (f.freeFallMs ?: 0) >= neededFreeFallMs(it) } == true
             val moving = movingBefore || movingAfter || ramp || !sudden
             val limit = max(HEIGHT_DROP_M, PRESSURE_NOISE_FACTOR * (f.pressureNoiseM ?: 0.0))
             val candidate = f.pressureDropM?.takeIf { it >= HEIGHT_DROP_M }
             if (candidate != null && movingBefore) reasons += "충격 전에도 높이가 바뀌던 중(계단·승강기 등)이라 기압 높이는 쓰지 않음"
             else if (candidate != null && movingAfter) reasons += "충격 뒤에도 높이가 계속 바뀌는 중(승강기 등)이라 기압 높이는 쓰지 않음"
             else if (candidate != null && ramp) reasons += "충격 앞뒤로 높이가 천천히 계속 바뀌어(에스컬레이터·느린 승강기 등) 기압 높이는 쓰지 않음"
-            else if (candidate != null && !sudden) reasons += "충격 직전 자유낙하가 없어(승강기·호이스트 등 천천히 내려간 이동일 수 있음) 기압 높이는 쓰지 않음"
+            else if (candidate != null && !sudden) reasons += if ((f.freeFallMs ?: 0) < SUDDEN_FREE_FALL_MS) "충격 직전 자유낙하가 없어(승강기·호이스트 등 천천히 내려간 이동일 수 있음) 기압 높이는 쓰지 않음"
+                else "충격 직전 자유낙하가 기압 높이에 비해 짧아(승강기 안에서 발이 걸린 경우 등) 기압 높이는 쓰지 않음"
             else if (candidate != null && candidate < limit) reasons += "기압 흔들림이 커서(바람·문 등) 기압 높이는 쓰지 않음"
             val fromPressure = candidate?.takeIf { !moving && it >= limit }
             // 기압계는 폰의 높이만 잰다. 폰이 몸에 있었다는 근거(주머니·조끼 속)가 있을 때만 사람의 높이로 본다.
