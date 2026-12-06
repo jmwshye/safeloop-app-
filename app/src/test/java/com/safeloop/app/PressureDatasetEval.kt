@@ -155,15 +155,18 @@ class PressureDatasetEval {
         line()
         line("## 4. 충격 판정의 기압 높이 규칙 (PR #30) 재생")
         line()
-        line("넘어짐이 없는 기록의 매 초를 충격 순간이라고 가정하고(판정은 3초 뒤), 폰이 주머니 속이고 충격 직전 자유낙하도 있었다고 두었습니다(가장 불리한 경우). 실제 승강기·계단 이동은 자유낙하가 없어 12/6 규칙(자유낙하 0.25초 이상일 때만 기압 높이를 씀)으로 모두 빠집니다. 아래 표는 그 규칙이 없다고 쳤을 때 기압 모양만으로 거르는 정도입니다. 사람이 2m 넘게 떨어졌다고 쓰면 모두 잘못된 주장입니다. 실제 넘어짐을 놓치지 않는지는 이 데이터로 볼 수 없습니다(단위 테스트로만 확인).")
+        line("넘어짐이 없는 기록의 매 초를 충격 순간이라고 가정하고(판정은 3초 뒤), 폰이 주머니 속이고 충격 직전 자유낙하도 그 기압 높이에 맞을 만큼 있었다고 두었습니다(가장 불리한 경우). 실제 승강기·계단 이동은 자유낙하가 없거나 높이에 비해 짧아 12/6 규칙(기압 높이에 맞는 자유낙하가 있을 때만 기압 높이를 씀)으로 빠집니다. 아래 표는 그 규칙을 통과했다고 쳤을 때 기압 모양만으로 거르는 정도입니다. 사람이 2m 넘게 떨어졌다고 쓰면 모두 잘못된 주장입니다. 실제 넘어짐을 놓치지 않는지는 이 데이터로 볼 수 없습니다(단위 테스트로만 확인).")
         line()
         data class Claim(val tag: String, val naive: Boolean, val pr30: Boolean, val rule: Boolean, val after: Boolean)
-        fun personDrop(a: FallAssessment) = a.kind == FallKind.HEIGHT_DROP && a.dropRangeM != null
+        // 기압 높이를 사람이 떨어진 높이로 썼는지. 자유낙하만으로 떨어졌다고 본 경우(몸 자유낙하 0.6초 이상)는 빼고 기압 규칙만 본다.
+        fun personDrop(a: FallAssessment) = a.kind == FallKind.HEIGHT_DROP && a.dropRangeM != null &&
+            (a.features.pressureDropM ?: 0.0) >= FallAssessment.HEIGHT_DROP_M && a.reasons.none { "기압 높이는 쓰지 않음" in it || "기압 높이를 사람의" in it }
         val claims = data.values.flatMap { rows ->
             rows.filter { it.at - rows.first().at >= 12_000 && rows.last().at - it.at >= 3_000 }.mapNotNull { r ->
                 val samples = rows.filter { it.at in r.at - 12_000..r.at + 3_000 }.map { SensorTrace.Sample(it.at, SensorTrace.PRESSURE, it.hpa) }
-                val f = FallAssessment.features(samples, null, r.at, r.at + 3_000).copy(near = true, lux = 0.0, freeFallMs = FallAssessment.SUDDEN_FREE_FALL_MS)
-                val drop = f.pressureDropM ?: return@mapNotNull null
+                val raw = FallAssessment.features(samples, null, r.at, r.at + 3_000)
+                val drop = raw.pressureDropM ?: return@mapNotNull null
+                val f = raw.copy(near = true, lux = 0.0, freeFallMs = FallAssessment.neededFreeFallMs(drop))
                 val a = FallAssessment.classify(f)
                 // #30 규칙 = 충격 뒤 움직임을 보지 않던 판정
                 val old = FallAssessment.classify(f.copy(pressureAfterMovingM = null))

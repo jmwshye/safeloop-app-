@@ -35,6 +35,16 @@ object FloorEstimate {
     const val MAX_SPAN_M = 12.0
     /** 괄호 안 예상 층의 범위가 이만큼(층 수)보다 넓으면 층은 붙이지 않는다. "3~5층"까지만 말한다. */
     const val MAX_SPAN_FLOORS = 2
+    /**
+     * 기준값을 읽을 때 폰은 주머니·손에 있어 1층 바닥보다 약 1m 위다. 기준값은 모두가 지상(1층)에 모였을 때 맞춘다고 보고,
+     * 1층 바닥에서의 높이는 기준값과의 차이에 이만큼을 더한다. 실측 전 가정값.
+     */
+    const val BASELINE_PHONE_M = 1.0
+    /**
+     * 폰은 바닥 위에 놓이거나 들려 있지, 슬래브 바로 아래에 있는 일은 드물다. 그래서 어느 층 바닥 아래 이만큼(m)까지는 그 층으로 본다.
+     * 1층 바닥에 떨어진 폰(0m ± 0.5m)이 "지하 1층~1층"으로 나오지 않게 한다. 실측 전 가정값.
+     */
+    const val SLAB_SLACK_M = 0.5
 
     /** 모두가 같은 높이에 있을 때 읽은 기압. at: ms */
     data class Baseline(val hpa: Double, val at: Long)
@@ -61,13 +71,14 @@ object FloorEstimate {
     }
 
     /**
-     * 기준값을 맞춘 곳(출근 위치)에서 얼마나 위에 있는지(m). 날씨 변화가 지워지지 않으므로
+     * 1층 바닥에서 폰이 얼마나 위에 있는지(m). 기준값은 지상(1층)에서 폰을 들고 있을 때 읽었다고 보고 BASELINE_PHONE_M을 더한다.
+     * 기준값을 다른 층에서 맞췄다면 그 층 바닥 높이를 baseFloorM으로 준다. 날씨 변화가 지워지지 않으므로
      * 기준값을 맞춘 뒤 시간이 지날수록 오차가 커진다. 관리자 현황판처럼 비교할 폰이 없을 때만 쓴다.
      */
-    fun aboveBaseline(base: Baseline, nowHpa: Double, now: Long, baseHeightM: Double = 0.0): Height? {
+    fun aboveBaseline(base: Baseline, nowHpa: Double, now: Long, baseFloorM: Double = 0.0): Height? {
         if (!base.hpa.isFinite() || !nowHpa.isFinite() || nowHpa < 300 || nowHpa > 1100) return null
         val h = hours(now - base.at)
-        return Height((base.hpa - nowHpa) * HPA_M + baseHeightM, SINGLE_SENSOR_M + (WEATHER_M_PER_H + DRIFT_M_PER_H) * h)
+        return Height((base.hpa - nowHpa) * HPA_M + BASELINE_PHONE_M + baseFloorM, SINGLE_SENSOR_M + (WEATHER_M_PER_H + DRIFT_M_PER_H) * h)
     }
 
     /** 높이 범위를 바깥쪽으로 1m 단위로 맞춘다. 폭이 너무 넓으면 null */
@@ -78,34 +89,33 @@ object FloorEstimate {
         return floor(cm(h.fromM)).toInt()..ceil(cm(h.toM)).toInt()
     }
 
+    /** 위·아래에 걸친 범위는 감추지 않고 그대로 쓴다. 예: "약 8~16m 위", "약 2~6m 아래", "약 1m 아래~7m 위" */
+    private fun upDown(r: IntRange): String = when {
+        r.first >= 0 -> "약 ${span(r.first, r.last)}m 위"
+        r.last <= 0 -> "약 ${span(-r.last, -r.first)}m 아래"
+        else -> "약 ${-r.first}m 아래~${r.last}m 위"
+    }
+
+    /** 내 폰과의 높이 차이. 범위가 넓으면 null(화면은 "높이는 알 수 없어요"). 예: "약 8~16m 위", "약 1m 아래~3m 위" */
+    fun heightDiffLabel(h: Height): String? = meters(h)?.let(::upDown)
+
+    /** 1층 바닥에서의 높이(aboveBaseline 결과). 예: "1층 바닥에서 약 5~10m 위". 범위가 넓으면 null */
+    fun heightLabel(h: Height): String? = meters(h)?.let { "1층 바닥에서 ${upDown(it)}" }
+
     /**
-     * 내 폰과의 높이 차이. 범위가 넓으면 null(화면은 "높이는 알 수 없어요").
-     * 예: "약 8~16m 위", "약 2~6m 아래", "같은 높이 근처(위아래 약 3m)"
+     * 층 번호 범위(aboveBaseline 결과, 1층 바닥 = 0m). 0 아래는 지하(-1 = 지하 1층). 범위가 넓으면 null.
+     * 그 동의 층 수를 알면 floorsAbove·floorsBelow 밖의 층은 잘라 낸다(지하가 없는 동에 "지하 1층"을 말하지 않는다).
      */
-    fun heightDiffLabel(h: Height): String? = meters(h)?.let { r ->
-        when {
-            r.first >= 1 -> "약 ${span(r.first, r.last)}m 위"
-            r.last <= -1 -> "약 ${span(-r.last, -r.first)}m 아래"
-            else -> "같은 높이 근처(위아래 약 ${max(-r.first, r.last)}m)"
-        }
-    }
-
-    /** 출근 위치(기준값을 맞춘 곳)에서의 높이. 예: "출근 위치보다 약 5~10m 위". 범위가 넓으면 null */
-    fun heightLabel(h: Height): String? = meters(h)?.let { r ->
-        when {
-            r.first >= 1 -> "출근 위치보다 약 ${span(r.first, r.last)}m 위"
-            r.last <= -1 -> "출근 위치보다 약 ${span(-r.last, -r.first)}m 아래"
-            else -> "출근 위치 높이 근처(위아래 약 ${max(-r.first, r.last)}m)"
-        }
-    }
-
-    /** 층 번호 범위. 출근 위치를 1층 바닥(0m)으로 둔다. 0 아래는 지하(-1 = 지하 1층). 범위가 넓으면 null */
-    fun floors(h: Height, floorM: Double): IntRange? {
+    fun floors(h: Height, floorM: Double, floorsAbove: Int? = null, floorsBelow: Int? = null): IntRange? {
         if (!(floorM > 0)) return null
-        fun floorOf(m: Double): Int { val i = floor(m / floorM).toInt(); return if (i >= 0) i + 1 else i }
-        val r = floorOf(h.fromM)..floorOf(h.toM)
-        val span = r.last - r.first - (if (r.first < 0 && r.last > 0) 1 else 0)
-        return r.takeIf { span <= MAX_SPAN_FLOORS }
+        fun floorOf(m: Double): Int { val i = floor((m + SLAB_SLACK_M) / floorM).toInt(); return if (i >= 0) i + 1 else i }
+        var from = floorOf(h.fromM)
+        var to = floorOf(h.toM)
+        if (floorsAbove != null && floorsAbove > 0) to = minOf(to, floorsAbove)
+        if (floorsBelow != null) from = maxOf(from, if (floorsBelow > 0) -floorsBelow else 1)
+        if (from > to) return null
+        val span = to - from - (if (from < 0 && to > 0) 1 else 0)
+        return (from..to).takeIf { span <= MAX_SPAN_FLOORS }
     }
 
     /** 층 차이 범위(양수면 위). 범위가 넓으면 null */
@@ -121,7 +131,7 @@ object FloorEstimate {
         if (r.first == r.last) one(r.first) else "${one(r.first)}~${one(r.last)}".replace(Regex("^(\\d+)층~"), "$1~")
     }
 
-    /** 예: "약 3~4층 위", "약 1층 아래", "같은 층 근처", "같은 층이거나 1층 위". 범위가 넓으면 null */
+    /** 예: "약 3~4층 위", "약 1층 아래", "같은 층 근처", "같은 층이거나 1층 위", "같은 층이거나 위아래 1층". 범위가 넓으면 null */
     fun floorDiffLabel(h: Height, floorM: Double): String? = floorDiff(h, floorM)?.let { r ->
         when {
             r.first >= 1 -> "약 ${span(r.first, r.last)}층 위"
@@ -129,7 +139,7 @@ object FloorEstimate {
             r.first == 0 && r.last == 0 -> "같은 층 근처"
             r.first == 0 -> "같은 층이거나 ${span(1, r.last)}층 위"
             r.last == 0 -> "같은 층이거나 ${span(1, -r.first)}층 아래"
-            else -> "같은 층 근처(위아래 1층 오차)"
+            else -> "같은 층이거나 위아래 ${span(1, max(-r.first, r.last))}층"
         }
     }
 
@@ -142,7 +152,7 @@ object FloorEstimate {
         floorM?.let { floorDiffLabel(h, it) }?.let { "$m ($it)" } ?: m
     }
 
-    /** 관리자 현황판·기록용 한 줄. 예: "출근 위치보다 약 5~10m 위", "출근 위치보다 약 5~10m 위 (약 3~4층)" */
+    /** 관리자 현황판·기록용 한 줄(aboveBaseline 결과). 예: "1층 바닥에서 약 5~10m 위", "1층 바닥에서 약 5~10m 위 (약 3~4층)" */
     fun label(h: Height, floorM: Double? = null): String? = heightLabel(h)?.let { m ->
         floorM?.let { floorLabel(h, it) }?.let { "$m (약 $it)" } ?: m
     }
