@@ -53,7 +53,7 @@ class FallAssessmentTest {
 
     @Test fun gustyPressureRaisesTheBar() {
         // 직전 기압이 ±0.15hPa(이웃 값 차이 약 2.5m) 흔들리면 기준이 약 7.5m로 올라가, 몇 m 변화는 높이로 쓰지 않는다.
-        val a = judge(trace(pressureDropM = 5.0, freeFallMs = 400, pressureNoise = 0.15, near = true, lux = 1.0))
+        val a = judge(trace(pressureDropM = 5.0, freeFallMs = 500, pressureNoise = 0.15, near = true, lux = 1.0))
         assertEquals(FallKind.ON_BODY, a.kind)
         assertNull(a.dropRangeM)
         assertTrue(a.reasons.any { it.contains("흔들림") })
@@ -85,6 +85,20 @@ class FallAssessmentTest {
         assertTrue(a.reasons.any { it.contains("자유낙하가 없어") })
     }
 
+    @Test fun stumbleDuringHoistRideIsTooShortForTheHeight() {
+        // 위와 같은 한 층(3m) 운행 중 발이 걸려 0.3초 저가속. 3m 아래라면 바닥 근처 1m를 빼고도 약 0.64초 자유낙하해야 하니 그 절반(0.32초)에 못 미친다.
+        val a = judge(withPressure(trace(freeFallMs = 300, near = true, lux = 1.0)) { t -> when { t < -1_500 -> 3.0; t < 1_000 -> 3.0 * (1_000 - t) / 2_500.0; else -> 0.0 } })
+        assertNotEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertNull(a.dropRangeM)
+        assertTrue(a.reasons.any { it.contains("높이에 비해 짧아") })
+    }
+
+    @Test fun neededFreeFallGrowsWithHeight() {
+        assertEquals(FallAssessment.SUDDEN_FREE_FALL_MS, FallAssessment.neededFreeFallMs(2.0))
+        assertEquals(319.0, FallAssessment.neededFreeFallMs(3.0).toDouble(), 2.0) // 2m 자유낙하 0.64초의 절반
+        assertEquals(677.0, FallAssessment.neededFreeFallMs(10.0).toDouble(), 2.0) // 9m 자유낙하 1.35초의 절반
+    }
+
     @Test fun realDropThenLyingStillKeepsTheHeight() {
         // 3m 떨어진 뒤 바닥에 멈춰 있음. 충격 뒤 기압이 그대로라 높이를 쓴다.
         val a = judge(withPressure(trace(freeFallMs = 400, near = true, lux = 1.0)) { t -> if (t < 0) 3.0 else 0.0 })
@@ -101,8 +115,8 @@ class FallAssessmentTest {
     }
 
     @Test fun walkingDownStairsThenFallingKeepsTheHeight() {
-        // 초속 0.3m로 계단을 내려가다 3m 떨어지고 멈춤. 충격 뒤에는 멈춰 있으니 비탈이 아니다.
-        val a = judge(withPressure(trace(freeFallMs = 400, near = true, lux = 1.0)) { t -> if (t < 0) -0.3 * t / 1000.0 + 3.0 else 0.0 })
+        // 초속 0.3m로 계단을 내려가다 3m 떨어지고 멈춤. 충격 뒤에는 멈춰 있으니 비탈이 아니다. 기압 높이에 계단 몫이 더해져(약 3.5m) 자유낙하도 그만큼(0.7초).
+        val a = judge(withPressure(trace(freeFallMs = 700, near = true, lux = 1.0)) { t -> if (t < 0) -0.3 * t / 1000.0 + 3.0 else 0.0 })
         assertEquals(FallKind.HEIGHT_DROP, a.kind)
     }
 
