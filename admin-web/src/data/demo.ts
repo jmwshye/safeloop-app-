@@ -16,7 +16,7 @@ export const demoPlan = (): SitePlan => ({
   boundary: [at(-110, 75), at(95, 80), at(105, -70), at(-20, -82), at(-115, -40)],
   zones: [
     { id: 'z101', name: '101동', polygon: rect(-90, 60, 55, 45), floorsAbove: 10, floorsBelow: 2 },
-    { id: 'z102', name: '102동', polygon: rect(-15, 62, 55, 45), floorsAbove: 10, floorsBelow: 2 },
+    { id: 'z102', name: '102동', polygon: rect(-15, 62, 55, 45), floorsAbove: 10, floorsBelow: 2, floorHeightM: 3.2 },
     { id: 'z103', name: '103동', polygon: rect(55, 55, 35, 75), floorsAbove: 8, floorsBelow: 2 },
     { id: 'zpk', name: '지하주차장 램프', polygon: rect(-85, -5, 110, 30), floorsAbove: 1, floorsBelow: 2 },
     { id: 'zof', name: '가설사무소', polygon: rect(40, -45, 45, 22), floorsAbove: 2 },
@@ -154,7 +154,7 @@ export function demoSnapshot(now = Date.now()): SiteSnapshot {
       dropFromM: 2.0,
       dropToM: 4.0,
     },
-    // 점심 복귀 때(45분 전) 맞춘 기준값보다 약 9.5m 위. 한 폰만으로 본 추정이라 3~5층 범위로만 보인다.
+    // 점심 복귀 때(45분 전) 맞춘 기준값보다 약 9.5m 위. 한 폰만으로 본 추정이라 높이 범위로 보이고, 102동은 층 높이(3.2m)를 입력해 두어 괄호로 층 범위가 붙는다.
     pressure: { baselineHpa: 1012.4, nowHpa: 1012.4 - 9.5 / 8.3, baselineAt: iso(t - 45 * min) },
   };
 

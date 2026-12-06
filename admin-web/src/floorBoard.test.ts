@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageLevel, estimateFloors, floorAt, floorBoard, incidentFloor, parseFloor, rangeLabel, span } from './floorBoard';
+import { ageLevel, estimateFloors, estimateHeight, floorAt, floorBoard, heightLabel, incidentFloor, incidentHeight, parseFloor, rangeLabel, span } from './floorBoard';
 import type { Incident, Risk, SitePlan } from './types';
 
 const sq = (lat: number, lng: number, d = 0.001) => [
@@ -42,29 +42,45 @@ describe('층 읽기', () => {
     expect(parseFloor('101동')).toBeNull(); // '101'을 층으로 읽지 않는다
   });
   it('0층이 없는 번호', () => {
-    expect(floorAt(0)).toBe(1);
-    expect(floorAt(2.9)).toBe(1);
-    expect(floorAt(-0.1)).toBe(-1);
+    expect(floorAt(0, 3)).toBe(1);
+    expect(floorAt(2.9, 3)).toBe(1);
+    expect(floorAt(-0.1, 3)).toBe(-1);
     expect(span(-1, 2)).toBe(2);
     expect(rangeLabel(3, 5)).toBe('3~5층');
     expect(rangeLabel(-1, 1)).toBe('지하 1층~1층');
   });
 });
 
-describe('기압 층 추정', () => {
+describe('기압 높이·층 추정', () => {
   const p = { baselineHpa: 1012, nowHpa: 1012 - 9.5 / 8.3, baselineAt: ago(1) };
-  it('기준값을 맞춘 지 얼마 안 됐으면 범위로 말한다', () => {
-    // 50분 뒤: 9.5m ± (0.5 + 3×0.83)m → 6.5~12.5m → 3~5층
-    expect(estimateFloors(p, new Date(NOW - 10 * 60_000).toISOString())).toEqual({ from: 3, to: 5 });
+  const at = new Date(NOW - 10 * 60_000).toISOString();
+  it('높이가 먼저다. 기준값을 맞춘 지 얼마 안 됐으면 범위로 말한다', () => {
+    // 50분 뒤: 9.5m ± (0.5 + 3×0.83)m → 6.5~12.5m → 바깥쪽 1m 단위 6~13m
+    expect(estimateHeight(p, at)).toEqual({ fromM: 6, toM: 13 });
+    expect(heightLabel({ fromM: 6, toM: 13 })).toBe('출근 위치보다 약 6~13m 위');
+    expect(heightLabel({ fromM: -5, toM: -3 })).toBe('출근 위치보다 약 3~5m 아래');
+    expect(heightLabel({ fromM: -2, toM: 4 })).toBe('출근 위치 높이 근처(위아래 약 4m)');
   });
-  it('오래 지나면 범위가 넓어져 층을 말하지 않는다', () => {
-    expect(estimateFloors(p, new Date(NOW + 2 * 3_600_000).toISOString())).toBeNull();
+  it('층 높이를 입력하지 않으면 층으로 바꾸지 않는다(기본값 없음)', () => {
+    expect(estimateFloors(p, at)).toBeNull();
+    expect(estimateFloors(p, at, 3)).toEqual({ from: 3, to: 5 });
+    // 층 높이가 4m인 동은 같은 높이라도 2~4층
+    expect(estimateFloors(p, at, 4)).toEqual({ from: 2, to: 4 });
   });
-  it('사람이 고른 층이 먼저다', () => {
+  it('오래 지나면 범위가 넓어져 높이도 층도 말하지 않는다', () => {
+    const late = new Date(NOW + 2 * 3_600_000).toISOString();
+    expect(estimateHeight(p, late)).toBeNull();
+    expect(estimateFloors(p, late, 3)).toBeNull();
+  });
+  it('사람이 고른 층이 먼저고, 기압 층은 층 높이를 입력한 동에서만', () => {
     const i = incident('x', 'u1', '101동 2층', 1, { confirmedFloor: 4, pressure: p });
-    expect(incidentFloor(i)).toEqual({ from: 4, to: 4, basis: 'person' });
-    expect(incidentFloor({ ...i, confirmedFloor: null })?.basis).toBe('system');
-    expect(incidentFloor({ ...i, confirmedFloor: null, pressure: null })).toEqual({ from: 2, to: 2, basis: 'work_zone' });
+    const zone = { id: 'z', name: '101동', polygon: [], floorsAbove: 10, floorHeightM: 3 };
+    expect(incidentFloor(i, zone)).toEqual({ from: 4, to: 4, basis: 'person' });
+    expect(incidentFloor({ ...i, confirmedFloor: null }, zone)?.basis).toBe('system');
+    // 층 높이가 없으면 기압으로 층을 정하지 않고 출근 구역 글자로, 높이는 따로 보인다
+    expect(incidentFloor({ ...i, confirmedFloor: null }, { ...zone, floorHeightM: undefined })).toEqual({ from: 2, to: 2, basis: 'work_zone' });
+    expect(incidentHeight({ ...i, confirmedFloor: null })).not.toBeNull();
+    expect(incidentFloor({ ...i, confirmedFloor: null, pressure: null }, zone)).toEqual({ from: 2, to: 2, basis: 'work_zone' });
   });
 });
 
@@ -105,11 +121,18 @@ describe('동·층 현황판', () => {
     expect(axis[0]).toBe(7); // 102동에 사람이 고른 7층
   });
 
-  it('기압 범위 추정은 한 칸에 몰지 않고 괄호로 둔다', () => {
-    const a = floorBoard(plan, incidents, risks, 'today', NOW).columns.find((c) => c.name === '101동')!;
-    // 기준값 30분 뒤: 9.5m ± 2m → 7.5~11.5m → 3~4층
+  it('층 높이를 입력한 동은 기압 범위 추정을 한 칸에 몰지 않고 괄호로 둔다', () => {
+    const withHeight = { ...plan, zones: plan.zones.map((z) => (z.name === '101동' ? { ...z, floorHeightM: 3 } : z)) };
+    const a = floorBoard(withHeight, incidents, risks, 'today', NOW).columns.find((c) => c.name === '101동')!;
+    // 기준값 30분 뒤: 9.5m ± 2m → 7.5~11.5m → 층 높이 3m로 3~4층
     expect(a.brackets).toEqual([{ from: 3, to: 4, impacts: [incidents[4]], calls: [incidents[4]] }]);
     expect(a.cells.get(3)!.impacts.map((e) => e.item.id)).toEqual(['i1']); // 오늘만
+  });
+
+  it('층 높이를 입력하지 않은 동은 기압으로 층을 정하지 않는다(높이는 목록에서 따로 보임)', () => {
+    const a = floorBoard(plan, incidents, risks, 'today', NOW).columns.find((c) => c.name === '101동')!;
+    expect(a.brackets).toEqual([]);
+    expect(a.unknown.impacts.map((e) => e.item.id)).toEqual(['i-range']);
   });
 
   it('층 수를 안 정한 동은 기록에 나온 층만 그린다', () => {

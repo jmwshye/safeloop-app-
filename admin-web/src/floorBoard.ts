@@ -6,25 +6,31 @@ import type { Floor, Incident, PressureReading, Risk, SitePlan, Zone } from './t
  * 설계: docs/설계-층-추정.md 5장. 앱의 FloorEstimate.kt와 같은 계산을 쓴다.
  *
  * 층을 정하는 순서: 사람이 고른 층 → 기압으로 추정한 층(범위) → 출근 때 고른 작업 구역 글자 → 층 모름.
+ * 12/6 결정: 층 높이는 현장마다 다르므로 기본값을 두지 않는다. 기압 추정은 높이(m)가 먼저이고,
+ * 관리자가 그 동의 층 높이를 입력했을 때만 층으로 바꿔 칸에 넣는다. 입력하지 않았으면 높이만 보인다.
  * 점수·확률은 만들지 않는다. 작업자 이름과 위치 이력은 쓰지 않는다.
  */
 
 /** 1hPa ≈ 8.3m */
 export const HPA_M = 8.3;
-export const FLOOR_M = 3;
 /** 한 폰만으로 본 높이의 순간 오차(m) */
 const SENSOR_M = 0.5;
 /** 기준값을 맞춘 뒤 날씨·기압계 흐름으로 늘어나는 오차(m/시간). 한 폰만으로는 지워지지 않는다. */
 const DRIFT_M_PER_H = 3;
 /** 범위가 이보다 넓으면(층 수 차이) 층을 말하지 않는다 */
 const MAX_SPAN = 2;
+/** 높이 범위의 폭이 이보다 넓으면(m) 높이를 말하지 않는다. 앱 FloorEstimate.MAX_SPAN_M과 같은 값(실측 전 가정값) */
+const MAX_SPAN_M = 12;
+
+/** 출근 위치(기준값을 맞춘 곳)에서 본 폰 높이 범위(m). 1m 단위로 바깥쪽으로 맞춘다. */
+export type HeightRange = { fromM: number; toM: number };
 
 /** 층 정보의 출처. 사람이 고른 층과 시스템 추정을 섞지 않는다. */
 export type FloorBasis = 'person' | 'system' | 'work_zone';
 export type FloorFix = { from: Floor; to: Floor; basis: FloorBasis } | null;
 
 /** 1층 바닥이 0m. 0 아래는 지하(-1 = 지하 1층). 0층은 없다. */
-export function floorAt(heightM: number, floorM = FLOOR_M): Floor {
+export function floorAt(heightM: number, floorM: number): Floor {
   const i = Math.floor(heightM / floorM);
   return i >= 0 ? i + 1 : i;
 }
@@ -55,15 +61,41 @@ export function parseFloor(text: string | null | undefined, top?: number): Floor
   return null;
 }
 
-/** 한 폰의 기압으로 본 층 범위. 기준값을 맞춘 뒤 시간이 지날수록 넓어지고, 너무 넓으면 null */
-export function estimateFloors(p: PressureReading, at: string, floorM = FLOOR_M): { from: Floor; to: Floor } | null {
+/** 한 폰의 기압으로 본 높이 가운데 값과 ± 오차(m). 기준값을 맞춘 뒤 시간이 지날수록 오차가 커진다. */
+function rawHeight(p: PressureReading, at: string): { center: number; error: number } | null {
   if (![p.nowHpa, p.baselineHpa].every((v) => Number.isFinite(v) && v > 300 && v < 1100)) return null;
   const hours = Math.abs(new Date(at).getTime() - new Date(p.baselineAt).getTime()) / 3_600_000;
   if (!Number.isFinite(hours)) return null;
-  const center = (p.baselineHpa - p.nowHpa) * HPA_M;
-  const error = SENSOR_M + DRIFT_M_PER_H * hours;
-  const from = floorAt(center - error, floorM);
-  const to = floorAt(center + error, floorM);
+  return { center: (p.baselineHpa - p.nowHpa) * HPA_M, error: SENSOR_M + DRIFT_M_PER_H * hours };
+}
+
+/** 경보가 울리던 자리의 폰 높이 범위(m). 범위 폭이 너무 넓으면 null */
+export function estimateHeight(p: PressureReading, at: string): HeightRange | null {
+  const h = rawHeight(p, at);
+  if (!h || 2 * h.error > MAX_SPAN_M) return null;
+  // 기압을 높이로 바꿀 때 생기는 소수 끝자리(7.9999m) 때문에 한 칸 넓어지지 않게 1cm 단위로 먼저 맞춘다.
+  const cm = (m: number) => Math.round(m * 100) / 100;
+  return { fromM: Math.floor(cm(h.center - h.error)), toM: Math.ceil(cm(h.center + h.error)) };
+}
+
+/** 예: "출근 위치보다 약 5~10m 위", "출근 위치 높이 근처(위아래 약 3m)" */
+export function heightLabel(h: HeightRange) {
+  const r = (a: number, b: number) => (a === b ? `${a}` : `${a}~${b}`);
+  if (h.fromM >= 1) return `출근 위치보다 약 ${r(h.fromM, h.toM)}m 위`;
+  if (h.toM <= -1) return `출근 위치보다 약 ${r(-h.toM, -h.fromM)}m 아래`;
+  return `출근 위치 높이 근처(위아래 약 ${Math.max(-h.fromM, h.toM)}m)`;
+}
+
+/**
+ * 한 폰의 기압으로 본 층 범위. 관리자가 그 동의 층 높이(floorM)를 입력했을 때만 층으로 바꾼다.
+ * 층 높이가 없거나, 시간이 지나 범위가 너무 넓으면 null
+ */
+export function estimateFloors(p: PressureReading, at: string, floorM?: number): { from: Floor; to: Floor } | null {
+  if (!floorM || !(floorM > 0)) return null;
+  const h = rawHeight(p, at);
+  if (!h) return null;
+  const from = floorAt(h.center - h.error, floorM);
+  const to = floorAt(h.center + h.error, floorM);
   return span(from, to) <= MAX_SPAN ? { from, to } : null;
 }
 
@@ -78,11 +110,17 @@ export function riskFloor(r: Risk, zone?: Zone): FloorFix {
 
 export function incidentFloor(i: Incident, zone?: Zone): FloorFix {
   if (i.confirmedFloor) return { from: i.confirmedFloor, to: i.confirmedFloor, basis: 'person' };
-  const est = i.pressure ? estimateFloors(i.pressure, i.detectedAt, zone?.floorHeightM ?? FLOOR_M) : null;
+  // 층 높이를 입력한 동만 층으로 바꾼다. 높이(incidentHeight)는 화면이 따로 먼저 보인다.
+  const est = i.pressure && incidentHeight(i) ? estimateFloors(i.pressure, i.detectedAt, zone?.floorHeightM) : null;
   if (est) return { ...est, basis: 'system' };
   // 작업자가 출근 때 고른 구역 글자. 사고 순간의 층이 아닐 수 있다.
   const f = parseFloor(i.zone, top(zone));
   return f ? { from: f, to: f, basis: 'work_zone' } : null;
+}
+
+/** 사고 폰이 보낸 기압으로 본 높이(시스템 추정). 층 높이와 상관없이 늘 이것을 먼저 보인다. */
+export function incidentHeight(i: Incident): HeightRange | null {
+  return i.pressure ? estimateHeight(i.pressure, i.detectedAt) : null;
 }
 
 export type Period = 'today' | '7d' | '30d';

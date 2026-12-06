@@ -198,8 +198,8 @@ export function SitePlanEditor({ site, saved, onSave, isDemo }: { site: Site; sa
                   <input type="number" min={0} max={10} inputMode="numeric" placeholder="0" value={selectedZone.floorsBelow ?? ''} onChange={(e) => setZone(selectedZone.id, { floorsBelow: num(e.target.value, 0, 10) })} />
                 </label>
                 <label className="field">
-                  <span>한 층 높이(m)</span>
-                  <input type="number" min={2} max={10} step={0.1} inputMode="decimal" placeholder="3" value={selectedZone.floorHeightM ?? ''} onChange={(e) => setZone(selectedZone.id, { floorHeightM: num(e.target.value, 2, 10, false) })} />
+                  <span>한 층 높이(m, 선택)</span>
+                  <input type="number" min={2} max={10} step={0.1} inputMode="decimal" placeholder="예: 3.2 (비우면 높이만)" value={selectedZone.floorHeightM ?? ''} onChange={(e) => setZone(selectedZone.id, { floorHeightM: num(e.target.value, 2, 10, false) })} />
                 </label>
               </div>
             )}

@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import { KIND_LABEL } from '../data/demo';
 import { elapsed, hhmm, hhmmss, STATUS_LABEL } from '../format';
 import type { Floor, Incident, Risk, SitePlan, SiteSnapshot } from '../types';
-import { floorBoard, floorLabel, PERIOD_LABEL, rangeLabel, type Bracket, type Cell, type Column, type Entry, type FloorFix, type Period } from '../floorBoard';
+import { floorBoard, floorLabel, heightLabel, incidentHeight, PERIOD_LABEL, rangeLabel, type Bracket, type Cell, type Column, type Entry, type FloorFix, type Period } from '../floorBoard';
 import { UNASSIGNED, zoneBoard } from '../zoneBoard';
 import { SiteMap, type ZoneLabel } from '../components/SiteMap';
 import { Badge, Basis, Card, Empty, Note, PageHead } from '../components/ui';
@@ -108,6 +108,28 @@ function RiskItem({ e, now, go }: { e: Entry<Risk>; now: number; go: (r: Route) 
   );
 }
 
+/** 기압 추정은 높이가 먼저다. 층은 관리자가 층 높이를 입력한 동에서만 괄호로 붙는다(12/6). */
+function IncidentWhere({ i, fix }: { i: Incident; fix: FloorFix }) {
+  const h = incidentHeight(i);
+  if (h && fix?.basis === 'system')
+    return (
+      <span className="fb-src">
+        <Basis kind="system" /> {heightLabel(h)} (약 {rangeLabel(fix.from, fix.to)}) · 기압으로 추정한 범위
+      </span>
+    );
+  return (
+    <>
+      <FloorSource fix={fix} kind="incident" />
+      {h && (
+        <span className="fb-src">
+          {' '}
+          · <Basis kind="system" /> {heightLabel(h)} · 기압으로 추정한 높이
+        </span>
+      )}
+    </>
+  );
+}
+
 function IncidentItem({ i, fix, go }: { i: Incident; fix: FloorFix; go: (r: Route) => void }) {
   return (
     <li>
@@ -116,7 +138,7 @@ function IncidentItem({ i, fix, go }: { i: Incident; fix: FloorFix; go: (r: Rout
           {day(i.detectedAt)} {hhmm(i.detectedAt)} · {i.assessment ? KIND_LABEL[i.assessment.kind] : '판정 없음'} <Basis kind="system" />
         </b>
         <div className="muted">
-          {i.status === 'closed' ? (i.workerResponse === 'okay' ? '본인이 괜찮다고 답함' : '종료') : STATUS_LABEL[i.status]} · <FloorSource fix={fix} kind="incident" />
+          {i.status === 'closed' ? (i.workerResponse === 'okay' ? '본인이 괜찮다고 답함' : '종료') : STATUS_LABEL[i.status]} · <IncidentWhere i={i} fix={fix} />
         </div>
       </div>
       <button className="link" onClick={() => go({ page: 'call', id: i.id })}>
@@ -136,7 +158,7 @@ function Detail({ col, pick, period, now, go }: { col: Column; pick: Pick; perio
         <h3 className="fb-dt">
           {col.name} {rangeLabel(b.from, b.to)} 중 어딘가 <Basis kind="system" />
         </h3>
-        <Note>기압으로 추정한 층 범위예요. 한 칸에 몰아 세지 않아요. 도착한 동료가 층을 고르면 그 층으로 옮겨집니다.</Note>
+        <Note>기압으로 추정한 높이를 이 동에 입력한 층 높이로 바꾼 층 범위예요. 한 칸에 몰아 세지 않아요. 도착한 동료가 층을 고르면 그 층으로 옮겨집니다.</Note>
         <ul className="risk-list">
           {list.map((i) => (
             <IncidentItem key={i.id} i={i} fix={{ from: b.from, to: b.to, basis: 'system' }} go={go} />
