@@ -15,11 +15,11 @@ export const DEMO_SITE_ID = 'demo-site';
 export const demoPlan = (): SitePlan => ({
   boundary: [at(-110, 75), at(95, 80), at(105, -70), at(-20, -82), at(-115, -40)],
   zones: [
-    { id: 'z101', name: '101동', polygon: rect(-90, 60, 55, 45) },
-    { id: 'z102', name: '102동', polygon: rect(-15, 62, 55, 45) },
-    { id: 'z103', name: '103동', polygon: rect(55, 55, 35, 75) },
-    { id: 'zpk', name: '지하주차장 램프', polygon: rect(-85, -5, 110, 30) },
-    { id: 'zof', name: '가설사무소', polygon: rect(40, -45, 45, 22) },
+    { id: 'z101', name: '101동', polygon: rect(-90, 60, 55, 45), floorsAbove: 10, floorsBelow: 2 },
+    { id: 'z102', name: '102동', polygon: rect(-15, 62, 55, 45), floorsAbove: 10, floorsBelow: 2, floorHeightM: 3.2 },
+    { id: 'z103', name: '103동', polygon: rect(55, 55, 35, 75), floorsAbove: 8, floorsBelow: 2 },
+    { id: 'zpk', name: '지하주차장 램프', polygon: rect(-85, -5, 110, 30), floorsAbove: 1, floorsBelow: 2 },
+    { id: 'zof', name: '가설사무소', polygon: rect(40, -45, 45, 22), floorsAbove: 2 },
   ],
   updatedAt: null,
 });
@@ -154,6 +154,8 @@ export function demoSnapshot(now = Date.now()): SiteSnapshot {
       dropFromM: 2.0,
       dropToM: 4.0,
     },
+    // 점심 복귀 때(45분 전) 맞춘 기준값보다 약 9.5m 위(폰을 들고 맞췄으니 1층 바닥에서 약 10.5m). 한 폰만으로 본 추정이라 높이 범위로 보이고, 102동은 층 높이(3.2m)를 입력해 두어 괄호로 층 범위가 붙는다.
+    pressure: { baselineHpa: 1012.4, nowHpa: 1012.4 - 9.5 / 8.3, baselineAt: iso(t - 45 * min) },
   };
 
   const closed = (id: string, worker: number, minutesAgo: number, kind: NonNullable<Incident['assessment']>['kind'], zone: string, end: Partial<Incident>, reasons: string[]): Incident => {
@@ -171,7 +173,7 @@ export function demoSnapshot(now = Date.now()): SiteSnapshot {
     live,
     closed('i-1', 0, 38, 'PHONE_SEPARATED', '101동 3층', { workerResponse: 'okay', workerRespondedAt: iso(now - 38 * min + 6000), resolution: 'false_alarm', closedAt: iso(now - 38 * min + 6000), location: { ...at(-60, 40), accuracyMeters: 12 } },
       ['충격 직전 0.31초 동안 거의 무게가 없었어요', '기압 변화가 거의 없어요', '충격 전 화면이 켜져 있었어요']),
-    closed('i-2', 6, 112, 'ON_BODY', '103동 1층', { responderId: 'u7', arrivedAt: iso(now - 110 * min), observation: 'conscious', observedAt: iso(now - 109 * min), resolution: 'no_help_needed',
+    closed('i-2', 6, 112, 'ON_BODY', '103동 1층', { responderId: 'u7', arrivedAt: iso(now - 110 * min), observation: 'conscious', observedAt: iso(now - 109 * min), resolution: 'no_help_needed', confirmedFloor: 1,
       recipients: [rcp('u7', 'buddy', now - 112 * min + 15_000, { sent: 0.5, received: 1.4, opened: 5, accepted: 9 }), rcp('u4', 'foreman', now - 112 * min + 15_000, { sent: 0.5, received: 2.2, opened: 14 })] },
       ['떨어지는 구간 없이 큰 충격만 있었어요', '주머니 안(어둡고 가까움)이었어요']),
     closed('i-3', 9, 171, 'UNKNOWN', '101동 3층', { workerResponse: 'okay', workerRespondedAt: iso(now - 171 * min + 9000), resolution: 'false_alarm', closedAt: iso(now - 171 * min + 9000) },
@@ -179,6 +181,10 @@ export function demoSnapshot(now = Date.now()): SiteSnapshot {
     closed('i-4', 1, 205, 'PHONE_SEPARATED', '102동 4층', { workerResponse: 'okay', workerRespondedAt: iso(now - 205 * min + 4000), resolution: 'false_alarm', closedAt: iso(now - 205 * min + 4000) },
       ['충격 직전 0.28초 동안 거의 무게가 없었어요', '충격 전 화면이 켜져 있었어요']),
     closed('i-y', 5, 26 * 60, 'ON_BODY', '101동 5층', { resolution: 'no_help_needed' }, ['떨어지는 구간 없이 큰 충격만 있었어요']),
+    // 지난 며칠: 같은 층에서 여러 사람에게 반복된 충격 감지(괜찮다고 답함)
+    closed('i-w1', 12, 3 * 24 * 60 + 70, 'ON_BODY', '101동 3층', { workerResponse: 'okay', resolution: 'false_alarm' }, ['떨어지는 구간 없이 큰 충격만 있었어요']),
+    closed('i-w2', 1, 5 * 24 * 60 + 200, 'PHONE_SEPARATED', '102동 4층', { workerResponse: 'okay', resolution: 'false_alarm' }, ['충격 전 화면이 켜져 있었어요']),
+    closed('i-w3', 11, 2 * 24 * 60 + 30, 'ON_BODY', '지하주차장 램프', { responderId: 'u7', arrivedAt: iso(now - (2 * 24 * 60 + 28) * min), resolution: 'no_help_needed', confirmedFloor: -1 }, ['주머니 안(어둡고 가까움)이었어요']),
   ];
 
   const risk = (id: string, title: string, category: Risk['category'], zone: string, minutesAgo: number, status: Risk['status'], extra: Partial<Risk> = {}): Risk => ({
@@ -191,6 +197,7 @@ export function demoSnapshot(now = Date.now()): SiteSnapshot {
     risk('r3', '임시 분전반 문 열림', 'electric', '103동 2층', 128, 'awaiting_recheck', { fixedAt: iso(now - 20 * min), fixerName: '정수진', hasAfterPhoto: true }),
     risk('r4', '램프 진입부 신호수 부재', 'collision', '지하주차장 램프', 300, 'resolved', { fixedAt: iso(now - 250 * min), verifiedAt: iso(now - 240 * min), fixerName: '배성우', verifierName: '조은호', hasAfterPhoto: true, anonymous: true }),
     risk('r5', '안전난간 고정 볼트 풀림', 'fall', '101동 5층', 95, 'open', { assigneeId: 'u5', assigneeName: '한지훈', requestedAt: iso(now - 80 * min) }),
+    risk('r6', '슬래브 단부 안전난간 없음', 'fall', '102동 7층', 30 * 60, 'open', { anonymous: true }),
   ].map((r) => {
     const e = edits.risk.get(r.id);
     return e && r.status === 'open' ? { ...r, assigneeId: e.assigneeId, assigneeName: e.name, requestedAt: e.at } : r;

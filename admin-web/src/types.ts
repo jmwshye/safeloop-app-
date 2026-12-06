@@ -19,7 +19,23 @@ export type SitePlan = {
   updatedAt: string | null;
 };
 
-export type Zone = { id: string; name: string; polygon: LatLng[] };
+export type Zone = {
+  id: string;
+  name: string;
+  polygon: LatLng[];
+  /** 지상 층 수. 서버 칸 없음(합의 전). 없으면 기록에 나온 층만 그린다. */
+  floorsAbove?: number;
+  /** 지하 층 수 */
+  floorsBelow?: number;
+  /** 한 층 높이(m). 없으면 3 */
+  floorHeightM?: number;
+};
+
+/** 층 번호: 1 = 1층, -1 = 지하 1층, 0은 쓰지 않는다(서버 floor_plans와 같은 규칙). */
+export type Floor = number;
+
+/** 사고 폰이 보낸 기압. 서버 칸 없음(합의 전). 층은 범위로만 추정한다. */
+export type PressureReading = { nowHpa: number; baselineHpa: number; baselineAt: string };
 
 export type PeerStatus = 'pending' | 'mismatch' | 'statement_only' | 'photo_confirmed';
 export type DeviceState = 'carried' | 'not_carried' | 'unverified';
@@ -105,6 +121,9 @@ export type Incident = {
   location: (LatLng & { accuracyMeters: number | null }) | null;
   recipients: Recipient[];
   assessment: Assessment | null;
+  /** 도착한 동료가 마무리 때 고른 층(사람 확인). 서버 칸 없음(합의 전). */
+  confirmedFloor?: Floor | null;
+  pressure?: PressureReading | null;
 };
 
 export type RiskStatus = 'open' | 'awaiting_recheck' | 'resolved';
@@ -130,6 +149,8 @@ export type Risk = {
   verifierName: string | null;
   hasBeforePhoto: boolean;
   hasAfterPhoto: boolean;
+  /** 신고자가 고른 층(사람 확인). 서버 칸 없음(합의 전). 없으면 구역 글자("102동 4층")에서 읽는다. */
+  floor?: Floor | null;
 };
 
 export type TimelineEvent = {
