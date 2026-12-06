@@ -14,6 +14,9 @@ import kotlin.math.abs
  * 사무실·쇼핑몰 건물에서 손에 든 폰 2종(2021년)의 기록이다. 공사 현장 성능이 아니다. 실제 넘어짐은 없다.
  */
 class PressureDatasetEval {
+    /** 층 높이를 모를 때 비교용으로만 쓰는 가정값. 앱은 이 값으로 층을 말하지 않는다(12/6 결정). */
+    private val ASSUMED_FLOOR_M = 3.0
+
     data class Row(val at: Long, val device: String, val tag: String, val place: String, val hpa: Double)
 
     private val tagKo = mapOf(
@@ -81,7 +84,7 @@ class PressureDatasetEval {
         line()
         line("## 1. 기종 차이 (같은 사람이 두 폰을 같이 들고 다님)")
         line()
-        line("- 같은 시각 값 ${pairs.size}쌍. Sony − Samsung 중앙값 **${f2(offset)}hPa ≈ ${f1(offset * FloorEstimate.HPA_M)}m ≈ ${f1(offset * FloorEstimate.HPA_M / FloorEstimate.FLOOR_M)}개 층**.")
+        line("- 같은 시각 값 ${pairs.size}쌍. Sony − Samsung 중앙값 **${f2(offset)}hPa ≈ ${f1(offset * FloorEstimate.HPA_M)}m ≈ ${f1(offset * FloorEstimate.HPA_M / ASSUMED_FLOOR_M)}개 층(층 높이 3m로 볼 때)**.")
         line("- 기준값을 맞추지 않고 두 폰을 비교하면 이만큼 틀립니다. 같은 높이에서 기준값을 맞추는 이유입니다.")
 
         // 2. 기준값 맞춘 뒤 두 폰 비교. 두 폰은 늘 같은 높이라 정답은 0m.
@@ -131,7 +134,7 @@ class PressureDatasetEval {
             val base = FloorEstimate.Baseline(median(stops[0].map { it.hpa }), stops[0].last().at)
             val meds = stops.map { s -> median(s.map { it.hpa }) }
             val perFloor = meds.zipWithNext { a, b -> abs(a - b) }
-            line("- 한 층 기압 차이: ${perFloor.joinToString(", ") { f2(it) }}hPa, 평균 ${f2(perFloor.average())}hPa ≈ **${f1(perFloor.average() * FloorEstimate.HPA_M)}m**(앱 기본 층 높이 ${f1(FloorEstimate.FLOOR_M)}m).")
+            line("- 한 층 기압 차이: ${perFloor.joinToString(", ") { f2(it) }}hPa, 평균 ${f2(perFloor.average())}hPa ≈ **${f1(perFloor.average() * FloorEstimate.HPA_M)}m**(비교용 가정 층 높이 ${f1(ASSUMED_FLOOR_M)}m).")
             line()
             line("| 정답 | 높이 | 층 높이 3m로 본 범위 | 맞음 | 이 건물 층 높이로 본 범위 | 맞음 |")
             line("| --- | --- | --- | --- | --- | --- |")
@@ -139,10 +142,10 @@ class PressureDatasetEval {
             var hit3 = 0; var hitReal = 0
             stops.zip(truth).forEachIndexed { i, (s, f) ->
                 val h = FloorEstimate.aboveBaseline(base, meds[i], s[s.size / 2].at)!!
-                val r3 = FloorEstimate.floors(h); val rr = FloorEstimate.floors(h, realFloorM)
+                val r3 = FloorEstimate.floors(h, ASSUMED_FLOOR_M); val rr = FloorEstimate.floors(h, realFloorM)
                 if (r3 != null && f in r3) hit3++
                 if (rr != null && f in rr) hitReal++
-                line("| ${f}층 | ${f1(h.centerM)}±${f1(h.errorM)}m | ${FloorEstimate.floorLabel(h) ?: "말하지 않음"} | ${if (r3 != null && f in r3) "O" else "X"} | ${FloorEstimate.floorLabel(h, realFloorM) ?: "말하지 않음"} | ${if (rr != null && f in rr) "O" else "X"} |")
+                line("| ${f}층 | ${f1(h.centerM)}±${f1(h.errorM)}m | ${FloorEstimate.floorLabel(h, ASSUMED_FLOOR_M) ?: "말하지 않음"} | ${if (r3 != null && f in r3) "O" else "X"} | ${FloorEstimate.floorLabel(h, realFloorM) ?: "말하지 않음"} | ${if (rr != null && f in rr) "O" else "X"} |")
             }
             line()
             line("- 층 높이 3m: ${share(hit3, truth.size)}, 이 건물 층 높이: ${share(hitReal, truth.size)}. 층 높이를 동마다 정하는(W-8) 이유입니다.")
@@ -152,14 +155,14 @@ class PressureDatasetEval {
         line()
         line("## 4. 충격 판정의 기압 높이 규칙 (PR #30) 재생")
         line()
-        line("넘어짐이 없는 기록의 매 초를 충격 순간이라고 가정하고(판정은 3초 뒤), 폰이 주머니 속이라는 근거가 있다고 두었습니다(가장 불리한 경우). 사람이 2m 넘게 떨어졌다고 쓰면 모두 잘못된 주장입니다. 실제 넘어짐을 놓치지 않는지는 이 데이터로 볼 수 없습니다(단위 테스트로만 확인).")
+        line("넘어짐이 없는 기록의 매 초를 충격 순간이라고 가정하고(판정은 3초 뒤), 폰이 주머니 속이고 충격 직전 자유낙하도 있었다고 두었습니다(가장 불리한 경우). 실제 승강기·계단 이동은 자유낙하가 없어 12/6 규칙(자유낙하 0.25초 이상일 때만 기압 높이를 씀)으로 모두 빠집니다. 아래 표는 그 규칙이 없다고 쳤을 때 기압 모양만으로 거르는 정도입니다. 사람이 2m 넘게 떨어졌다고 쓰면 모두 잘못된 주장입니다. 실제 넘어짐을 놓치지 않는지는 이 데이터로 볼 수 없습니다(단위 테스트로만 확인).")
         line()
         data class Claim(val tag: String, val naive: Boolean, val pr30: Boolean, val rule: Boolean, val after: Boolean)
         fun personDrop(a: FallAssessment) = a.kind == FallKind.HEIGHT_DROP && a.dropRangeM != null
         val claims = data.values.flatMap { rows ->
             rows.filter { it.at - rows.first().at >= 12_000 && rows.last().at - it.at >= 3_000 }.mapNotNull { r ->
                 val samples = rows.filter { it.at in r.at - 12_000..r.at + 3_000 }.map { SensorTrace.Sample(it.at, SensorTrace.PRESSURE, it.hpa) }
-                val f = FallAssessment.features(samples, null, r.at, r.at + 3_000).copy(near = true, lux = 0.0)
+                val f = FallAssessment.features(samples, null, r.at, r.at + 3_000).copy(near = true, lux = 0.0, freeFallMs = FallAssessment.SUDDEN_FREE_FALL_MS)
                 val drop = f.pressureDropM ?: return@mapNotNull null
                 val a = FallAssessment.classify(f)
                 // #30 규칙 = 충격 뒤 움직임을 보지 않던 판정
