@@ -46,14 +46,14 @@ class FallAssessmentTest {
     }
 
     @Test fun pressureDropWithoutPocketEvidenceIsNotPersonHeight() {
-        val a = judge(trace(pressureDropM = 3.0), proximityMax = null)
+        val a = judge(trace(pressureDropM = 3.0, freeFallMs = 400), proximityMax = null)
         assertNotEquals(FallKind.HEIGHT_DROP, a.kind)
         assertTrue(a.phoneOnly)
     }
 
     @Test fun gustyPressureRaisesTheBar() {
         // 직전 기압이 ±0.15hPa(이웃 값 차이 약 2.5m) 흔들리면 기준이 약 7.5m로 올라가, 몇 m 변화는 높이로 쓰지 않는다.
-        val a = judge(trace(pressureDropM = 5.0, pressureNoise = 0.15, near = true, lux = 1.0))
+        val a = judge(trace(pressureDropM = 5.0, freeFallMs = 400, pressureNoise = 0.15, near = true, lux = 1.0))
         assertEquals(FallKind.ON_BODY, a.kind)
         assertNull(a.dropRangeM)
         assertTrue(a.reasons.any { it.contains("흔들림") })
@@ -75,9 +75,19 @@ class FallAssessmentTest {
         assertTrue(a.reasons.any { it.contains("충격 뒤에도") })
     }
 
+    @Test fun oneFloorHoistRideAroundTheImpactIsNotAFall() {
+        // 호이스트가 충격 1.5초 전에 출발해 1초 뒤에 한 층(3m) 내려와 멈춤. 앞뒤 구간은 모두 멈춰 있어 움직임으로는 못 거른다.
+        // 몸에 지닌 폰이 자유낙하하지 않았으니(승강기는 0.5G 아래로 안 내려감) 떨어졌다고 보지 않는다.
+        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> when { t < -1_500 -> 3.0; t < 1_000 -> 3.0 * (1_000 - t) / 2_500.0; else -> 0.0 } })
+        assertTrue(a.features.pressureDropM!! >= FallAssessment.HEIGHT_DROP_M)
+        assertNotEquals(FallKind.HEIGHT_DROP, a.kind)
+        assertNull(a.dropRangeM)
+        assertTrue(a.reasons.any { it.contains("자유낙하가 없어") })
+    }
+
     @Test fun realDropThenLyingStillKeepsTheHeight() {
         // 3m 떨어진 뒤 바닥에 멈춰 있음. 충격 뒤 기압이 그대로라 높이를 쓴다.
-        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> if (t < 0) 3.0 else 0.0 })
+        val a = judge(withPressure(trace(freeFallMs = 400, near = true, lux = 1.0)) { t -> if (t < 0) 3.0 else 0.0 })
         assertEquals(FallKind.HEIGHT_DROP, a.kind)
         assertEquals(0.0, a.features.pressureAfterMovingM!!, 0.05)
     }
@@ -92,20 +102,20 @@ class FallAssessmentTest {
 
     @Test fun walkingDownStairsThenFallingKeepsTheHeight() {
         // 초속 0.3m로 계단을 내려가다 3m 떨어지고 멈춤. 충격 뒤에는 멈춰 있으니 비탈이 아니다.
-        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> if (t < 0) -0.3 * t / 1000.0 + 3.0 else 0.0 })
+        val a = judge(withPressure(trace(freeFallMs = 400, near = true, lux = 1.0)) { t -> if (t < 0) -0.3 * t / 1000.0 + 3.0 else 0.0 })
         assertEquals(FallKind.HEIGHT_DROP, a.kind)
     }
 
     @Test fun climbingEarlierDoesNotHideARealDrop() {
         // 10~6초 전에 사다리로 3m 올라간 뒤 멈춰 있다가 3m 떨어짐. 직전 구간만 기준으로 삼아 떨어진 높이를 그대로 본다.
-        val a = judge(withPressure(trace(near = true, lux = 1.0)) { t -> when { t < -6_000 -> 0.0; t < 0 -> 3.0; else -> 0.0 } })
+        val a = judge(withPressure(trace(freeFallMs = 400, near = true, lux = 1.0)) { t -> when { t < -6_000 -> 0.0; t < 0 -> 3.0; else -> 0.0 } })
         assertEquals(FallKind.HEIGHT_DROP, a.kind)
         assertEquals(3.0, a.features.pressureDropM!!, 0.05)
     }
 
 
     @Test fun pressureDropInPocketIsHeightDropWithRange() {
-        val a = judge(trace(pressureDropM = 3.0, near = true, lux = 2.0))
+        val a = judge(trace(pressureDropM = 3.0, freeFallMs = 400, near = true, lux = 2.0))
         assertEquals(FallKind.HEIGHT_DROP, a.kind)
         assertEquals(3.0, a.features.pressureDropM!!, 0.05)
         assertEquals(2.0, a.dropRangeM!!.start, 0.01)
