@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.hardware.*
 import android.location.Location
 import android.location.LocationManager
@@ -56,15 +57,26 @@ class SafetyService : Service(), SensorEventListener {
         nm.createNotificationChannel(NotificationChannel("alerts", "안전 확인 요청", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) })
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 2, Intent(this, SafetyService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
+        val preview = prefs.getBoolean("previewMonitoring", false)
+        val canShare = !preview && hasLocationPermission()
         val notification = NotificationCompat.Builder(this, "monitor").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("안전고리 · 움직임 감시 중").setContentText("휴대폰을 몸에 휴대하세요.")
+            .setContentTitle("안전고리 · 움직임 감시 중")
+            .setContentText(if (canShare) "동료 호출을 위해 근무 중 최근 위치를 사용해요." else "휴대폰을 몸에 휴대하세요.")
             .setOngoing(true).setContentIntent(open).addAction(0, "감시 종료", stop).build()
-        if (Build.VERSION.SDK_INT >= 34) {
-            val special = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            // 위치 유형은 위치 권한이 있고 앱이 앞에 있을 때만 켤 수 있다. 시스템이 뒤에서 다시 켤 때 막히면 위치 없이 감시한다.
-            try { startForeground(101, notification, if (locationAllowed()) special or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else special) }
-            catch (_: SecurityException) { startForeground(101, notification, special) }
-        } else startForeground(101, notification)
+        // 위치 유형은 위치 권한이 있고 앱이 앞에 있을 때만 켤 수 있다. 시스템이 뒤에서 다시 켤 때 막히면 위치 없이 감시한다.
+        var shareLocation = false
+        if (Build.VERSION.SDK_INT >= 29) {
+            val motionType = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+            if (canShare) {
+                shareLocation = runCatching {
+                    startForeground(101, notification, motionType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                }.isSuccess
+            }
+            if (!shareLocation) startForeground(101, notification, motionType)
+        } else {
+            startForeground(101, notification)
+            shareLocation = canShare
+        }
         val repo = Repository(this)
         monitorSession = repo.sessionId
         monitorSite = repo.siteId
@@ -89,23 +101,28 @@ class SafetyService : Service(), SensorEventListener {
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeLoop:MotionMonitoring").apply { acquire() }
         prefs.edit().putBoolean("monitoring", true).apply()
         prefs.registerOnSharedPreferenceChangeListener(safeAnswer)
-        if (!prefs.getBoolean("previewMonitoring", false)) { scope.launch { heartbeat() }; watchLocation() }
+        if (!preview) {
+            if (shareLocation) watchLocation()
+            scope.launch { heartbeat(shareLocation) }
+        }
     }
-
-    private fun locationAllowed() = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** 감시하는 동안 30초 남짓마다 위치를 받아 둔다. 신호를 보낼 때 위치를 새로 기다리지 않는다. 전송을 늦추지 않기 위해서다. */
     private fun watchLocation() {
-        if (!locationAllowed()) return
+        if (!hasLocationPermission()) return
         val manager = getSystemService(LocationManager::class.java) ?: return
         val provider = locationProviders(Build.VERSION.SDK_INT).firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) } ?: return
-        val request = LocationRequestCompat.Builder(30_000).setMinUpdateIntervalMillis(15_000).setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY).build()
+        val request = LocationRequestCompat.Builder(10_000).setMinUpdateIntervalMillis(5_000).setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY).build()
         try { LocationManagerCompat.requestLocationUpdates(manager, provider, request, locationListener, Looper.getMainLooper()); locations = manager }
         catch (_: SecurityException) { } catch (_: IllegalArgumentException) { }
     }
 
-    private suspend fun heartbeat() {
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+
+    private suspend fun heartbeat(shareLocation: Boolean) {
         val repo = Repository(this)
         while (scope.isActive) {
             if (repo.sessionId != monitorSession || repo.siteId != monitorSite) { stopSelf(); return }
@@ -115,7 +132,10 @@ class SafetyService : Service(), SensorEventListener {
                 val id = attendance["id"] as String
                 val observed = prefs.getString("deviceState", null)
                 if (id == prefs.getString("attendanceId", null) && observed in setOf("carried", "not_carried")) {
-                    repo.request("PUT", "/attendances/$id/device-status", mapOf("state" to observed, "observedAt" to serverInstantNow()))
+                    val body = mutableMapOf<String, Any?>("state" to observed)
+                    if (shareLocation && observed == "carried") body["location"] = lastLocation(30_000)
+                    body["observedAt"] = serverInstantNow()
+                    repo.request("PUT", "/attendances/$id/device-status", body)
                 }
             } catch (error: ApiException) {
                 if (error.status == 401 || error.status == 403 || error.code == "SHIFT_NOT_ACTIVE") { stopSelf(); return }
@@ -205,7 +225,7 @@ class SafetyService : Service(), SensorEventListener {
         val body = mutableMapOf<String, Any?>("siteId" to monitorSite, "requestId" to requestId, "source" to "abnormal_movement", "detectedAt" to detectedAt.toString(), "sensorWindow" to window)
         prefs.getString("signalAttendance", null)?.let { body["attendanceId"] = it }
         peakG?.let { body["peakG"] = it }
-        lastLocation()?.let { body["location"] = it }
+        lastLocation(120_000, detectedAt.toEpochMilli())?.let { body["location"] = it }
         synchronized(Repository.signalLock) {
             if (prefs.getString("localAlert", null) != requestId || !expected.matches(repo.identity)) return
             prefs.edit().putString("pendingSignal", org.json.JSONObject(body).toString()).commit()
@@ -266,13 +286,19 @@ class SafetyService : Service(), SensorEventListener {
         scope.launch { runCatching { TraceStore.save(this@SafetyService, TraceFile.encode(meta, samples, impact)) } }
     }
 
-    private fun lastLocation(): Map<String, Any>? {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+    private fun lastLocation(maxAgeMs: Long, atMs: Long = System.currentTimeMillis()): Map<String, Any>? {
+        if (!hasLocationPermission()) return null
         return try {
-            val manager = getSystemService(LOCATION_SERVICE) as LocationManager
-            val location = freshestFix(listOfNotNull(lastFix) + manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }, SystemClock.elapsedRealtimeNanos()) ?: return null
-            if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 0f..100000f || !location.latitude.isFinite() || !location.longitude.isFinite() || location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) null
-            else mapOf("latitude" to location.latitude, "longitude" to location.longitude, "accuracyMeters" to location.accuracy.toDouble())
+            val manager = getSystemService(LocationManager::class.java)
+            val elapsedNow = SystemClock.elapsedRealtimeNanos()
+            val wallNow = System.currentTimeMillis()
+            val fix = (listOfNotNull(lastFix) + manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) })
+                .filter { it.hasAccuracy() && it.accuracy.isFinite() && it.accuracy in 0f..100_000f && it.latitude.isFinite() && it.longitude.isFinite() && it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
+                .map { it to wallNow - (elapsedNow - it.elapsedRealtimeNanos) / 1_000_000 }
+                .filter { (_, capturedAt) -> atMs - capturedAt in 0..maxAgeMs }
+                .minWithOrNull(compareBy({ it.first.accuracy + (atMs - it.second) / 1000.0 }, { -it.second })) ?: return null
+            mapOf("latitude" to fix.first.latitude, "longitude" to fix.first.longitude,
+                "accuracyMeters" to fix.first.accuracy.toDouble(), "capturedAt" to Instant.ofEpochMilli(ServerClock.toServer(fix.second)).toString())
         } catch (_: SecurityException) { null }
     }
     private fun notifySelf(call: String?, body: String, localId: String? = null) {

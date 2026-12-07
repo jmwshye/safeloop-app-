@@ -195,7 +195,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState",state.deviceState).apply()
   if(!state.preview&&enabled)repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to "carried","observedAt" to serverInstantNow()))
   if(enabled)ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))else app.stopService(Intent(app,SafetyService::class.java))
-  update(state.copy(monitoring=enabled));feedback=if(enabled)"감시 중에는 휴대폰을 몸에 휴대해 주세요." else "움직임 감시를 종료했어요."
+  update(state.copy(monitoring=enabled));feedback=when{!enabled->"움직임 감시를 종료했어요.";state.preview->"감시 중에는 휴대폰을 몸에 휴대해 주세요.";else->"감시 중에는 휴대폰을 몸에 휴대해 주세요. 위치 권한이 있으면 동료 호출에 최근 위치를 사용해요."}
  }
  fun highRisk(task:String?)=action {
   if(state.preview){require(state.currentShift!=null);val prompt=WorkPrompt(UUID.randomUUID().toString(),if(task==null)"high_risk_end" else "high_risk_start",now,"pending");update(state.copy(highRiskTask=task,highRiskStartedAt=task?.let{now},prompts=state.prompts+prompt));event("고위험 작업",task?.let(::highRiskLabel)?:"종료")}

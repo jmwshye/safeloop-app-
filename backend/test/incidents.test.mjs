@@ -1350,5 +1350,114 @@ test(
         });
       },
     );
+    await t.test(
+      '같은 작업동의 가장 가까운 동료만 먼저 호출하고 수락 뒤 신고 좌표 제공',
+      async () => {
+        const outOfBuilding = await user('다른 작업동 동료');
+        const capturedAt = new Date().toISOString();
+        clock = Date.parse(capturedAt) + 1000;
+        await service.dispatchPending();
+        // 앞 시험이 기기 토큰을 옮겼을 수 있어 가장 가까운 동료의 기기를 새로 등록한다.
+        await ok(zone, '/push-devices/' + randomUUID(), 'PUT', {
+          fcmToken: 'nearest-' + zone.id,
+        });
+        // 앞 시험이 퇴근시킨 사람은 이 시험용 근무를 새로 연다.
+        for (const who of [worker, buddy, zone]) {
+          const { rowCount } = await db.query(
+            'select 1 from attendances where site_id=$1 and user_id=$2 and checked_out_at is null',
+            [siteId, who.id],
+          );
+          if (!rowCount)
+            await db.query(
+              "insert into attendances(user_id,site_id,work_date,checked_in_at,zone) values($1,$2,'2026-11-20',$3,'A동')",
+              [who.id, siteId, new Date(clock - 60_000)],
+            );
+        }
+        await db.query(
+          "insert into site_memberships(site_id,user_id,occupation,zone) values ($1,$2,'목공','B동')",
+          [siteId, outOfBuilding.id],
+        );
+        await db.query(
+          "insert into attendances(user_id,site_id,work_date,checked_in_at,zone) values($1,$2,'2026-10-30',$3,'B동')",
+          [outOfBuilding.id, siteId, new Date(clock - 60_000)],
+        );
+        // 앞 시험에서 만든 다른 동료는 이 작업동 후보에서 뺀다.
+        await db.query(
+          "update attendances set zone='C동' where site_id=$1 and checked_out_at is null and not (user_id=any($2::uuid[]))",
+          [siteId, [worker.id, buddy.id, zone.id, outOfBuilding.id]],
+        );
+        await db.query(
+          'update attendances set zone=$2 where site_id=$1 and user_id=any($3::uuid[])',
+          [siteId, 'A동', [worker.id, buddy.id, zone.id]],
+        );
+        await db.query(
+          'update attendances set checked_in_at=$2, high_risk_task=null, high_risk_started_at=null where site_id=$1 and user_id=$3 and checked_out_at is null',
+          [siteId, new Date(clock - 60_000), zone.id],
+        );
+        for (const [who, latitude] of [
+          [buddy, 37.001],
+          [zone, 37.00027],
+          [outOfBuilding, 37.00001],
+        ]) {
+          const {
+            rows: [shift],
+          } = await db.query(
+            'select id from attendances where site_id=$1 and user_id=$2 and checked_out_at is null',
+            [siteId, who.id],
+          );
+          await ok(who, '/attendances/' + shift.id + '/device-status', 'PUT', {
+            state: 'carried',
+            observedAt: capturedAt,
+            location: {
+              latitude,
+              longitude: 127,
+              accuracyMeters: 4,
+              capturedAt,
+            },
+          });
+        }
+        const location = {
+          latitude: 37,
+          longitude: 127,
+          accuracyMeters: 5,
+          capturedAt,
+        };
+        const incident = await start({
+          ...startBody(),
+          source: 'manual_help',
+          location,
+        });
+        caseId = incident.id;
+        assert.deepEqual(
+          incident.recipients.map(({ userId }) => userId),
+          [zone.id],
+        );
+        assert.equal((await req(buddy, path(''))).status, 404);
+        assert.equal((await req(outOfBuilding, path(''))).status, 404);
+        // 앞 시험이 남긴 알림이 먼저 나가므로 한 번에 8개씩 다 나갈 때까지 보낸다.
+        for (let i = 0; i < 5; i++) await service.dispatchPending();
+        assert.deepEqual(
+          sent
+            .filter(
+              ({ payload }) =>
+                payload.incidentId === caseId &&
+                payload.type === 'incident_alert',
+            )
+            .map(({ payload }) => payload.recipientId),
+          [zone.id],
+        );
+        const accepted = (await ok(zone, path('/accept'), 'PUT', {})).incident;
+        assert.equal(accepted.status, 'responding');
+        assert.equal(accepted.responderId, zone.id);
+        assert.deepEqual(accepted.location, location);
+        await ok(zone, path('/arrival'), 'PUT', {});
+        await ok(zone, path('/observation'), 'PUT', {
+          condition: 'appears_safe',
+        });
+        await ok(zone, path('/resolution'), 'PUT', {
+          reason: 'no_help_needed',
+        });
+      },
+    );
   },
 );

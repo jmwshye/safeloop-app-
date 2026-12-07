@@ -7,6 +7,9 @@ object Direction {
     /** 내가 보는 방향 부채꼴의 폭 */
     const val CONE_DEG = 60f
     private const val EARTH_M = 6_371_000.0
+    private const val MAX_DISTANCE_ACCURACY_M = 100f
+    private const val MAX_DIRECTION_ACCURACY_M = 60f
+    private const val MAX_DIRECTION_ACCURACY_RATIO = 0.6f
 
     /** -180~180. 양수면 오른쪽 */
     fun relative(bearingToTarget: Float, heading: Float): Float = (((bearingToTarget - heading) % 360 + 540) % 360) - 180
@@ -25,14 +28,26 @@ object Direction {
         }
     }
 
-    /** 거리는 정확한 척하지 않는다. 오차가 거리보다 크면 방향을 믿지 말라고 한다. */
-    fun distanceText(meters: Float, accuracyMeters: Float?): String = when {
-        accuracyMeters != null && accuracyMeters >= meters -> "가까이 있어요"
+    /** 표시 조건을 통과한 거리의 반올림 문구. */
+    fun distanceText(meters: Float): String = when {
         meters < 100 -> "약 ${roundTo(meters.roundToInt(), 5).coerceAtLeast(5)}m"
         else -> "약 ${roundTo(meters.roundToInt(), 10)}m"
     }
 
-    fun directionReliable(meters: Float, accuracyMeters: Float?) = accuracyMeters == null || accuracyMeters < meters
+    fun combinedAccuracy(myAccuracy: Float?, targetAccuracy: Float?): Float? {
+        if (myAccuracy == null || !myAccuracy.isFinite() || myAccuracy < 0f) return null
+        if (targetAccuracy == null || !targetAccuracy.isFinite() || targetAccuracy < 0f) return null
+        return myAccuracy + targetAccuracy
+    }
+
+    fun distanceReliable(meters: Float, accuracyMeters: Float?): Boolean =
+        meters.isFinite() && meters > 0f && accuracyMeters != null &&
+            accuracyMeters in 0f..MAX_DISTANCE_ACCURACY_M
+
+    fun directionReliable(meters: Float, accuracyMeters: Float?): Boolean =
+        accuracyMeters != null && distanceReliable(meters, accuracyMeters) &&
+            accuracyMeters <= MAX_DIRECTION_ACCURACY_M &&
+            accuracyMeters <= meters * MAX_DIRECTION_ACCURACY_RATIO
 
     /**
      * 부지 그림의 틀. 위쪽이 북쪽이고 원점(위도·경도)에서 동쪽·북쪽 m로 위치를 잰다.
@@ -70,7 +85,7 @@ object Direction {
     }
 
     /** 체험 모드의 가상 동료 거리. 위치 오차보다 충분히 멀어야 방향이 보인다. */
-    fun previewMeters(accuracyMeters: Float?): Double = max(25.0, (accuracyMeters ?: 0f) * 2.0).coerceAtMost(150.0)
+    fun previewMeters(accuracyMeters: Float?): Double = max(25.0, (accuracyMeters ?: 0f) * 3.0).coerceAtMost(150.0)
 
     /** 체험 모드: 내 위치에서 bearing 방향으로 meters 떨어진 가상 위치 */
     fun offset(latitude: Double, longitude: Double, bearingDeg: Double, meters: Double): Pair<Double, Double> {

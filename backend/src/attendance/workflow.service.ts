@@ -11,6 +11,7 @@ import {
   workPrompts,
 } from '../database/schema.js';
 import { IncidentService } from '../incidents/incident.service.js';
+import { candidateLocationMaxAgeMs } from '../incidents/candidate-selection.js';
 import { appendEvent, bindPhoto } from '../records/records.js';
 import { enqueueNotice } from '../records/notices.js';
 import { denySite, requireSiteForeman } from '../sites/site-access.js';
@@ -76,7 +77,26 @@ export class WorkflowService {
       const age = now.valueOf() - observedAt.valueOf();
       if (age < -10_000 || age >= freshnessMs)
         conflict('DEVICE_READING_STALE', '최신 기기 상태를 다시 보내 주세요.');
-      const values = { state: input.state, observedAt, receivedAt: now };
+      const capturedAt = input.location
+        ? Date.parse(input.location.capturedAt)
+        : NaN;
+      const location =
+        input.state === 'carried' &&
+        input.location &&
+        capturedAt >=
+          Math.max(
+            shift.checkedInAt.valueOf(),
+            now.valueOf() - candidateLocationMaxAgeMs,
+          ) &&
+        capturedAt <= observedAt.valueOf()
+          ? input.location
+          : null;
+      const values = {
+        state: input.state,
+        observedAt,
+        receivedAt: now,
+        location,
+      };
       const [current] = await tx
         .insert(shiftDevices)
         .values({ attendanceId: id, ...values })

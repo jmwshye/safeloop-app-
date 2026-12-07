@@ -247,6 +247,7 @@
 **기기 휴대 상태 기록** · `PUT /attendances/{id}/device-status`
 
 - **요청** `state`는 `carried`(휴대) 또는 `not_carried`(미휴대). `observedAt`은 측정 시각.
+- **선택** `location`은 `latitude`, `longitude`, `accuracyMeters`, `capturedAt`. 근무 중 휴대 상태의 측정값만 최근 위치 한 건으로 덮어쓴다. 후보 좌표는 호출 시점 기준 최대 45초까지 거리 비교에 사용한다. 퇴근 시 기기 상태와 함께 삭제한다.
 - **응답** `device.state`와 `device.lastSeenAt`. 5분간 새 신호가 없으면 `unverified`.
 
 **고위험 작업 시작·종료** · `PUT /attendances/{id}/high-risk`
@@ -278,7 +279,7 @@
 
 | 선택 필드 | 보낼 값 |
 | --- | --- |
-| `location` | 사건 당시 `latitude`, `longitude`, `accuracyMeters`. 출근용 `capturedAt`은 제외 |
+| `location` | 사건 위치의 `latitude`, `longitude`, `accuracyMeters`, 선택적인 위치 측정 시각 `capturedAt` |
 | `detectedAt` · `attendanceId` | 충격을 감지한 원래 시각(ISO 8601)과 당시 출근 ID. 오프라인 재시도 시 같은 값 사용. 폰 시계 차이로 서버 시각보다 늦으면 서버 시각, 출근보다 이르면 출근 시각으로 맞추고 원래 값은 기록 `details.deviceTime`에 남김. 수신 `occurredAt`(호출 요청 시각 기준)·전화 화면 `openedAt`(사건 시작 시각 기준)도 같음 |
 | `peakG` | 최대 가속도(g) |
 | `sensorWindow` | 충격 전후 15초의 `offsetMs`·`accelerationG` 표본, 최대 300개 |
@@ -301,7 +302,7 @@
 | `incident.status` | 의미 |
 | --- | --- |
 | `awaiting_worker` | `workerDueAt`까지 15초간 당사자 응답 대기. 직접 도움 요청은 이 단계를 건너뜀 |
-| `calling` | 근무 중인 지정 동료와 반장 호출. 30초 무응답 시 같은 구역 동료 한 명씩 확대(고위험 작업·다른 사건 대응 중인 대체 동료 제외). 퇴근을 누르지 않은 채 출근 24시간이 지난 근무는 지정 동료·대체 동료·대응자로 보지 않음 |
+| `calling` | 같은 작업동의 응답 가능한 후보 중 신고 위치에 수평 직선거리로 가장 가까운 동료에게 먼저 알림. 양쪽 반경이 각각 80m 이하이고, 신고 위치가 사건 기준 30초 이내, 후보 위치가 호출 기준 45초 이내일 때 거리 비교. 거리로 고르기 어려우면 기존 지정 동료·반장 호출과 같은 작업동 추가 호출 사용. 우선 호출에 응답이 없거나 거절하면 반장에게 알리고 다음 후보로 확대. 퇴근을 누르지 않은 채 출근 24시간이 지난 근무는 지정 동료·대체 동료·대응자로 보지 않음 |
 | `unanswered` | 수락자가 없고 지금 호출할 동료가 없음. 기존 초대는 수락 가능. 당사자가 근무 중이고 괜찮다고 답하지 않았으면 30초마다 새로 대응할 수 있게 된 동료를 찾아 호출하고 `calling`으로 돌아감. 이 상태의 `nextCallAt`은 `null` |
 | `responding` · `arrived` | 수락자가 이동 중 · 현장 도착 |
 | `closed` | 사건 종료. `resolution`과 `closedAt`에 종료 사유와 시각 |
