@@ -38,19 +38,21 @@ data class WorkerActions(
  when{
   s.todayShift==null->TodayBeforeWork(s,onSheet,onLocation)
   s.currentShift==null->TodayAfterWork(s,onSheet)
+  s.staleShift(now())->TodayStaleShift(s,now)
   showsTasks(s,skippedTasks)->TodayTasks(s,{route->{onSheet(route)}},onSkip)
   else->TodayWorking(s,now,onSheet,onMonitoring,highRiskCheck)
  }
- if(!pinned)TodayAction(s,skippedTasks,onSheet,onPage)
+ if(!pinned)TodayAction(s,skippedTasks,onSheet,onPage,now())
 }
 
 private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.checkCount==3&&s.peerChecked)&&!skipped&&!s.monitoring
 
 // 오늘 탭의 주 버튼 하나. 글자를 크게 써도 스크롤 없이 보이도록 하단 탭 위에 고정한다.
-@Composable fun TodayAction(s:WorkerState,skipped:Boolean,onSheet:(String)->Unit,onPage:(WorkerPage)->Unit){
+@Composable fun TodayAction(s:WorkerState,skipped:Boolean,onSheet:(String)->Unit,onPage:(WorkerPage)->Unit,now:Long=System.currentTimeMillis()){
  val action: Pair<String,()->Unit> = when{
   s.todayShift==null->"출근하기" to {onSheet("attendance")}
   s.currentShift==null->"오늘의 기록 보기" to {onPage(WorkerPage.RECORDS)}
+  s.staleShift(now)->"퇴근하기" to {onSheet("checkout")}
   showsTasks(s,skipped)->if(s.checkCount==3)"동료 찍기" to {onSheet("peer")} else "3가지 확인하기" to {onSheet("checklist")}
   else->return
  }
@@ -91,11 +93,16 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
 }}
 @Composable private fun BuddySummary(s:WorkerState){SLCard{
  Text("오늘의 안전 동료",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
- Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text(s.buddyZone,fontSize=14.sp,color=Muted)};SLPill(peerLabel(s.peerStatus),amber=!s.peerChecked)}
+ Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text(s.buddyZone,fontSize=14.sp,color=Muted)};SLPill(if(s.waitingForBuddyPhoto())"동료 촬영 대기" else peerLabel(s.peerStatus),amber=!s.peerChecked)}
 }}
+/** 내가 동료를 찍어 저장했고 동료가 나를 찍기를 기다린다. "촬영 전"으로 두면 내 사진이 사라진 것처럼 보인다(U26). */
+internal fun WorkerState.waitingForBuddyPhoto()=peerStatus=="pending"&&peerEvidence.any{it.checkerId==uid}
+// 서버(PR #41 buddy.callable)가 지금 사건이 나도 이 동료를 부르지 않는다고 하면(출근 전·퇴근·출근 24시간 지남)
+// 점검·휴대 상태보다 먼저 알린다. 값이 없는 서버는 예전처럼 본다.
+internal fun buddySummary(s:WorkerState)="${s.buddyName} · ${when{!s.buddyCallable->"호출 안 됨";s.peerChecked->peerLabel(s.peerStatus);else->s.buddyState}}"
 internal fun peerLabel(status:String)=when(status){"photo_confirmed"->"사진 교차 확인";"statement_only"->"사진 없는 확인";"mismatch"->"불일치";else->"촬영 전"}
 // 1초마다 바뀌는 근무 시간은 이 칸에서만 읽어, 오늘 탭 전체가 매초 다시 그려지지 않게 한다.
-@Composable private fun WorkSummary(s:WorkerState,next:WorkPrompt?,now:()->Long){FlatCard(listOfNotNull("근무 시간" to durationText(s.currentShift!!.start,now()),"안전 동료" to "${s.buddyName} · ${if(s.peerChecked)peerLabel(s.peerStatus) else s.buddyState}",next?.let{"다음 확인" to clockText(it.dueAt)}))}
+@Composable private fun WorkSummary(s:WorkerState,next:WorkPrompt?,now:()->Long){FlatCard(listOfNotNull("근무 시간" to durationText(s.currentShift!!.start,now()),"안전 동료" to buddySummary(s),next?.let{"다음 확인" to clockText(it.dueAt)}))}
 internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/60000).coerceAtLeast(0);return "${minutes/60}시간 ${minutes%60}분"}
 
 // 2-1 오늘 · 작업 중. 고위험·미휴대 상태는 맨 위 카드가 바뀐다.
@@ -112,13 +119,25 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
  }
  val next=s.prompts.firstOrNull{it.state=="scheduled"}
  WorkSummary(s,next,now)
- if(s.checkCount<3||!s.peerChecked)SLCard(Modifier.clickable{onSheet(if(s.checkCount<3)"checklist" else "peer")}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text("남은 작업 전 확인",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("3가지 확인 ${s.checkCount}/3 · 동료 ${peerLabel(s.peerStatus)}",fontSize=14.sp,color=Muted)};SLIcon("chevron",Modifier.size(20.dp),Muted)}}
+ if(s.checkCount<3||!s.peerChecked)SLCard(Modifier.clickable{onSheet(if(s.checkCount<3)"checklist" else "peer")}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text("남은 작업 전 확인",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("3가지 확인 ${s.checkCount}/3 · ${if(s.waitingForBuddyPhoto())"동료 촬영 대기" else "동료 "+peerLabel(s.peerStatus)}",fontSize=14.sp,color=Muted)};SLIcon("chevron",Modifier.size(20.dp),Muted)}}
  // 2-4 지금 하는 작업을 말로 남긴다. 녹음은 이 폰에만 저장한다.
  if(Features.TASK_VOICE)SLCard{Text("지금 하는 작업 말하기",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("말로 작업을 기록할 수 있어요. 녹음은 이 폰에만 저장돼요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("말로 작업 남기기",{onSheet("task-voice")},secondary=true,icon="mic")}
  if(s.highRiskTask==null)SLCard{Text("비계·사다리·개구부 작업이에요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("작업 종류와 시작 시각을 기록해요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("고위험 작업 시작",{onSheet("high-risk")},secondary=true)}
  else if(!s.monitoring)SLCard(color=PaleAmber){Text("고위험 작업 중이지만 움직임 감시가 꺼져 있어요.",fontSize=15.sp,color=Amber);SLButton("고위험 작업 끝내기",{onSheet("high-risk")},secondary=true)}
  SLCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("움직임 감시",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Switch(s.monitoring,onMonitoring,colors=SwitchDefaults.colors(checkedTrackColor=Brand))};HorizontalDivider(color=Line);Row(Modifier.fillMaxWidth().clickable{onSheet("carried")}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("기기 휴대 상태",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);SLPill(when(s.deviceState){"carried"->"휴대 중";"not_carried"->"미휴대";else->"확인 안 됨"},amber=!s.carried)}}
  SLButton("퇴근하기",{onSheet("checkout")},secondary=true,icon="logout")
+}
+
+// 퇴근 기록 필요(와이어프레임 7장). 출근 24시간이 지나면 서버가 이 근무를 동료 호출에서 뺀다.
+// 지금 일하는 중이면 퇴근한 뒤 다시 출근해야 다시 호출 대상이 된다. 주 버튼은 TodayAction의 퇴근하기.
+@Composable private fun TodayStaleShift(s:WorkerState,now:()->Long){
+ SLCard(color=PaleAmber){
+  SLPill("퇴근 확인 필요",amber=true)
+  Text("퇴근 기록이\n필요해요",fontSize=26.sp,lineHeight=34.sp,fontWeight=FontWeight.Bold,color=Ink)
+  Text("출근한 지 24시간이 지나 동료 호출에서 빠졌어요. 지금 일하는 중이면 퇴근한 뒤 다시 출근해 주세요.",fontSize=15.sp,lineHeight=23.sp,color=Ink)
+  DetailRow("출근 시각",dayClockText(s.currentShift?.start))
+ }
+ WorkSummary(s,null,now)
 }
 
 // 퇴근 후
@@ -136,7 +155,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
  SLCard{if(s.events.isEmpty())EmptyState("records","오늘 남은 기록이 없어요","출근과 안전 확인이 여기에 쌓여요.")else s.events.take(4).forEach{EventRow(it,s.preview)}}
 }
 
-fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락자 없음" else if(c.status=="closed")"안전 확인 완료" else if(c.status=="accepted")"현장 확인 진행 중" else if(c.stage=="self")"본인 응답 대기" else if(c.isSubject(uid))"동료 응답 대기" else "동료 확인 요청"
+fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락자 없음" else if(c.status=="closed")(if(c.closedWithoutResponder)"반장 확인 종료" else "안전 확인 완료") else if(c.status=="accepted")"현장 확인 진행 중" else if(c.stage=="self")"본인 응답 대기" else if(c.isSubject(uid))"동료 응답 대기" else "동료 확인 요청"
 @Composable fun CallSummary(c:WorkerCall,uid:String,onClick:()->Unit){Surface(Modifier.fillMaxWidth().clickable(onClick=onClick),color=if(c.status=="closed")OkSoft else PaleAmber,shape=RoundedCornerShape(16.dp)){
  Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
   SLIcon(if(c.status=="closed")"shield" else "bell",tint=if(c.status=="closed")Ok else Amber)

@@ -97,4 +97,21 @@ class WorkerFlowTest {
   assertEquals("사진 없는 진술",ppeReportLabel("checked","statement"))
   assertEquals("사진 미확인",ppeReportLabel("checked","missing_photo"))
  }
+ @Test fun shiftLeftOpenForADayAsksForCheckoutInsteadOfWorking(){
+  // 퇴근을 누르지 않은 채 출근 24시간이 지나면 서버가 동료 호출에서 뺀다. "근무 중"으로 두지 않고 퇴근 기록을 요청한다.
+  val start=1_000_000_000L
+  val shift=WorkEntry("shift","2026-12-04",start,siteId="A")
+  val live=WorkerState.live("worker","가짜 작업자").copy(siteId="A",work=listOf(shift),liveAttendanceId=shift.id)
+  assertFalse(live.staleShift(start+23*60*60_000L))
+  assertTrue(live.staleShift(start+STALE_SHIFT_MS))
+  assertTrue(live.staleShift(start+25*60*60_000L))
+  // 퇴근한 근무와 체험 모드는 해당하지 않는다.
+  assertFalse(live.copy(work=listOf(shift.copy(end=start+60_000L))).staleShift(start+25*60*60_000L))
+  assertFalse(live.copy(preview=true).staleShift(start+25*60*60_000L))
+  // 폰 시계가 서버보다 1시간 느려도 서버 시각으로 잰다.
+  try{
+   ServerClock.record(serverDateMs=start+24*60*60_000L,receivedAtMs=start+23*60*60_000L)
+   assertTrue(live.staleShift(start+23*60*60_000L))
+  }finally{ServerClock.reset()}
+ }
 }

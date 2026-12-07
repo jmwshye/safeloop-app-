@@ -105,15 +105,18 @@ private fun cardEdge(color:Color)=when(color){Color.White->Line;BrandSoft->Color
 // 주 버튼은 아래 3px 그림자가 있고 누르면 2px 내려간다. 장갑을 낀 손에서도 눌림이 보여야 한다.
 @Composable fun SLButton(text:String,onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,secondary:Boolean=false,icon:String?=null,color:Color=Brand,large:Boolean=false){
  val press=remember{MutableInteractionSource()};val pressed by press.collectIsPressedAsState();val drop=if(pressed&&enabled)2.dp else 0.dp
+ // 긴급 시트에서는 방금 밀린 버튼의 누름을 버린다. 빨간 버튼(119)은 막지 않는다.
+ val (tracked,click)=guardedClick(onClick,exempt=color==Danger)
  val shape=RoundedCornerShape(12.dp);val fill=if(secondary)Color.White else if(enabled)color else NeutralFill;val ink=if(secondary)Ink else if(enabled)Color.White else Muted
  val shade=if(secondary)Line else if(!enabled)Color(0xFFDADBD6) else when(color){Danger->Color(0xFF8E2219);Ok->Color(0xFF155A38);else->BrandDark}
- Box(modifier.fillMaxWidth().background(shade,shape)){
-  Row(Modifier.padding(top=drop,bottom=3.dp-drop).fillMaxWidth().heightIn(min=if(large)72.dp else if(secondary)52.dp else 58.dp).background(fill,shape).then(if(secondary)Modifier.border(1.5.dp,Line,shape)else Modifier).clickable(press,null,enabled,role=Role.Button,onClick=onClick).padding(horizontal=20.dp,vertical=8.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+ // 누르면 안쪽이 2dp 내려가므로 밀림은 움직이지 않는 바깥 상자로 잰다.
+ Box(modifier.fillMaxWidth().then(tracked).background(shade,shape)){
+  Row(Modifier.padding(top=drop,bottom=3.dp-drop).fillMaxWidth().heightIn(min=if(large)72.dp else if(secondary)52.dp else 58.dp).background(fill,shape).then(if(secondary)Modifier.border(1.5.dp,Line,shape)else Modifier).clickable(press,null,enabled,role=Role.Button,onClick=click).padding(horizontal=20.dp,vertical=8.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
    if(icon!=null){SLIcon(icon,Modifier.size(21.dp),ink);Spacer(Modifier.width(8.dp))};Text(text,fontSize=if(large)21.sp else if(secondary)16.sp else 18.sp,fontWeight=FontWeight.Bold,color=ink,textAlign=TextAlign.Center)
   }
  }
 }
-@Composable fun GhostButton(text:String,onClick:()->Unit,enabled:Boolean=true,color:Color=Brand){TextButton(onClick,Modifier.fillMaxWidth().heightIn(min=48.dp),enabled=enabled){Text(text,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=color)}}
+@Composable fun GhostButton(text:String,onClick:()->Unit,enabled:Boolean=true,color:Color=Brand){val (tracked,click)=guardedClick(onClick);TextButton(click,Modifier.fillMaxWidth().heightIn(min=48.dp).then(tracked),enabled=enabled){Text(text,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=if(enabled)color else Muted)}}
 // 맞물린 두 고리. 작업자와 동료가 서로를 잡고 있다는 뜻
 @Composable fun BrandRings(modifier:Modifier=Modifier,ringA:Color=Color(0xFFFFC20E),ringB:Color=Brand){Canvas(modifier){val r=size.height*.37f;val w=size.height*.13f;val y=size.height/2;drawCircle(ringA,r,Offset(size.width/2-r*.46f,y),style=Stroke(w));drawCircle(ringB,r,Offset(size.width/2+r*.46f,y),style=Stroke(w))}}
 /** 한 줄에 다 들어가지 않으면 잘린 글자 대신 아무것도 그리지 않는다. 큰 글자에서 상단 제목이 `안/전`처럼 잘리지 않게 한다. */
@@ -129,7 +132,7 @@ fun Modifier.hideWhenClipped():Modifier=layout{measurable,constraints->
 @Composable fun FlatBox(content:@Composable ColumnScope.()->Unit){Surface(Modifier.fillMaxWidth(),color=Color.White,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,Line)){Column(Modifier.padding(horizontal=16.dp,vertical=4.dp),content=content)}}
 @Composable fun DetailPad(label:String,value:String){Box(Modifier.padding(vertical=12.dp)){DetailRow(label,value)}}
 @Composable fun StepRow(text:String,chip:@Composable ()->Unit){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Text(text,Modifier.weight(1f),fontSize=16.sp,lineHeight=23.sp,color=Ink);chip()}}
-@Composable fun RadioRow(label:String,selected:Boolean,onClick:()->Unit){val shape=RoundedCornerShape(14.dp);Row(Modifier.fillMaxWidth().heightIn(min=56.dp).background(if(selected)BrandSoft else Color.White,shape).border(1.5.dp,if(selected)Brand else Line,shape).clickable(role=Role.RadioButton,onClick=onClick).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Box(Modifier.size(22.dp).border(if(selected)7.dp else 2.dp,if(selected)Brand else Color(0xFF8A939C),CircleShape));Text(label,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink)}}
+@Composable fun RadioRow(label:String,selected:Boolean,onClick:()->Unit){val shape=RoundedCornerShape(14.dp);val (tracked,click)=guardedClick(onClick);Row(Modifier.fillMaxWidth().heightIn(min=56.dp).background(if(selected)BrandSoft else Color.White,shape).border(1.5.dp,if(selected)Brand else Line,shape).then(tracked).clickable(role=Role.RadioButton,onClick=click).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Box(Modifier.size(22.dp).border(if(selected)7.dp else 2.dp,if(selected)Brand else Color(0xFF8A939C),CircleShape));Text(label,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink)}}
 @Composable fun PickRow(options:List<String>,selected:Int,onSelect:(Int)->Unit){Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){options.forEachIndexed{i,label->val on=i==selected;val shape=RoundedCornerShape(999.dp);Box(Modifier.heightIn(min=44.dp).background(if(on)BrandSoft else Color.White,shape).border(1.5.dp,if(on)Brand else Line,shape).clickable{onSelect(i)}.padding(horizontal=16.dp),contentAlignment=Alignment.Center){Text(label,fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=if(on)Brand else Ink)}}}}
 @Composable fun DoneMark(){Box(Modifier.size(88.dp).background(Ok,CircleShape),contentAlignment=Alignment.Center){SLIcon("check",Modifier.size(48.dp),Color.White)}}
 // 시각표. 실선 점은 사람이 확인, 점선 점은 시스템이 추정

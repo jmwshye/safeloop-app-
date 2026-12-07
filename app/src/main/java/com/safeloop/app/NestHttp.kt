@@ -39,6 +39,7 @@ class NestHttp(baseUrl: String, allowLocalHttp: Boolean) {
                 connection.outputStream.use { it.write(body) }
             }
             val status = connection.responseCode
+            ServerClock.record(connection.date, System.currentTimeMillis())
             if (status in 300..399) throw ApiException(status, "API_REDIRECT", "API 주소가 변경되었습니다. 서버 주소를 확인해 주세요.")
             val stream = if (status >= 400) connection.errorStream else connection.inputStream
             val bytes = stream?.use { input ->

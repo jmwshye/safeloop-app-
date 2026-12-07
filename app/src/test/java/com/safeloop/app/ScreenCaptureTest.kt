@@ -65,9 +65,9 @@ class ScreenCaptureTest {
     @Test fun today6NotCarried() = shot("2-1-not-carried") { HomePage(done.copy(carried = false, deviceState = "not_carried")) }
     @Test fun today7After() = shot("today-after") { HomePage(working.checkout().copy(events = events)) }
     @Test fun checklist() = shot("1-3-checklist") { ChecklistSheet(working.copy(checks = listOf("확인", "모름", "")), false) {} }
-    @Test fun peerStart() = shot("1-4-peer") { PeerSheet(working, false, actions, {}, {}) { _, _ -> } }
-    @Test fun peerMismatch() = shot("1-6-mismatch") { PeerSheet(working.copy(peerStatus = "mismatch"), false, actions, {}, {}) { _, _ -> } }
-    @Test fun peerDone() = shot("1-7-done") { PeerSheet(done, false, actions, {}, {}) { _, _ -> } }
+    @Test fun peerStart() = shot("1-4-peer") { PeerSheet(working, false, actions, {}, {}) { _, _, _ -> } }
+    @Test fun peerMismatch() = shot("1-6-mismatch") { PeerSheet(working.copy(peerStatus = "mismatch"), false, actions, {}, {}) { _, _, _ -> } }
+    @Test fun peerDone() = shot("1-7-done") { PeerSheet(done, false, actions, {}, {}) { _, _, _ -> } }
     @Test fun highRisk() = shot("2-2-high-risk") { HighRiskSheet(working, false) {} }
     @Test fun taskVoice() = shot("2-4-task-voice") { TaskVoiceSheet(done, { _, _, _ -> }) {} }
     @Test fun highRiskCheck() = shot("2-5-high-risk-check") { HighRiskCheckSheet(done.copy(highRiskTask = "ladder", highRiskStartedAt = 1000), false) {} }
@@ -79,7 +79,7 @@ class ScreenCaptureTest {
     @Test fun checkIn() = shot("2-3-check-in") { PromptSheet(WorkPrompt("p", "break_return", 1000, "pending"), false) {} }
     @Test fun ack() = shot("3-2-ack") { AckSheet(own.copy(status = "closed", respondedAt = 2000)) {} }
     @Test fun calling() = shot("3-3-calling") { CallSheet(own, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> } }
-    @Test fun incomingCall() = shot("3-4-incoming") { CallSheet(incoming, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> } }
+    @Test fun incomingCall() = shot("3-4-incoming") { CallSheet(incoming, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> }; IncomingCallActions(incoming, working, false, {}) { _, _ -> } }
     @Test fun going() = shot("3-5-going") { CallSheet(incoming.accept(working.uid).copy(acceptedAt = 1000), working, 0, false, actions, {}, {}) { _, _ -> } }
     @Test fun arrived() = shot("3-6-arrived") { CallSheet(incoming.accept(working.uid).copy(arrivedAt = 1000), working, 0, false, actions, {}, {}) { _, _ -> } }
     @Test fun wrapUp() = shot("3-7-wrap") { CallSheet(incoming.accept(working.uid).copy(arrivedAt = 1000, observation = "conscious"), working, 0, false, actions, {}, {}) { _, _ -> } }

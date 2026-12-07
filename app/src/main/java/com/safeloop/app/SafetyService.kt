@@ -5,9 +5,13 @@ import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.hardware.*
+import android.location.Location
 import android.location.LocationManager
 import android.os.*
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationListenerCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.location.LocationRequestCompat
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
 import java.io.IOException
@@ -31,6 +35,10 @@ class SafetyService : Service(), SensorEventListener {
     private var monitorSite = ""
     private var monitorUid: String? = null
     private val prefs by lazy { getSharedPreferences("safeloop", MODE_PRIVATE) }
+    /** 감시 중 받은 가장 새 위치. 충격 신호에 넣는다. 다른 앱이 위치를 받지 않아도 사건 위치가 비지 않게 한다(U12). */
+    @Volatile private var lastFix: Location? = null
+    private var locations: LocationManager? = null
+    private val locationListener = LocationListenerCompat { lastFix = it }
     /** 충격 앞뒤를 다시 보기 위한 센서 값. v1 판정과 감지 시험 기록에 쓴다. */
     private val trace = SensorTrace()
     private var screenWatched = false
@@ -51,8 +59,12 @@ class SafetyService : Service(), SensorEventListener {
         val notification = NotificationCompat.Builder(this, "monitor").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("안전고리 · 움직임 감시 중").setContentText("휴대폰을 몸에 휴대하세요.")
             .setOngoing(true).setContentIntent(open).addAction(0, "감시 종료", stop).build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(101, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(101, notification)
+        if (Build.VERSION.SDK_INT >= 34) {
+            val special = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            // 위치 유형은 위치 권한이 있고 앱이 앞에 있을 때만 켤 수 있다. 시스템이 뒤에서 다시 켤 때 막히면 위치 없이 감시한다.
+            try { startForeground(101, notification, if (locationAllowed()) special or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else special) }
+            catch (_: SecurityException) { startForeground(101, notification, special) }
+        } else startForeground(101, notification)
         val repo = Repository(this)
         monitorSession = repo.sessionId
         monitorSite = repo.siteId
@@ -77,7 +89,20 @@ class SafetyService : Service(), SensorEventListener {
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SafeLoop:MotionMonitoring").apply { acquire() }
         prefs.edit().putBoolean("monitoring", true).apply()
         prefs.registerOnSharedPreferenceChangeListener(safeAnswer)
-        if (!prefs.getBoolean("previewMonitoring", false)) scope.launch { heartbeat() }
+        if (!prefs.getBoolean("previewMonitoring", false)) { scope.launch { heartbeat() }; watchLocation() }
+    }
+
+    private fun locationAllowed() = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** 감시하는 동안 30초 남짓마다 위치를 받아 둔다. 신호를 보낼 때 위치를 새로 기다리지 않는다. 전송을 늦추지 않기 위해서다. */
+    private fun watchLocation() {
+        if (!locationAllowed()) return
+        val manager = getSystemService(LocationManager::class.java) ?: return
+        val provider = locationProviders(Build.VERSION.SDK_INT).firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) } ?: return
+        val request = LocationRequestCompat.Builder(30_000).setMinUpdateIntervalMillis(15_000).setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY).build()
+        try { LocationManagerCompat.requestLocationUpdates(manager, provider, request, locationListener, Looper.getMainLooper()); locations = manager }
+        catch (_: SecurityException) { } catch (_: IllegalArgumentException) { }
     }
 
     private suspend fun heartbeat() {
@@ -90,7 +115,7 @@ class SafetyService : Service(), SensorEventListener {
                 val id = attendance["id"] as String
                 val observed = prefs.getString("deviceState", null)
                 if (id == prefs.getString("attendanceId", null) && observed in setOf("carried", "not_carried")) {
-                    repo.request("PUT", "/attendances/$id/device-status", mapOf("state" to observed, "observedAt" to Instant.now().toString()))
+                    repo.request("PUT", "/attendances/$id/device-status", mapOf("state" to observed, "observedAt" to serverInstantNow()))
                 }
             } catch (error: ApiException) {
                 if (error.status == 401 || error.status == 403 || error.code == "SHIFT_NOT_ACTIVE") { stopSelf(); return }
@@ -101,7 +126,8 @@ class SafetyService : Service(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") stopSelf()
-        return START_NOT_STICKY
+        // 앱 프로세스가 죽으면 시스템이 감시를 다시 켠다(U9). 사람이 끈 감시(stopSelf·stopService)는 다시 켜지 않는다.
+        return START_STICKY
     }
     override fun onSensorChanged(event: SensorEvent) {
         val now = SystemClock.elapsedRealtime()
@@ -149,8 +175,7 @@ class SafetyService : Service(), SensorEventListener {
         val localId = UUID.randomUUID().toString()
         synchronized(Repository.signalLock) {
             val attendanceId = prefs.getString("attendanceId", null)
-            if (prefs.getString("pendingSignal", null) != null && prefs.getString("signalSession", null) == monitorSession &&
-                prefs.getString("signalSite", null) == monitorSite && prefs.getString("signalAttendance", null) == attendanceId) return
+            pendingSignalFor(prefs, monitorSession, monitorSite)?.let { realert(it, detectedAt.toEpochMilli()); return }
             // v1 판정은 휴대폰에 저장하고, 확인 화면은 서버 등록 전에 열 수 있다.
             prefs.edit().putString("localAlert", localId).remove("localCallId").remove("pendingSignal").remove("signalFailed")
                 .remove("signalReply").remove("signalReplySent")
@@ -208,6 +233,29 @@ class SafetyService : Service(), SensorEventListener {
         }
     }
 
+    /**
+     * 앞 신호를 아직 서버에 보내지 못했는데 다시 충격이 왔다. 무시하지 않는다(U7).
+     * 다시 울리고 알리며, 앞 신호를 곧바로 다시 보낸다. 새 충격은 따로 보내지 않고 앞 신호가 서버에 닿으면 그 호출로 대응한다.
+     */
+    private fun realert(requestId: String, at: Long) {
+        SafetyAlarm.start(this, voice = SafetySpeech.SELF_CHECK)
+        val failed = prefs.getBoolean("signalFailed", false)
+        // 앞 신호에 "괜찮아요"라고 답했어도 새 충격에는 답하지 않았다. 아직 보내지 못한 답은 지우고 15초 확인을 다시 연다.
+        val edit = prefs.edit().remove("ackAlert").remove("signalFailed")
+        if (!prefs.getBoolean("signalReplySent", false)) edit.remove("signalReply").putLong("signalAt", at)
+        edit.commit()
+        // 이미 전송에 실패한 신호면 실패 화면(3-8)을 다시 띄운다. 값을 지웠다가 다시 켜야 앱이 바뀐 것을 안다.
+        if (failed) prefs.edit().putBoolean("signalFailed", true).apply()
+        notifySelf(null, if (failed) "움직임 변화가 다시 감지되었습니다. 앞 신호도 아직 서버에 보내지 못했어요. 119 또는 반장에게 직접 연락하세요."
+            else "움직임 변화가 다시 감지되었습니다. 괜찮으세요? 서버 연결 중…", requestId)
+        if (requestId.isBlank()) return
+        scope.launch {
+            val id = try { Repository(this@SafetyService).recoverSignal(requestId, OfflineIdentity(monitorUid, monitorSession, monitorSite)) }
+                catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (id != null) notifySelf(id, "앞 신호를 서버에 보냈어요. 앱에서 안전 상태를 확인해 주세요.", requestId)
+        }
+    }
+
     /** 감지 시험 기록: 충격 10초 전부터 관찰이 끝난 지금까지. 파일 쓰기는 화면 스레드 밖에서 한다. */
     private fun saveTrace(detected: Boolean, at: Long, assessment: FallAssessment) {
         val impact = detector.lastImpactAt
@@ -222,7 +270,7 @@ class SafetyService : Service(), SensorEventListener {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
         return try {
             val manager = getSystemService(LOCATION_SERVICE) as LocationManager
-            val location = manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..120_000_000_000L }.maxByOrNull { it.elapsedRealtimeNanos } ?: return null
+            val location = freshestFix(listOfNotNull(lastFix) + manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }, SystemClock.elapsedRealtimeNanos()) ?: return null
             if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 0f..100000f || !location.latitude.isFinite() || !location.longitude.isFinite() || location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) null
             else mapOf("latitude" to location.latitude, "longitude" to location.longitude, "accuracyMeters" to location.accuracy.toDouble())
         } catch (_: SecurityException) { null }
@@ -244,8 +292,25 @@ class SafetyService : Service(), SensorEventListener {
         prefs.unregisterOnSharedPreferenceChangeListener(safeAnswer)
         if (screenWatched) runCatching { unregisterReceiver(screenReceiver) }
         if (::sensors.isInitialized) sensors.unregisterListener(this)
+        locations?.let { runCatching { LocationManagerCompat.removeUpdates(it, locationListener) } }
         wakeLock?.let { if (it.isHeld) it.release() }
         prefs.edit().putBoolean("monitoring", false).apply()
         scope.cancel(); super.onDestroy()
     }
 }
+
+/** 이 근무에서 아직 서버에 보내지 못한 충격 신호의 requestId. 없으면 null. 다른 로그인·현장·근무의 신호는 이 근무의 것이 아니다. */
+internal fun pendingSignalFor(prefs: SharedPreferences, session: String?, site: String): String? {
+    val saved = prefs.getString("pendingSignal", null) ?: return null
+    if (prefs.getString("signalSession", null) != session || prefs.getString("signalSite", null) != site ||
+        prefs.getString("signalAttendance", null) != prefs.getString("attendanceId", null)) return null
+    return runCatching { org.json.JSONObject(saved).optString("requestId") }.getOrDefault("")
+}
+
+/** 위치를 받을 곳. 기기가 고른 위치(fused)를 먼저, 없으면 기지국·Wi-Fi, 그다음 GPS. */
+internal fun locationProviders(sdk: Int): List<String> =
+    listOfNotNull(if (sdk >= 31) LocationManager.FUSED_PROVIDER else null, LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+
+/** 2분 안에 받은 위치 가운데 가장 새 것. 오래된 위치는 사건 위치로 쓰지 않는다. */
+internal fun freshestFix(fixes: List<Location>, nowNanos: Long, maxAgeNanos: Long = 120_000_000_000L): Location? =
+    fixes.filter { nowNanos - it.elapsedRealtimeNanos in 0..maxAgeNanos }.maxByOrNull { it.elapsedRealtimeNanos }
