@@ -25,6 +25,8 @@ import { requireSiteForeman, requireSiteMember } from '../sites/site-access.js';
 import { peerHistory, peerSummary } from '../records/peer-summary.js';
 import {
   disclaimer,
+  displayEvent,
+  displayG,
   displayTime,
   displayValue,
   type ReportFile,
@@ -380,7 +382,7 @@ function evidenceSections({ events, corrections }: Evidence): ReportSection[] {
       rows: events.map((e) => [
         e.id,
         e.entityId,
-        e.type,
+        displayEvent(e.type),
         e.source === 'human' ? '사람이 확인' : '시스템 기록·추정',
         displayTime(e.serverReceivedAt),
         e.correctsId,
@@ -715,6 +717,9 @@ export class ReportsService {
         status: calls.status,
         createdAt: calls.createdAt,
         closedAt: calls.closedAt,
+        // 목록에서도 반장이 수락자 없이 닫은 사건을 대응 완료와 구분할 수 있게 한다.
+        resolution: calls.resolution,
+        responderId: calls.responderId,
       })
       .from(calls)
       .innerJoin(users, eq(users.id, calls.workerId))
@@ -963,7 +968,7 @@ export class ReportsService {
           columns: ['원본 사건 ID', '사건', '서버 수신 시각(KST)', '사진 ID'],
           rows: ppe.data.subsequentChecks.map((c) => [
             c.eventId,
-            c.type,
+            displayEvent(c.type),
             displayTime(c.serverReceivedAt),
             c.photoId,
           ]),
@@ -998,7 +1003,7 @@ export class ReportsService {
               zone,
               displayTime(createdAt),
               displayValue(source),
-              peakG,
+              displayG(peakG),
               displayValue(workerResponse),
               displayTime(workerRespondedAt),
               displayTime(escalatedAt),
