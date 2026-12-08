@@ -136,7 +136,8 @@ function mapIncident(i: Any): Incident {
     recipients: (i.recipients ?? []).map((r: Any) => ({
       userId: r.userId,
       name: r.name ?? '',
-      role: r.role ?? (r.userId === i.foremanId ? 'foreman' : 'buddy'),
+      // 서버는 같은 동 동료를 'zone'으로 보낸다. 웹은 'zone_peer'로 쓴다(그대로 두면 이름 옆에 undefined가 찍혔다).
+      role: r.role === 'zone' ? 'zone_peer' : r.role ?? (r.userId === i.foremanId ? 'foreman' : 'buddy'),
       requestedAt: r.requestedAt ?? null,
       sentAt: r.sentAt ?? null,
       receivedAt: r.receivedAt ?? null,

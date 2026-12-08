@@ -11,9 +11,21 @@ export function kstDate(iso: string): string {
 /** 글자로 적힌 구역("101동 3층 계단")을 동 이름에 맞춘다. 가장 긴 이름부터 본다. */
 export function matchZone(text: string | null | undefined, names: string[]): string | null {
   if (!text) return null;
-  const t = text.replace(/\s+/g, '');
+  // 대소문자는 가리지 않는다('a동'과 'A동'은 같은 동). 서버의 같은 동 판정과 맞춘다.
+  const t = text.replace(/\s+/g, '').toUpperCase();
   const sorted = [...names].sort((a, b) => b.length - a.length);
-  return sorted.find((n) => t.includes(n.replace(/\s+/g, ''))) ?? null;
+  return sorted.find((n) => t.includes(n.replace(/\s+/g, '').toUpperCase())) ?? null;
+}
+
+/**
+ * 구역 글자에서 동 이름만 뽑는다("A동 2층" → "A동", "101동 계단" → "101동"). 서버의 같은 동 판정(backend/src/incidents/building.ts)과 같은 규칙.
+ * 동이 없는 글자("지하주차장 램프")는 공백을 뺀 전체 글자를 돌려준다.
+ */
+export function buildingOf(zone: string | null | undefined): string | null {
+  const text = (zone ?? '').normalize('NFC').toUpperCase().trim().replace(/\s+/g, ' ');
+  if (!text) return null;
+  const m = text.match(/(?:^|\s)([0-9A-Z]+|[가-힣]{1,4}) ?동(?=$|\s|[0-9])/);
+  return m ? m[1] + '동' : text.replace(/\s/g, '');
 }
 
 /** 사고 구역: 사고 때 위치가 동 안에 있으면 그 동, 아니면 적힌 구역 글자 */
@@ -43,7 +55,13 @@ const emptyImpacts = (): ImpactCounts => ({ HEIGHT_DROP: 0, PHONE_SEPARATED: 0, 
  * 출근 인원은 작업자가 고른 구역, 사고는 사고 때 위치 한 점(또는 구역 글자)으로 센다.
  */
 export function zoneBoard(plan: SitePlan, workers: Worker[], incidents: Incident[], risks: Risk[], workDate: string): ZoneRow[] {
-  const names = plan.zones.map((z) => z.name);
+  // 현장 경계에서 동을 아직 안 그렸으면 작업자가 적은 구역 글자의 동 이름으로 묶는다. 안 그러면 모두 '구역 미지정'이 된다.
+  const drawn = plan.zones.map((z) => z.name);
+  const names = drawn.length
+    ? drawn
+    : [...new Set([...workers.map((w) => w.zone), ...incidents.map((i) => i.zone), ...risks.map((k) => k.zone)].map(buildingOf).filter((b): b is string => b !== null && b.endsWith('동')))].sort((a, b) =>
+        a.localeCompare(b, 'ko', { numeric: true }),
+      );
   const rows = new Map<string, ZoneRow>();
   const row = (name: string) => {
     let r = rows.get(name);
@@ -60,7 +78,7 @@ export function zoneBoard(plan: SitePlan, workers: Worker[], incidents: Incident
     row(matchZone(w.zone, names) ?? UNASSIGNED).attendedNow++;
   }
   for (const i of incidents) {
-    const name = incidentZone(i, plan) ?? UNASSIGNED;
+    const name = (drawn.length ? incidentZone(i, plan) : matchZone(i.zone, names)) ?? UNASSIGNED;
     if (i.status !== 'closed') row(name).activeCalls++;
     if (i.source === 'abnormal_movement' && kstDate(i.detectedAt) === workDate) {
       const r = row(name);

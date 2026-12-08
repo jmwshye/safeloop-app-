@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { areaM2, clockwise, contains, selfIntersects } from './geo';
-import { kstDate, matchZone, zoneBoard } from './zoneBoard';
+import { buildingOf, kstDate, matchZone, zoneBoard } from './zoneBoard';
 import type { Incident, SitePlan, Worker } from './types';
 
 const sq = (lat: number, lng: number, d = 0.001) => [
@@ -85,5 +85,22 @@ describe('zoneBoard', () => {
     expect(b.impactsToday.NONE).toBe(1);
     expect(rows.at(-1)!.name).toBe('구역 미지정');
     expect(JSON.stringify(rows)).not.toContain('가짜');
+  });
+
+  it('동을 안 그린 현장은 구역 글자의 동 이름으로 묶는다', () => {
+    const empty: SitePlan = { boundary: [], zones: [], updatedAt: null };
+    const rows = zoneBoard(empty, [worker('A동 2층'), worker('a동 3층'), worker('B동 1층'), worker('자재 야적장')], [incident({ zone: 'A동 2층', status: 'calling' })], [], '2026-12-03');
+    expect(rows.map((r) => r.name)).toEqual(['A동', 'B동', '구역 미지정']);
+    expect(rows[0].attendedNow).toBe(2);
+    expect(rows[0].activeCalls).toBe(1);
+    expect(rows[1].attendedNow).toBe(1);
+    expect(rows[2].attendedNow).toBe(1);
+  });
+
+  it('동 이름은 서버의 같은 동 판정과 같은 규칙으로 뽑는다', () => {
+    expect(buildingOf('A동 2층')).toBe('A동');
+    expect(buildingOf('101동3층')).toBe('101동');
+    expect(buildingOf('자동문 앞')).toBe('자동문앞');
+    expect(buildingOf('  ')).toBeNull();
   });
 });

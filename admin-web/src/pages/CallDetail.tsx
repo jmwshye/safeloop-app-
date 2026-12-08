@@ -229,7 +229,7 @@ export function CallDetail({ i, now, onBack, act }: { i: Incident | undefined; n
                       )}
                       {cell(r.receivedAt, 10)}
                       {cell(r.openedAt, 30)}
-                      <td>{r.acceptedAt ? <Badge tone="ok">수락 +{secText(gapSec(r.requestedAt, r.acceptedAt))}</Badge> : r.declinedAt ? <Badge>거절</Badge> : <span className="muted">대기</span>}</td>
+                      <td>{r.acceptedAt ? <Badge tone="ok">수락 +{secText(gapSec(r.requestedAt, r.acceptedAt))}</Badge> : r.declinedAt ? <Badge>거절</Badge> : <span className="muted">{i.closedAt ? '응답 없음' : '대기'}</span>}</td>
                     </tr>
                   );
                 })}
