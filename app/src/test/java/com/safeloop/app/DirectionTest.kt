@@ -21,6 +21,24 @@ class DirectionTest {
         assertEquals("약 25m", Direction.distanceText(23.4f))
         assertEquals("약 5m", Direction.distanceText(1.2f))
         assertEquals("약 130m", Direction.distanceText(127f))
+        // 위치가 크게 틀려도 읽을 수 있게 km로(에뮬레이터 기본 GPS가 해외라 8,898km가 나온 일)
+        assertEquals("약 1.2km", Direction.distanceText(1234f))
+        assertEquals("약 8,899km", Direction.distanceText(8_898_530f))
+    }
+
+    @Test fun gridStaysReadableAtAnyScale() {
+        // 현장 크기에서는 예전과 같은 5·10·20·50·100·200m
+        assertEquals(5f, Direction.gridStepM(3f), 0f)
+        assertEquals(20f, Direction.gridStepM(12f), 0f)
+        assertEquals(200f, Direction.gridStepM(150f), 0f)
+        // 틀이 수천 km면 칸도 커진다. 예전에는 200m에 멈춰 한 칸이 1px보다 작아져 선 수만 개를 매 프레임 그리다 화면이 멈췄다.
+        val half = 300f / 2 // 판 반쪽 px
+        val px = half / 4_450_000f // 틀 반쪽 4,450km
+        val step = Direction.gridStepM(48f / px)
+        assertTrue(step * px >= 48f)
+        assertTrue(step * px < 48f * 5)
+        assertEquals("2,000km", Direction.lengthText(2_000_000f))
+        assertEquals(5f, Direction.gridStepM(Float.NaN), 0f)
     }
 
     @Test fun guidanceRequiresTwoValidAccuraciesAndEnoughSeparation() {

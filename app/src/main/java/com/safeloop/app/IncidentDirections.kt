@@ -146,7 +146,7 @@ private fun DirectionBoard(callId: String, heading: Float?, here: Location, targ
         val half = with(density) { (minOf(maxWidth, BoardHeight) / 2 - 24.dp).toPx() }
         val px = if (span > 0f) half / span else 1f
         // 격자: 판 크기에 맞는 보기 좋은 간격(5·10·20·50·100·200m)
-        val step = listOf(5f, 10f, 20f, 50f, 100f, 200f).first { it * px >= with(density) { 48.dp.toPx() } || it == 200f }
+        val step = Direction.gridStepM(with(density) { 48.dp.toPx() } / px)
         Column {
         Box(Modifier.fillMaxWidth().height(BoardHeight).clip(RoundedCornerShape(14.dp)).background(MapGround, RoundedCornerShape(14.dp)).border(1.dp, Line, RoundedCornerShape(14.dp))) {
         Canvas(Modifier.fillMaxSize()) {
@@ -176,7 +176,7 @@ private fun DirectionBoard(callId: String, heading: Float?, here: Location, targ
         // 축척은 판 밖에 둔다. 판 안에 두면 점이 모서리에 올 때 가린다.
         Row(Modifier.padding(top = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(with(density) { (step * px).toDp() }).height(2.dp).background(Muted))
-            Text("  격자 한 칸 ${step.toInt()}m", fontSize = 12.sp, color = Muted)
+            Text("  격자 한 칸 ${Direction.lengthText(step)}", fontSize = 12.sp, color = Muted)
         }
         }
     }

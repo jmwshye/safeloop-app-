@@ -31,7 +31,28 @@ object Direction {
     /** 표시 조건을 통과한 거리의 반올림 문구. */
     fun distanceText(meters: Float): String = when {
         meters < 100 -> "약 ${roundTo(meters.roundToInt(), 5).coerceAtLeast(5)}m"
-        else -> "약 ${roundTo(meters.roundToInt(), 10)}m"
+        meters < 1000 -> "약 ${roundTo(meters.roundToInt(), 10)}m"
+        else -> "약 ${lengthText(meters)}"
+    }
+
+    /** 1km부터는 km로 쓴다. 위치가 크게 틀렸을 때 "8898530m"처럼 읽기 힘든 숫자가 나오지 않게 한다. */
+    fun lengthText(meters: Float): String = when {
+        meters < 1000 -> "${meters.roundToInt()}m"
+        meters < 10_000 -> "%.1fkm".format(java.util.Locale.ROOT, meters / 1000)
+        else -> "%,dkm".format(java.util.Locale.ROOT, (meters / 1000).roundToInt())
+    }
+
+    /**
+     * 부지 그림 격자 한 칸(m). 한 칸이 minStepM보다 짧지 않은 5·10·20·50·100·200m, 그 뒤로는 500·1000·2000m…
+     * 위치가 크게 틀려 틀이 수천 km가 돼도 칸이 화면에서 1px보다 작아지지 않는다(작아지면 선 수만 개를 매 프레임 그려 화면이 멈춘다).
+     */
+    fun gridStepM(minStepM: Float): Float {
+        if (!minStepM.isFinite() || minStepM <= 5f) return 5f
+        var unit = 1f
+        while (true) {
+            for (k in floatArrayOf(1f, 2f, 5f)) { val step = k * unit; if (step >= 5f && step >= minStepM) return step }
+            unit *= 10f
+        }
     }
 
     fun combinedAccuracy(myAccuracy: Float?, targetAccuracy: Float?): Float? {
