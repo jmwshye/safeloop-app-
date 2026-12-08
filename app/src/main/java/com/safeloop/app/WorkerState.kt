@@ -100,6 +100,8 @@ data class WorkerState(
   else work.firstOrNull{it.id==liveAttendanceId&&it.siteId==siteId}
  val currentShift get()=todayShift?.takeIf{it.end==null}
  // 체험은 서버 호출이 없어 보지 않는다. 출근 시각은 서버 시각이라 폰 시계를 서버 기준으로 바꿔 잰다.
+ /** 앱을 연 뒤 첫 동기화 전. 이미 출근한 사람에게 `출근 전 · 출근하기`가 잠깐 보이지 않게 한다. 연결 문제가 생기면 출근 전 화면으로 넘어간다. */
+ val loadingToday get()=!preview&&lastSyncedAt==null&&connectionProblem==null
  fun staleShift(now:Long)=!preview&&currentShift?.let{ServerClock.toServer(now)-it.start>=STALE_SHIFT_MS}==true
  val workZone get()=todayShift?.zone?.ifBlank { "미입력" } ?: zone
  val workOccupation get()=todayShift?.occupation?.ifBlank { "미입력" } ?: job

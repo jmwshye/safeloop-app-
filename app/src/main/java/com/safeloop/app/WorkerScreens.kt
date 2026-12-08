@@ -36,20 +36,23 @@ data class WorkerActions(
 @Composable fun HomePage(s:WorkerState,now:()->Long={System.currentTimeMillis()},onSheet:(String)->Unit={},onPage:(WorkerPage)->Unit={},onMonitoring:(Boolean)->Unit={},onLocation:()->Unit={},skippedTasks:Boolean=false,onSkip:()->Unit={},pinned:Boolean=false,highRiskCheck:Boolean=false){
  s.activeCalls.forEach{CallSummary(it,s.uid){onSheet("call:${it.id}")}}
  when{
+  s.loadingToday->{PageHeading(dateLabel(),"${s.name} 님의\n오늘 기록을 불러오고 있어요");SmallNote("잠시만 기다려 주세요. 연결되지 않으면 이 폰에 먼저 저장하고 출근할 수 있어요.")}
   s.todayShift==null->TodayBeforeWork(s,onSheet,onLocation)
   s.currentShift==null->TodayAfterWork(s,onSheet)
   s.staleShift(now())->TodayStaleShift(s,now)
-  showsTasks(s,skippedTasks)->TodayTasks(s,{route->{onSheet(route)}},onSkip)
+  showsTasks(s,skippedTasks)->TodayTasks(s,{route->{onSheet(route)}},onSkip,onMonitoring)
   else->TodayWorking(s,now,onSheet,onMonitoring,highRiskCheck)
  }
  if(!pinned)TodayAction(s,skippedTasks,onSheet,onPage,now())
 }
 
-private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.checkCount==3&&s.peerChecked)&&!skipped&&!s.monitoring
+// 출근하면 감시가 바로 켜지므로 감시 여부와 상관없이 할 일이 남았으면 1-2를 보인다. 감시 상태는 1-2 위쪽에 보인다.
+private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.checkCount==3&&s.peerChecked)&&!skipped
 
 // 오늘 탭의 주 버튼 하나. 글자를 크게 써도 스크롤 없이 보이도록 하단 탭 위에 고정한다.
 @Composable fun TodayAction(s:WorkerState,skipped:Boolean,onSheet:(String)->Unit,onPage:(WorkerPage)->Unit,now:Long=System.currentTimeMillis()){
  val action: Pair<String,()->Unit> = when{
+  s.loadingToday->return
   s.todayShift==null->"출근하기" to {onSheet("attendance")}
   s.currentShift==null->"오늘의 기록 보기" to {onPage(WorkerPage.RECORDS)}
   s.staleShift(now)->"퇴근하기" to {onSheet("checkout")}
@@ -74,9 +77,12 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
 }
 
 // 1-2 오늘 · 출근 완료
-@Composable private fun TodayTasks(s:WorkerState,onOpen:(String)->()->Unit,onSkip:()->Unit){
+@Composable private fun TodayTasks(s:WorkerState,onOpen:(String)->()->Unit,onSkip:()->Unit,onMonitoring:(Boolean)->Unit={}){
  val checksDone=s.checkCount==3;val left=(if(checksDone)0 else 1)+(if(s.peerChecked)0 else 1)
  PageHeading("${clockText(s.todayShift?.start)} 출근했어요","오늘 할 일이\n${left}가지 있어요")
+ // 할 일을 하는 동안에도 넘어짐 감지는 돌아야 한다. 꺼져 있으면 여기서 바로 켠다.
+ if(s.monitoring)Row(Modifier.fillMaxWidth().background(OkSoft,RoundedCornerShape(12.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("움직임 감시 켜짐",fact=true);Text("폰은 몸에 지니고 일해요",fontSize=14.sp,color=Ink)}
+ else if(!s.preview)SLCard(color=PaleAmber){Text("움직임 감시가 꺼져 있어요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("꺼져 있으면 넘어져도 동료에게 알리지 못해요.",fontSize=14.sp,lineHeight=21.sp,color=Ink);SLButton("감시 켜기",{onMonitoring(true)},icon="activity")}
  SLCard(color=BrandSoft){
   TaskRow("1. 작업 전 3가지 확인","${s.checkCount} / 3 확인",checksDone,onOpen("checklist"))
   HorizontalDivider(color=Color(0xFFBCD3F7))

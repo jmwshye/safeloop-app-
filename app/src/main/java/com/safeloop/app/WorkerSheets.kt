@@ -8,6 +8,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -155,9 +156,8 @@ private val WarnInk=Color(0xFF5E3A00)
 }
 
 // 3-3 ~ 3-7 긴급 대응. 상태마다 화면을 하나만 보여준다.
-@Composable fun CallSheet(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,actions:WorkerActions,onDial:()->Unit,onFailed:()->Unit,onRespond:(String,String?)->Unit){
- var photo by rememberSaveable(c.id){mutableStateOf<String?>(null)}
- OnCameraResult(actions,"scene",c.id){photo=it.path}
+@Composable fun CallSheet(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,actions:WorkerActions,onDial:()->Unit,onFailed:()->Unit,wrap:WrapUpChoice=rememberWrapUp(c.id),onRespond:(String,String?)->Unit){
+ OnCameraResult(actions,"scene",c.id){wrap.photo=it.path}
  when(c.stageFor(s.uid)){
   CallStage.CLOSED->CallClosed(c,s)
   CallStage.CALLING->CallingPeers(c,s,now,busy,onDial,actions.phone,onFailed,{actions.record(c.id)},onRespond)
@@ -166,9 +166,17 @@ private val WarnInk=Color(0xFF5E3A00)
   CallStage.INCOMING->IncomingCall(c,s,now,actions)
   CallStage.GOING->GoingToCall(c,s,busy,actions,onRespond)
   CallStage.ARRIVED->ArrivedAtCall(c,busy,onDial,onRespond)
-  CallStage.WRAP_UP->WrapUpCall(c,busy,photo,actions,onRespond)
+  // 3-7 마무리 버튼도 아래에 고정한다(WrapUpCallActions).
+  CallStage.WRAP_UP->WrapUpCall(c,wrap,actions)
  }
 }
+/** 3-7에서 고른 마무리 사유와 현장 사진. 본문과 아래 고정 버튼이 같은 값을 본다. */
+@Stable class WrapUpChoice(reason:String="onsite_action_completed",photo:String?=null){
+ var reason by mutableStateOf(reason)
+ var photo by mutableStateOf(photo)
+}
+private val WrapUpSaver=listSaver<WrapUpChoice,String>({listOf(it.reason,it.photo.orEmpty())},{WrapUpChoice(it[0],it[1].ifEmpty{null})})
+@Composable fun rememberWrapUp(callId:String)=rememberSaveable(callId,saver=WrapUpSaver){WrapUpChoice()}
 @Composable private fun CallingPeers(c:WorkerCall,s:WorkerState,now:Long,busy:Boolean,onDial:()->Unit,onPhone:(String)->Unit,onFailed:()->Unit,onRecord:()->Unit,onRespond:(String,String?)->Unit){
  // 본인이 답했으면 사람이 확인한 표시, 무응답이면 시스템 추정 `안전 미확인`(U29).
  callingStatus(c)?.let{SLPill(it,fact=true,danger=c.workerResponse=="help_needed")}?:SLPill("안전 미확인",amber=true,estimate=true)
@@ -223,13 +231,16 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  SLButton("119 전화",onDial,color=Danger,icon="phone")
  GhostButton("지금 갈 수 없어요",{onRespond("declined",null)},enabled=!busy&&invited)
 }
+// 3-5 아래 고정. 방향 화면이 길어 작은 폰에서는 주 버튼이 화면 밖으로 밀렸다.
+@Composable fun GoingCallActions(busy:Boolean,onRespond:(String,String?)->Unit){
+ SLButton("도착했어요",{onRespond("arrived",null)},enabled=!busy,large=true)
+}
 @Composable private fun GoingToCall(c:WorkerCall,s:WorkerState,busy:Boolean,actions:WorkerActions,onRespond:(String,String?)->Unit){
  SLPill("수락했어요 ${clockText(c.acceptedAt)}")
  ScreenHead("${c.subjectName} 님에게\n가는 중이에요")
  if((c.latitude!=null&&c.longitude!=null)||s.preview)IncidentDirections(c,s.preview,actions.locate,actions.map)
  else SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  FlatCard(listOf("위치" to c.zone,"책임자" to if(s.preview)"체험 · 실제 전송 안 됨" else c.observationNotice?:"알림 전달 확인 중"))
- SLButton("도착했어요",{onRespond("arrived",null)},enabled=!busy,large=true)
  s.foremanPhone?.let{phone->SLButton("반장님께 전화",{actions.phone(phone)},secondary=true,icon="phone")}
 }
 @Composable private fun ArrivedAtCall(c:WorkerCall,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
@@ -240,21 +251,26 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  SLButton("반장님께 상태 알리기",{onRespond("observe:$condition",null)},enabled=!busy&&condition.isNotEmpty())
  NoteText("지금은 사진을 찍지 않아도 돼요. 상태 확인과 119가 먼저예요.")
 }
-@Composable private fun WrapUpCall(c:WorkerCall,busy:Boolean,photo:String?,actions:WorkerActions,onRespond:(String,String?)->Unit){
- var reason by rememberSaveable(c.id){mutableStateOf("onsite_action_completed")}
+// 3-7 아래 고정. 사유를 고른 뒤 선택 사항인 사진 칸을 두 번 넘겨야 버튼이 보였다.
+@Composable fun WrapUpCallActions(wrap:WrapUpChoice,busy:Boolean,onRespond:(String,String?)->Unit){
+ SLButton(if(wrap.photo==null)"사진 없이 마무리" else "마무리",{onRespond("finish:${wrap.reason}",wrap.photo)},enabled=!busy,large=true,icon="check")
+}
+@Composable private fun WrapUpCall(c:WorkerCall,wrap:WrapUpChoice,actions:WorkerActions){
+ val reason=wrap.reason; val photo=wrap.photo
  SLPill("사람이 확인",fact=true)
  ScreenHead("대응을 마무리해요")
  FlatCard(listOf("도착" to clockText(c.arrivedAt),"119 전화 화면 열림" to (c.dialTimes.lastOrNull()?.let(::clockText)?:"기록 없음"),"반장님 알림" to (c.observationNotice?:"전달 미확인")))
- listOf("onsite_action_completed" to "현장 조치 완료","no_help_needed" to "도움 불필요 확인","handoff_confirmed" to "구조대·반장에게 인계").forEach{(value,label)->RadioRow(label,reason==value){reason=value}}
+ listOf("onsite_action_completed" to "현장 조치 완료","no_help_needed" to "도움 불필요 확인","handoff_confirmed" to "구조대·반장에게 인계").forEach{(value,label)->RadioRow(label,reason==value){wrap.reason=value}}
  SLCard{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("현장 사진",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);SLPill("선택",neutral=true)};PhotoCapture(photo,"사고 지점을 찍어요","사람이 아니라 사고 지점과 설비를 찍어요."){actions.capture("scene",c.id)};NoteText("상황이 안정된 뒤에만 찍어요.")}
  NoteText("119 전화 화면을 연 기록이에요. 실제로 통화가 연결됐는지는 앱이 알 수 없어요.")
- SLButton(if(photo==null)"사진 없이 마무리" else "마무리",{onRespond("finish:$reason",photo)},enabled=!busy,icon="check")
 }
 @Composable private fun CallClosed(c:WorkerCall,s:WorkerState){
  if(!c.detailLoaded){SmallNote("종료된 요청의 세부 내용을 불러오고 있어요.");return}
  val byForeman=c.closedWithoutResponder
  SLPill(if(byForeman)"반장 확인" else "안전 확인 완료",fact=true)
- ScreenHead(if(byForeman)"반장님이 확인하고\n닫았어요" else "${c.subjectName} 님\n대응을 마쳤어요")
+ // 당사자 폰에서는 자기 이름을 3인칭으로 부르지 않고, 누가 와서 마무리했는지를 쓴다.
+ val responder=c.recipients.firstOrNull{it.acceptedAt!=null&&it.declinedAt==null}?.name
+ ScreenHead(when{byForeman->"반장님이 확인하고\n닫았어요";!c.isSubject(s.uid)->"${c.subjectName} 님\n대응을 마쳤어요";c.resolution=="worker_confirmed_okay"->"괜찮다고 답해서\n호출을 닫았어요";else->"${responder?:"동료"} 님이\n확인을 마쳤어요"})
  FlatCard(buildList{
   add("위치" to c.zone);add("발생 시각" to clockText(c.createdAt.takeIf{it>0}))
   if(byForeman)add("현장 대응" to "간 사람 없음")
@@ -370,7 +386,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 // 6-2 기록과 개인정보
 @Composable fun PrivacySheet(preview:Boolean){
  ScreenHead("기록은\n내 것이에요")
- FlatBox{listOf("근로 기록" to "출퇴근, 근무 시간, 예상 일당","확인 기록과 사진" to "동료와 서로 찍은 사진, 위험 신고","위치" to "출근 확인과 긴급 상황에서만 써요","움직임 센서" to "이상 신호 전후의 짧은 구간만 저장해요","마이크" to "말로 답하고 신고할 때만 듣고, 녹음은 저장하지 않아요","상황 영상" to "도움을 요청하면 소리 없이 30초 찍어 이 폰에만 저장해요","사진 속 얼굴" to "폰 안에서 자동으로 가리고 밖으로 보내지 않아요").forEachIndexed{i,(title,detail)->if(i>0)HorizontalDivider(color=Line);Column(Modifier.padding(vertical=12.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=22.sp,color=Muted)}}}
+ FlatBox{listOf("근로 기록" to "출퇴근, 근무 시간, 예상 일당","확인 기록과 사진" to "동료와 서로 찍은 사진, 위험 신고","위치" to "근무 중 최근 위치 한 건만 서버에 두고 가장 가까운 동료를 부를 때 써요. 퇴근하면 지워요. 출근 확인과 호출 기록에도 남아요","움직임 센서" to "이상 신호 전후의 짧은 구간만 저장해요","마이크" to "말로 답하고 신고할 때만 듣고, 녹음은 저장하지 않아요","상황 영상" to "도움을 요청하면 소리 없이 30초 찍어 이 폰에만 저장해요","사진 속 얼굴" to "폰 안에서 자동으로 가리고 밖으로 보내지 않아요").forEachIndexed{i,(title,detail)->if(i>0)HorizontalDivider(color=Line);Column(Modifier.padding(vertical=12.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=22.sp,color=Muted)}}}
  SLCard(color=OkSoft){Text("내가 할 수 있는 일",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 언제든 내 기록을 보고 내보낼 수 있어요\n· 사업주는 내 기록을 지울 수 없어요\n· 위험 신고는 이름을 숨길 수 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  if(preview)SmallNote("체험 모드의 기록과 사진은 이 기기에만 저장돼요. 실제 현장에 전송되지 않습니다.")
  NoteText("119 버튼은 전화 화면을 열어요. 실제 통화 연결이나 신고 접수를 증명하지 않아요.")

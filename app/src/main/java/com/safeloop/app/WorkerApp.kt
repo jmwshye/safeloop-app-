@@ -65,7 +65,7 @@ import androidx.compose.ui.window.DialogProperties
  LaunchedEffect(controller.requestedRoute){controller.requestedRoute?.let{open(it);controller.requestedRoute=null}}
  LaunchedEffect(controller.feedback){controller.feedback?.let{if(sheetKey!=null)sheetNote=SheetNote(sheetKey,it);snackbar.showSnackbar(it);controller.feedback=null}}
  LaunchedEffect(sheetKey){if(sheetNote?.key!=sheetKey)sheetNote=null}
- LaunchedEffect(controller.openCallId,state.calls){val id=controller.openCallId;val call=state.calls.firstOrNull{it.id==id};if(call!=null){navigate(WorkerPage.TODAY);if(call.stage!="self"||!call.isSubject(state.uid))sheet="call:$id";controller.openCallId=null}}
+ LaunchedEffect(controller.openCallId,state.calls){val id=controller.openCallId;val call=state.calls.firstOrNull{it.id==id};if(call!=null){navigate(WorkerPage.TODAY);if(call.stage!="self"||!call.isSubject(state.uid)){sheet="call:$id";controller.markOpened(call)};controller.openCallId=null}}
  // 15초 안에 응답하지 못했거나 도움을 요청하면 3-3 화면을 바로 띄운다.
  val sensor=controller.sensorCheck?.takeUnless{state.preview}
  LaunchedEffect(sensor?.id){if(sheet=="signal-response"&&sensor?.reply==null)sheet=null}
@@ -82,7 +82,7 @@ import androidx.compose.ui.window.DialogProperties
    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
     BrandMark();Text("안전고리",Modifier.weight(1f).hideWhenClipped(),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink,maxLines=1,softWrap=false)
     if(state.preview)SLPill("체험 모드",amber=true)
-    if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.staleShift(controller.now))SLPill("퇴근 확인 필요",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
+    if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.loadingToday)SLPill("불러오는 중",neutral=true)else if(state.staleShift(controller.now))SLPill("퇴근 확인 필요",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
    }
   },bottomBar={Column {
@@ -114,7 +114,15 @@ import androidx.compose.ui.window.DialogProperties
  LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")}?.removePrefix("call:"))}
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
  // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
- val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.takeIf{sheetStage==CallStage.INCOMING}?.let{call->{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
+ val wrap=rememberWrapUp(sheetCall?.id.orEmpty())
+ val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.let{call->when(sheetStage){
+  CallStage.INCOMING->{{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
+  // 3-5 걷는 중에는 방향 화면을 보다가 바로 누를 수 있게 `도착했어요`를 아래에 고정한다.
+  CallStage.GOING->{{GoingCallActions(controller.incidentBusy(call.id)){response,photo->controller.respond(call.id,response,photo)}}}
+  // 3-7 마무리도 아래에 고정한다. 고른 사유와 사진은 본문과 같은 wrap을 본다.
+  CallStage.WRAP_UP->{{WrapUpCallActions(wrap,controller.incidentBusy(call.id)){response,photo->controller.respond(call.id,response,photo)}}}
+  else->null
+ }}
  if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={scrolled->emergencyStripVisible(sheetStage,scrolled)},footer=sheetFooter){
   when {
    activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장됩니다." else "위치를 허용하지 않아도 출근은 저장됩니다. 위치 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
@@ -139,7 +147,7 @@ import androidx.compose.ui.window.DialogProperties
      state.calls.firstOrNull{it.id==id}?.let{call->PreviewReportSheet(call,state){actions.export("","","pdf",id)}}
     }else IncidentReportSheet(id,controller,actions.shareReport)
    }
-   activeSheet.startsWith("call:")->{val call=state.calls.firstOrNull{it.id==activeSheet.removePrefix("call:")};if(call!=null)CallSheet(call,state,controller.now,controller.incidentBusy(call.id),actions,{actions.dialIncident(call.id)},{sheet="call-failed"}){response,photo->controller.respond(call.id,response,photo)}else EmptyState("bell","요청 정보를 불러오고 있어요","연결 상태를 확인해 주세요.")}
+   activeSheet.startsWith("call:")->{val call=state.calls.firstOrNull{it.id==activeSheet.removePrefix("call:")};if(call!=null)CallSheet(call,state,controller.now,controller.incidentBusy(call.id),actions,{actions.dialIncident(call.id)},{sheet="call-failed"},wrap=wrap){response,photo->controller.respond(call.id,response,photo)}else EmptyState("bell","요청 정보를 불러오고 있어요","연결 상태를 확인해 주세요.")}
    activeSheet.startsWith("risk:")->{
     val id=activeSheet.removePrefix("risk:")
     DisposableEffect(id,state.siteId){controller.loadRiskPhotos(id);onDispose{controller.closeRisk(id)}}

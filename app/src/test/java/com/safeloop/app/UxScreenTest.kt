@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.*
@@ -86,5 +87,34 @@ class UxScreenTest {
         rule.onNodeWithText("사진·영상 지우고 전환").assertDoesNotExist()
         rule.onNodeWithText("체험 모드로 전환").performClick()
         assertEquals(2, kept)
+    }
+
+    @Test fun pinnedWrapUpButtonSendsTheReasonChosenInTheSheet() {
+        val working = WorkerState.preview().attend()
+        val call = WorkerCall("c1", subject = "preview-buddy", subjectName = "박철수", zone = "2층 동측", stage = "peer", createdAt = 0, deadline = 15_000)
+            .accept(working.uid).copy(arrivedAt = 1000, observation = "conscious")
+        val actions = WorkerActions(dial = {}, capture = { _, _ -> }, attend = {}, monitor = {}, export = { _, _, _, _ -> }, notificationSettings = {}, notifications = {})
+        val sent = mutableListOf<String>()
+        rule.setContent {
+            val wrap = rememberWrapUp(call.id)
+            WorkerTheme { Column { Column(Modifier.verticalScroll(rememberScrollState())) { CallSheet(call, working, 0, false, actions, {}, {}, wrap) { r, _ -> sent += r } }; WrapUpCallActions(wrap, false) { r, _ -> sent += r } } }
+        }
+        // 3-7 본문에서 고른 사유가 아래 고정 버튼으로 보내진다.
+        rule.onNodeWithText("도움 불필요 확인").performClick()
+        rule.onNodeWithText("사진 없이 마무리").performClick()
+        assertEquals(listOf("finish:no_help_needed"), sent)
+    }
+
+    @Test fun homeWaitsForTodayBeforeOfferingCheckIn() {
+        var state by mutableStateOf(WorkerState.live("u", "테스트"))
+        rule.setContent { WorkerTheme { Column(Modifier.verticalScroll(rememberScrollState())) { HomePage(state) } } }
+        // 서버에서 오늘 기록을 받기 전에는 출근 버튼을 내지 않는다. 이미 출근했는데 '출근하기'가 잠깐 보이는 일을 막는다.
+        rule.onNodeWithText("오늘 기록을 불러오고 있어요", substring = true).assertExists()
+        assertTrue(rule.onAllNodesWithText("출근하기").fetchSemanticsNodes().isEmpty())
+        // 연결이 안 되면 기다리게 두지 않고 출근 화면을 바로 낸다(이 폰에 먼저 저장).
+        state = state.copy(connectionProblem = "서버에 연결하지 못했어요")
+        rule.waitForIdle()
+        rule.onNodeWithText("오늘 기록을 불러오고 있어요", substring = true).assertDoesNotExist()
+        assertTrue(rule.onAllNodesWithText("출근하기").fetchSemanticsNodes().isNotEmpty())
     }
 }

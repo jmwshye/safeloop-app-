@@ -131,7 +131,14 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun checkIn(location:Map<String,Any?>?=null)=action {
   if(state.preview){update(state.attend().copy(prompts=if(Features.BREAK_CHECK_INS)scheduledPrompts(now) else emptyList()));event("출근 기록",state.zone)}
   else{repository.request("POST","/attendances",mapOf("siteId" to repository.siteId,"location" to location));changed()}
-  feedback=if(location==null&&!state.preview)"출근을 저장했어요. 위치는 미확인으로 표시됩니다." else "출근을 저장했어요."
+  // 출근하면 넘어짐 감지를 바로 켠다. 점검·동료 찍기를 건너뛰어도 감지 없이 일하지 않게. 끄는 것은 오늘 탭에서 할 수 있다.
+  val watching=!state.preview&&state.currentShift!=null&&!state.monitoring&&runCatching{startMonitoring()}.isSuccess
+  feedback=when{
+   state.preview->"출근을 저장했어요."
+   location==null->if(watching)"출근을 저장하고 움직임 감시를 켰어요. 위치는 미확인으로 표시돼요." else "출근을 저장했어요. 위치는 미확인으로 표시됩니다."
+   watching->"출근을 저장하고 움직임 감시를 켰어요. 폰은 몸에 지니고 일해 주세요."
+   else->"출근을 저장했어요."
+  }
  }
  fun checkOut(onSaved:()->Unit={})=action {
   if(state.preview){update(state.checkout());event("퇴근 기록","오늘 근무 마무리")}
@@ -191,11 +198,16 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   }
  }
  fun setMonitoring(enabled:Boolean)=action {
-  require(!enabled||state.currentShift!=null){"먼저 출근을 기록해 주세요."};require(!enabled||state.carried){"휴대폰을 몸에 휴대한 뒤 시작해 주세요."}
-  monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState",state.deviceState).apply()
-  if(!state.preview&&enabled)repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to "carried","observedAt" to serverInstantNow()))
-  if(enabled)ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))else app.stopService(Intent(app,SafetyService::class.java))
-  update(state.copy(monitoring=enabled));feedback=when{!enabled->"움직임 감시를 종료했어요.";state.preview->"감시 중에는 휴대폰을 몸에 휴대해 주세요.";else->"감시 중에는 휴대폰을 몸에 휴대해 주세요. 위치 권한이 있으면 동료 호출에 최근 위치를 사용해요."}
+  require(!enabled||state.currentShift!=null){"먼저 출근을 기록해 주세요."}
+  if(enabled)startMonitoring() else{monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState",state.deviceState).apply();app.stopService(Intent(app,SafetyService::class.java));update(state.copy(monitoring=false))}
+ feedback=when{!enabled->"움직임 감시를 종료했어요.";state.preview->"감시 중에는 휴대폰을 몸에 휴대해 주세요.";else->"감시 중에는 휴대폰을 몸에 휴대해 주세요. 위치 권한이 있으면 동료 호출에 최근 위치를 사용해요."}
+ }
+ // 감시를 켜는 것은 지금 폰을 몸에 지녔다는 뜻이다. 휴대 상태를 따로 누르지 않아도 휴대 중으로 보낸다.
+ private suspend fun startMonitoring(){
+  monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState","carried").apply()
+  if(!state.preview)repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to "carried","observedAt" to serverInstantNow()))
+  ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))
+  update(state.copy(monitoring=true,carried=true,deviceState="carried"))
  }
  fun highRisk(task:String?)=action {
   if(state.preview){require(state.currentShift!=null);val prompt=WorkPrompt(UUID.randomUUID().toString(),if(task==null)"high_risk_end" else "high_risk_start",now,"pending");update(state.copy(highRiskTask=task,highRiskStartedAt=task?.let{now},prompts=state.prompts+prompt));event("고위험 작업",task?.let(::highRiskLabel)?:"종료")}
@@ -354,7 +366,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   feedback=when{
    // 3-4 본문이 "갈 수 없다고 알렸어요"를 보이므로 같은 말을 위에 또 띄우지 않는다.
    response=="declined"->null
-   !queued->"응답을 저장했어요."
+   // 서버에 바로 보냈으면 화면이 수락·도착·마무리 상태로 바뀐다. 노란 안내를 덧붙이면 문제가 생긴 것처럼 읽힌다.
+   !queued->null
    response=="safe"->"연결되지 않아 이 폰에 저장했어요. 연결되면 바로 보내요."
    else->"연결되지 않아 도움 요청을 이 폰에 저장했어요. 연결되면 바로 보내요. 급하면 119를 누르세요."
   }
@@ -472,6 +485,13 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  }
  fun openNotice(type:String,id:String?){when(type){"risk_action"->if(id!=null){requestedRoute="risk:$id"};"work_prompt"->if(id!=null){refreshNow();requestedRoute="prompt:$id"};"high_risk","high_risk_end"->{refreshNow();requestedRoute="peer"};"safety_review"->feedback="안전점검 검토 요청이에요. 반장은 관리자 화면에서 확인해 주세요."}}
 
+ /** 폴링으로 받은 호출 화면이 실제로 떠 있으면 열람으로 남긴다. 알림을 누르지 않고 화면으로 본 경우에도 반장 웹의 `열람` 칸이 비지 않게. */
+ fun markOpened(call:WorkerCall){
+  if(state.preview||call.status=="closed")return
+  val me=call.recipients.firstOrNull{it.id==state.uid}?:return
+  if(me.openedAt!=null)return
+  repository.queueRequest("PUT","/incidents/${call.id}/receipt",mapOf("stage" to "opened","occurredAt" to Instant.now().toString()))
+ }
  fun openCall(id:String){
   openCallId=id
   if(state.preview)return
@@ -566,7 +586,18 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(state.currentShift==null&&state.monitoring){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
   // 사건이 끝났으면 충격 감지 알림(103)을 지운다. 남아 있으면 끝난 사건을 다시 확인하라고 읽힌다(U19).
   if(sensorAlertEnded(sensorCall,active.map{it.id}.toSet()))app.getSystemService(NotificationManager::class.java).cancel(103)
+  else updateSelfAlert(sensorCall?.let{id->allCalls.firstOrNull{it.id==id}},siteId,uid)
   alertNewCalls(siteId,uid)
+ }
+ private var selfAlertText:String?=null
+ /** 본인 확인 시간이 지나 동료 호출로 넘어가면 화면을 덮던 알림을 지금 단계 문구로 조용히 바꾼다. 사용자가 지운 알림은 다시 띄우지 않는다. */
+ private fun updateSelfAlert(call:WorkerCall?,siteId:String,uid:String){
+  val (title,body)=call?.let(SelfAlert::stageText)?:return
+  if(selfAlertText==call.id+title+body)return
+  val nm=app.getSystemService(NotificationManager::class.java)
+  if(runCatching{nm.activeNotifications.none{it.id==SelfAlert.ID}}.getOrDefault(true))return
+  selfAlertText=call.id+title+body
+  SelfAlert.show(app,call.id,siteId,uid,title,body,urgent=false)
  }
  /** 푸시가 오지 않아도 폴링으로 받은 새 호출을 울리고 3-4 화면을 연다(U3). 이미 알린 호출은 다시 울리지 않는다. */
  private fun alertNewCalls(siteId:String,uid:String){

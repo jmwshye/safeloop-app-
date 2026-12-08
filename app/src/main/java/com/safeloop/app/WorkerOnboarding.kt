@@ -11,7 +11,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusEvent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -20,6 +28,9 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun WorkerOnboarding(stage: String, controller: WorkerController, actions: WorkerActions) {
     val busy = controller.busy
+    // 입력 칸이 키보드와 119 띠 뒤로 가려지지 않게 화면이 스크롤을 직접 다룬다.
+    val formScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     fun back() {
         when (stage) {
             "code" -> if (controller.pendingSite != null) controller.cancelSiteConfirmation() else controller.beginOnboarding("sites")
@@ -30,7 +41,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
     }
     BackHandler(stage != "welcome", onBack = ::back)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(formScroll).padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (stage != "welcome") TextButton(onClick = ::back, enabled = !busy) { Text("뒤로") }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             controller.feedback?.let { SmallNote(it, amber = true) }
@@ -59,6 +70,11 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     // 서버 주소 칸은 서버에 못 닿을 때만 보이지만, 상태는 조건 밖에서 만든다.
                     // 조건 안의 rememberSaveable은 칸이 생기는 순간 화면을 꺼뜨렸다(U16).
                     var server by rememberSaveable { mutableStateOf("") }
+                    val ready = !busy && email.isNotBlank() && password.isNotBlank() && (!signup || (password.length in 12..20 && name.isNotBlank()))
+                    // 완료 키 동작도 조건 칸(서버 끊김 안내)보다 먼저 만든다. 뒤에서 만들면 안내가 생길 때 화면이 꺼졌다(LoginOfflineTest).
+                    // 키보드가 열린 채 다음 키로 비밀번호 칸에 오면 스크롤이 따라오지 않아 칸이 119 띠 뒤에 가려졌다. 맨 아래(비밀번호·로그인 버튼)로 내린다.
+                    val passwordField = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) scope.launch { delay(250); formScroll.animateScrollTo(formScroll.maxValue) } }
+                    val submit = KeyboardActions(onDone = { if (ready) controller.authenticate(email, password, name, signup) })
                     PageHeading(if (signup) "가입 1 / 4" else "로그인", if (signup) "계정을 만들어요" else "다시 만나서 반가워요", "내 근로 기록의 주인은 나예요. 기록은 이 계정에 남아요.")
                     // 로그인이 만료돼 이 화면으로 왔으면 이유를 먼저 알린다(U4).
                     if (!signup) controller.loginNotice?.let { SmallNote(it, amber = true) }
@@ -71,11 +87,14 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                         }
                     }
                     if (signup) SLField("이름", name, { name = it })
-                    SLField("이메일", email, { email = it }, "name@example.com")
-                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(), label = { Text(if (signup) "비밀번호 · 12~20자" else "비밀번호") })
-                    SLButton(if (signup) "다음" else "로그인", { controller.authenticate(email, password, name, signup) },
-                        enabled = !busy && email.isNotBlank() && password.isNotBlank() && (!signup || (password.length in 12..20 && name.isNotBlank())))
+                    SLField("이메일", email, { email = it.trim() }, "name@example.com", keyboardType = KeyboardType.Email)
+                    // 비밀번호 칸의 완료 키로 바로 보낸다. 키보드를 닫지 않아도 다음 단계로 갈 수 있게.
+                    OutlinedTextField(password, { password = it }, passwordField, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), label = { Text(if (signup) "비밀번호 · 12~20자" else "비밀번호") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = submit)
+                    if (signup && password.isNotEmpty() && password.length !in 12..20) SmallNote("비밀번호는 12~20자로 정해 주세요. 지금 ${password.length}자예요.", amber = true)
+                    SLButton(if (signup) "다음" else "로그인", { controller.authenticate(email, password, name, signup) }, enabled = ready)
                     GhostButton(if (signup) "이미 계정이 있어요" else "처음 이용해요", { controller.beginOnboarding(if (signup) "login" else "signup") })
                 }
                 "sites" -> {
@@ -90,8 +109,9 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     val site = controller.pendingSite
                     PageHeading("가입 2 / 4", "현장 코드를 입력해요", "반장님께 받은 코드를 입력하면 이 현장에 참여해요.")
                     if (site == null) {
-                        SLField("현장 코드", code, { code = it.uppercase() })
-                        SLButton("현장 확인", { controller.lookup(code) }, enabled = code.isNotBlank() && !busy)
+                        // 입력 중에 글자를 바꾸면 키보드 조합과 부딪혀 글자가 빠진다. 대문자 키보드로 열고, 보낼 때 대문자로 바꾼다.
+                        SLField("현장 코드", code, { code = it.take(14) }, "예: K7MP-Q4XW", keyboardType = KeyboardType.Ascii, capitalization = KeyboardCapitalization.Characters)
+                        SLButton("현장 확인", { controller.lookup(code.trim().uppercase()) }, enabled = code.isNotBlank() && !busy)
                     } else {
                         SLCard(color = OkSoft) {
                             SLPill("현장을 찾았어요")
@@ -126,7 +146,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     PageHeading("가입 4 / 4", "이 권한이 필요해요", "필요한 때만 쓰고, 이유를 먼저 알려 드려요.")
                     FlatBox {
                         listOf(Triple("알림", "긴급 호출을 놓치지 않으려고요", true), Triple("움직임 감지", "충격을 감지하고, 켜져 있음을 알림으로 보여요", true),
-                            Triple("위치", "출근 확인과 긴급 상황에서만 써요", false), Triple("카메라", "동료·위험 요소 촬영, 도움 요청 때 상황 영상. 소리는 남기지 않아요", false), Triple("마이크", "말로 도움을 요청할 때만 들어요. 녹음은 저장하지 않아요", false)).forEachIndexed { i, (name, why, needed) ->
+                            Triple("위치", "근무 중에 써요. 가장 가까운 동료를 부르고, 넘어졌을 때 위치를 알려요", true), Triple("카메라", "동료·위험 요소 촬영, 도움 요청 때 상황 영상. 소리는 남기지 않아요", false), Triple("마이크", "말로 도움을 요청할 때만 들어요. 녹음은 저장하지 않아요", false)).forEachIndexed { i, (name, why, needed) ->
                             if (i > 0) HorizontalDivider(color = Line)
                             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(Modifier.weight(1f)) { Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink); Text(why, fontSize = 14.sp, lineHeight = 21.sp, color = Muted) }
