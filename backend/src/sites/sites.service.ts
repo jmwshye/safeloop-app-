@@ -4,12 +4,26 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
-import { and, asc, eq, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database.service.js';
 import { siteMemberships, sites, users } from '../database/schema.js';
 import { requireSiteForeman, requireSiteMember } from './site-access.js';
 import { lockSite, reschedulePrompts } from '../attendance/shift-operations.js';
 import type { SiteCreation, SiteSetup, WorkProfile } from './sites.schemas.js';
+
+// 작업자가 폰에 옮겨 치기 쉬운 8자(4-4). 헷갈리는 0·O·1·I·L은 쓰지 않는다. 31^8 ≈ 8.5e11.
+const codeAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export function readableSiteCode(bytes = randomBytes(8)) {
+  const chars = [...bytes].map((b) => codeAlphabet[b % codeAlphabet.length]);
+  return chars.slice(0, 4).join('') + '-' + chars.slice(4).join('');
+}
+
+// 새 코드(4-4)는 하이픈 없이 여덟 자로 쳐도 찾는다. 예전 코드는 쓴 그대로 찾는다.
+function codeCandidates(code: string) {
+  return /^[A-Z0-9]{8}$/.test(code)
+    ? [code, code.slice(0, 4) + '-' + code.slice(4)]
+    : [code];
+}
 
 function siteByCode(
   db: Pick<DatabaseService['db'], 'select'>,
@@ -20,7 +34,12 @@ function siteByCode(
     .select({ id: sites.id, name: sites.name, foremanName: users.name })
     .from(sites)
     .innerJoin(users, eq(users.id, sites.foremanUserId))
-    .where(and(eq(sites.code, code), siteId ? eq(sites.id, siteId) : undefined))
+    .where(
+      and(
+        inArray(sites.code, codeCandidates(code)),
+        siteId ? eq(sites.id, siteId) : undefined,
+      ),
+    )
     .limit(1);
 }
 
@@ -62,7 +81,7 @@ export class SitesService {
             creationRequestId: input.requestId,
             creationFingerprint: input.requestId ? fingerprint : null,
             foremanUserId: userId,
-            code: randomBytes(6).toString('hex').toUpperCase(),
+            code: readableSiteCode(),
           })
           .onConflictDoNothing({ target: sites.code })
           .returning({ id: sites.id, name: sites.name, code: sites.code });

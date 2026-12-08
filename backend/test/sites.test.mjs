@@ -9,6 +9,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
 import { AppModule } from '../dist/app.module.js';
 import { AuthService } from '../dist/auth/auth.service.js';
+import { readableSiteCode } from '../dist/sites/sites.service.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -136,6 +137,20 @@ test(
         assert.deepEqual(
           await post(lookup, { code: legacyCode }, first.token),
           { status: 200, body: { site: south } },
+        );
+        // 새 코드는 4-4 여덟 자이고, 하이픈 없이 쳐도 찾는다.
+        const readable = readableSiteCode();
+        assert.match(readable, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+        const east = await site('세 번째 검사 현장', readable, southForeman);
+        assert.equal(
+          (
+            await post(
+              lookup,
+              { code: readable.replace('-', '').toLowerCase() },
+              first.token,
+            )
+          ).body.site.id,
+          east.id,
         );
         assert.deepEqual(await members(north.id), []);
         assert.deepEqual(await members(south.id), []);

@@ -8,6 +8,7 @@ import {
   exists,
   gt,
   inArray,
+  isNotNull,
   isNull,
   lte,
   ne,
@@ -36,6 +37,7 @@ import { PushSender } from '../notifications/push-sender.js';
 import { appendEvent, bindPhoto, siteAccess } from '../records/records.js';
 import { IncidentError } from './incident.errors.js';
 import { closestCandidate } from './candidate-selection.js';
+import { sameBuilding } from './building.js';
 import type {
   CreateIncidentInput,
   ResolutionInput,
@@ -463,7 +465,11 @@ export class IncidentService {
         ),
       );
     return tx
-      .select({ userId: attendances.userId, location: shiftDevices.location })
+      .select({
+        userId: attendances.userId,
+        zone: attendances.zone,
+        location: shiftDevices.location,
+      })
       .from(attendances)
       .innerJoin(
         siteMemberships,
@@ -482,7 +488,7 @@ export class IncidentService {
       .where(
         and(
           eq(attendances.siteId, c.siteId),
-          eq(attendances.zone, c.zone),
+          isNotNull(attendances.zone),
           isNull(attendances.highRiskTask),
           lte(attendances.checkedInAt, now),
           gt(attendances.checkedInAt, shiftStart(now)),
@@ -493,7 +499,8 @@ export class IncidentService {
           notExists(busy),
         ),
       )
-      .orderBy(asc(attendances.checkedInAt), asc(attendances.id));
+      .orderBy(asc(attendances.checkedInAt), asc(attendances.id))
+      .then((rows) => rows.filter((r) => sameBuilding(r.zone, c.zone)));
   }
   private async nextCandidate(tx: Tx, c: Call, now: Date) {
     await this.invite(tx, c, c.foremanId, 'foreman', now);

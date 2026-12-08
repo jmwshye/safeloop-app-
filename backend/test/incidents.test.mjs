@@ -1390,6 +1390,11 @@ test(
           'update attendances set zone=$2 where site_id=$1 and user_id=any($3::uuid[])',
           [siteId, 'A동', [worker.id, buddy.id, zone.id]],
         );
+        // 같은 동이면 층·세부 위치를 달리 적어도 후보다.
+        await db.query(
+          "update attendances set zone='a동 3층 슬래브' where site_id=$1 and user_id=$2 and checked_out_at is null",
+          [siteId, zone.id],
+        );
         await db.query(
           'update attendances set checked_in_at=$2, high_risk_task=null, high_risk_started_at=null where site_id=$1 and user_id=$3 and checked_out_at is null',
           [siteId, new Date(clock - 60_000), zone.id],
