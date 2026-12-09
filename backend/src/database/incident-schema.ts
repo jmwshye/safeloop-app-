@@ -170,6 +170,8 @@ export const incidentPushes = pgTable(
         'worker_safe',
         'closed',
         'verification_overdue',
+        'unanswered',
+        'taken',
       ],
     }).notNull(),
     status: text('status', {

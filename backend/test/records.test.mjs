@@ -252,6 +252,16 @@ test(
           assert.equal(reviewed.data.correction.requesterId, null);
           assert.equal(reviewed.data.correction.requestId, null);
         }
+        // 정정을 요청한 사람에게 결과가 나왔다고 한 번 알린다(같은 결정을 다시 보내도 한 번).
+        assert.equal(
+          (
+            await pool.query(
+              "SELECT count(*)::int AS n FROM site_notices WHERE kind='correction_reviewed' AND recipient_id=$1 AND entity_id=$2",
+              [worker.id, requested.data.correction.id],
+            )
+          ).rows[0].n,
+          1,
+        );
         const queue = (await call(boss, 'GET', path + '/corrections')).data
           .corrections;
         assert.equal(

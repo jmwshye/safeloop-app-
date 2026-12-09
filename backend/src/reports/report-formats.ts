@@ -71,6 +71,10 @@ export function workPeriod(q: { from?: string; to?: string; month?: string }) {
 export function displayTime(value: Date | string | null | undefined) {
   return value ? kstDateTime.format(new Date(value)) : null;
 }
+// 최대 충격은 앱과 같이 소수 한 자리로 보인다. JSON은 받은 값 그대로 둔다.
+export function displayG(value: number | null) {
+  return value === null ? null : value.toFixed(1);
+}
 type Cell = string | number | null;
 export type ReportSection = {
   title: string;
@@ -110,6 +114,52 @@ const valueLabels: Record<string, string> = {
 };
 export function displayValue(value: string | null) {
   return value === null ? null : (valueLabels[value] ?? value);
+}
+// CSV·PDF는 사람이 읽으므로 기록 코드를 앱 타임라인과 같은 이름으로 보인다. JSON은 코드 그대로 둔다.
+const eventLabels: Record<string, string> = {
+  'attendance.check_in': '출근',
+  'attendance.check_out': '퇴근',
+  'attendance.site_linked': '출근 현장 연결',
+  'safety_check.saved': '작업 전 점검',
+  'safety_check.corrected': '안전점검 수정',
+  'safety_check.reviewed': '반장 점검 확인',
+  'peer.assigned': '안전 동료 배정',
+  'peer.confirmed': '동료 확인',
+  'peer.mismatch': '보호구 불일치',
+  'peer.remediated': '보호구 재확인',
+  'work.high_risk_started': '고위험 작업 시작',
+  'work.high_risk_ended': '고위험 작업 종료',
+  'work.check_in_answered': '작업 중 상태 응답',
+  'correction.requested': '정정 요청',
+  'correction.accepted': '정정 수락',
+  'correction.declined': '정정 반려',
+  'risk.reported': '위험 신고',
+  'risk.fix_requested': '위험 조치 요청',
+  'risk.fixed': '위험 조치',
+  'risk.rechecked': '위험 재확인',
+  'incident.signal_detected': '이상 움직임 감지',
+  'incident.help_requested': '도움 요청',
+  'incident.worker_unanswered': '본인 응답 없음',
+  'incident.worker_safe': '본인 안전 응답',
+  'incident.contacts_requested': '동료·반장 호출',
+  'incident.zone_requested': '같은 구역 동료 호출',
+  'incident.received': '호출 수신',
+  'incident.opened': '호출 열람',
+  'incident.accepted': '현장 확인 수락',
+  'incident.declined': '현장 확인 거절',
+  'incident.responder_unavailable': '수락자 대응 불가 · 다른 동료 요청',
+  'incident.response_delayed': '동료 수락 지연',
+  'incident.no_responder': '수락자 없음',
+  'incident.unanswered_reminded': '수락자 없음 · 다시 알림',
+  'incident.retry': '동료 다시 호출',
+  'incident.arrived': '현장 도착',
+  'incident.observation': '현장 상태 확인',
+  'incident.verification_overdue': '현장 상태 확인 지연 · 반장 확인 요청',
+  'incident.dialer_opened': '119 전화 화면 열기',
+  'incident.closed': '대응 완료',
+};
+export function displayEvent(type: string) {
+  return eventLabels[type] ?? type;
 }
 
 function csvCell(value: Cell) {

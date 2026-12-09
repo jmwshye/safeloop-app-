@@ -200,6 +200,39 @@ test(
         });
         assert.equal(fixed.status, 200);
         assert.equal(fixed.data.risk.fixerName, peer.name);
+        // 조치한 동료가 자기 조치 기록에 정정을 요청해도 익명 신고자에게는 보이지 않아야 한다.
+        const reportId = reported.data.risk.id;
+        const fixEvent = (
+          await call(peer, 'GET', path + '/timeline?scope=self&limit=100')
+        ).data.events.find(
+          (e) => e.type === 'risk.fixed' && e.entityId === reportId,
+        );
+        assert.ok(fixEvent);
+        const peerNote = '조치 시각을 고쳐 주세요(가짜 메모)';
+        const peerCorrection = await call(
+          peer,
+          'POST',
+          path + '/timeline/' + fixEvent.id + '/corrections',
+          { requestId: randomUUID(), note: peerNote },
+        );
+        assert.equal(peerCorrection.status, 201);
+        await call(
+          boss,
+          'PUT',
+          path +
+            '/corrections/' +
+            peerCorrection.data.correction.id +
+            '/review',
+          { status: 'declined', note: '조치 사진 시각이 맞아요.' },
+        );
+        const reporterView = (
+          await call(worker, 'GET', path + '/timeline?scope=self&limit=100')
+        ).data.events.filter((e) => e.entityId === reportId);
+        assert.deepEqual(
+          reporterView.map((e) => e.type),
+          ['risk.reported'],
+        );
+        assert.ok(!JSON.stringify(reporterView).includes(peerNote));
         for (const who of [worker, peer, observer]) {
           const detail = (await call(who, 'GET', route)).data.risk;
           assert.equal(detail.canRecheck, who === observer);
@@ -319,7 +352,16 @@ test(
             .peerStatus,
           'mismatch',
         );
-        await check(worker, peer, outgoingPhoto);
+        // 불일치 전에 찍은 사진으로는 고쳤다고 다시 저장할 수 없다.
+        const before = await call(
+          worker,
+          'PUT',
+          '/attendances/' + shifts.get(peer.id) + '/peer-check',
+          { outcome: 'checked', photoId: outgoingPhoto },
+        );
+        assert.equal(before.status, 409);
+        assert.equal(before.data.error.code, 'PHOTO_BEFORE_MISMATCH');
+        await check(worker, peer, await photo(worker, 'ppe'));
         await counts(2, 2);
       },
     );

@@ -136,6 +136,8 @@ export async function bindPhoto(
     viewerIds?: string[];
     shareWithSite?: boolean;
     notBefore?: Date;
+    // notBefore보다 먼저 올린 사진을 막을 때 쓰는 오류. 없으면 도착 전 사진 오류.
+    earlyError?: { code: string; message: string };
   },
 ) {
   const [photo] = await tx
@@ -161,7 +163,7 @@ export async function bindPhoto(
     throw new ConflictException();
   if (input.notBefore && photo.uploadedAt < input.notBefore)
     throw new ConflictException({
-      error: {
+      error: input.earlyError ?? {
         code: 'PHOTO_BEFORE_ARRIVAL',
         message: '현장에 도착한 뒤 올린 사진을 선택해 주세요.',
       },

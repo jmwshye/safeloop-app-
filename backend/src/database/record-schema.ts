@@ -58,6 +58,8 @@ export const noticeKinds = [
   'high_risk_end',
   'work_prompt',
   'risk_action',
+  'buddy_changed',
+  'correction_reviewed',
 ] as const;
 export const siteNotices = pgTable(
   'site_notices',

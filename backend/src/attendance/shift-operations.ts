@@ -8,7 +8,7 @@ import {
 } from '../database/schema.js';
 import type { Tx } from '../records/records.js';
 import { siteNotices } from '../database/record-schema.js';
-import { enqueueNotice } from '../records/notices.js';
+import { enqueueNotice, noticeBuddyChanged } from '../records/notices.js';
 
 export function conflict(code: string, message: string): never {
   throw new HttpException({ error: { code, message } }, 409);
@@ -50,10 +50,15 @@ export async function joinedProfile(tx: Tx, siteId: string, userId: string) {
   return { ...profile, occupation: profile.occupation, zone: profile.zone };
 }
 
+/**
+ * 짝을 정한다. 짝이 바뀐 상대에게는 알린다. notifySelf는 동료가 퇴근해 이 사람의 짝을 다시 정할 때다.
+ * 막 출근한 사람은 화면에서 바로 보므로 알리지 않는다.
+ */
 export async function autoPair(
   tx: Tx,
   record: typeof attendances.$inferSelect,
   site: typeof sites.$inferSelect,
+  notifySelf = false,
 ) {
   // The foreman covers any number of unpaired workers; worker-to-worker pairs are reciprocal.
   if (record.userId === site.foremanUserId) return record;
@@ -76,16 +81,25 @@ export async function autoPair(
     )
     .orderBy(asc(attendances.checkedInAt), asc(attendances.id))
     .limit(1);
-  if (partner)
+  const now = new Date();
+  if (partner) {
     await tx
       .update(attendances)
       .set({ buddyUserId: record.userId })
       .where(eq(attendances.id, partner.id));
+    await noticeBuddyChanged(tx, site.id, partner, record.userId, now);
+  }
   const [updated] = await tx
     .update(attendances)
     .set({ buddyUserId: partner?.userId ?? site.foremanUserId })
     .where(eq(attendances.id, record.id))
     .returning();
+  if (
+    notifySelf &&
+    updated.buddyUserId &&
+    updated.buddyUserId !== record.buddyUserId
+  )
+    await noticeBuddyChanged(tx, site.id, updated, updated.buddyUserId, now);
   return updated;
 }
 
