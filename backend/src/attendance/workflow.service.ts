@@ -31,13 +31,34 @@ function deviceStatus(row: typeof shiftDevices.$inferSelect | null, now: Date) {
   };
 }
 
+type WorkPrompt = typeof workPrompts.$inferSelect;
+
+/**
+ * 고위험 작업 시작 때 묻는 확인에 답하기 전에(만료 전에) 고위험을 끝냈으면 그 요청은 취소다.
+ * 끝낼 때 따로 확인을 묻으므로, 답하지 않은 시작 요청을 하루 내내 '안전 미확인'으로 남기지 않는다.
+ * 이미 만료돼 '안전 미확인'이 된 뒤에 끝냈으면 그대로 둔다.
+ */
+function endedBeforeAnswer(p: WorkPrompt, siblings: WorkPrompt[]) {
+  return (
+    p.kind === 'high_risk_start' &&
+    siblings.some(
+      (q) =>
+        q.kind === 'high_risk_end' &&
+        q.dueAt > p.dueAt &&
+        q.dueAt < p.expiresAt,
+    )
+  );
+}
+
 function promptState(
-  p: typeof workPrompts.$inferSelect,
+  p: WorkPrompt,
   now: Date,
   end: Date | null,
+  siblings: WorkPrompt[],
 ) {
   if (p.response) return p.response;
   if (end && end < p.dueAt) return 'cancelled';
+  if (endedBeforeAnswer(p, siblings)) return 'cancelled';
   if (now >= p.expiresAt || end) return 'unverified';
   return now < p.dueAt ? 'scheduled' : 'pending';
 }
@@ -174,7 +195,7 @@ export class WorkflowService {
       peerChecks: pairs,
       prompts: prompts.map((p) => ({
         ...p,
-        state: promptState(p, now, shift.checkedOutAt),
+        state: promptState(p, now, shift.checkedOutAt, prompts),
       })),
     };
   }
@@ -324,7 +345,11 @@ export class WorkflowService {
       if (prompt.response === answer) return { prompt };
       const now = new Date();
       const siteId = ensureActive(shift);
-      if (promptState(prompt, now, shift.checkedOutAt) !== 'pending')
+      const siblings = await tx
+        .select()
+        .from(workPrompts)
+        .where(eq(workPrompts.attendanceId, shift.id));
+      if (promptState(prompt, now, shift.checkedOutAt, siblings) !== 'pending')
         conflict('CHECK_IN_NOT_PENDING', '지금 응답할 확인 요청이 없어요.');
       if (answer === 'help_needed')
         await this.incidents.open(tx, userId, {
@@ -472,9 +497,15 @@ export class WorkflowService {
         ),
       )
       .orderBy(desc(workPrompts.dueAt));
-    const latest = new Map<string, typeof workPrompts.$inferSelect>();
-    for (const row of prompts)
+    const latest = new Map<string, WorkPrompt>();
+    // 같은 근무의 요청끼리 묶는다. 고위험을 끝냈으면 답하지 않은 시작 요청은 취소로 본다.
+    const byShift = new Map<string, WorkPrompt[]>();
+    for (const row of prompts) {
       if (!latest.has(row.worker)) latest.set(row.worker, row.prompt);
+      const shiftPrompts = byShift.get(row.prompt.attendanceId) ?? [];
+      shiftPrompts.push(row.prompt);
+      byShift.set(row.prompt.attendanceId, shiftPrompts);
+    }
     const incoming = new Map(rows.map((row) => [row.userId, row.peer]));
     return {
       workers: rows.map(
@@ -514,7 +545,12 @@ export class WorkflowService {
                   ? 'photo_confirmed'
                   : 'statement_only',
             checkInStatus: prompt
-              ? promptState(prompt, now, shift?.checkedOutAt ?? null)
+              ? promptState(
+                  prompt,
+                  now,
+                  shift?.checkedOutAt ?? null,
+                  byShift.get(prompt.attendanceId) ?? [],
+                )
               : null,
           };
         },

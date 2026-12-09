@@ -709,6 +709,32 @@ test(
           highRiskPrompts.filter((p) => p.kind === 'high_risk_end').length,
           2,
         );
+        // 시작 확인에 답하기 전에 고위험을 끝냈으면 시작 요청은 취소다. 끝 확인은 그대로 묻는다.
+        assert.deepEqual(
+          highRiskPrompts
+            .filter((p) => p.kind === 'high_risk_start')
+            .map((p) => p.state),
+          ['cancelled', 'cancelled'],
+        );
+        assert.deepEqual(
+          highRiskPrompts
+            .filter((p) => p.kind === 'high_risk_end')
+            .map((p) => p.state),
+          ['pending', 'pending'],
+        );
+        const cancelledStart = highRiskPrompts.find(
+          (p) => p.kind === 'high_risk_start',
+        );
+        assert.equal(
+          (
+            await put(
+              `/attendances/${firstShift.id}/check-ins/${cancelledStart.id}`,
+              { response: 'okay' },
+              first.token,
+            )
+          ).status,
+          409,
+        );
         const assign = sitePath + '/buddy-assignment';
         assert.equal(
           (
