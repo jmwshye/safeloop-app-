@@ -84,6 +84,7 @@
 
 - **응답** `201` · `site`(`id`, `name`, `code`)
 - **역할** · 생성자는 현장 반장. 작업자는 발급된 `code`로 참여
+- **코드 모양** · `K7MP-Q4XW`처럼 4-4 여덟 자. 헷갈리는 0·O·1·I·L은 쓰지 않음. 확인·참여 때 하이픈 없이 여덟 자로 보내도 같은 코드로 봄
 
 **현장 코드 확인** · `POST /sites/lookup`
 
@@ -222,7 +223,7 @@
 
 | 응답 필드 | 의미 |
 | --- | --- |
-| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID, `zone`은 근무 구역(미확인 시 `null`) |
+| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID, `zone`은 근무 구역(미확인 시 `null`), `callable`은 지금 사건이 나면 이 동료에게 호출이 가는지. 현장 반장이거나, 이 현장에서 퇴근하지 않았고 출근 24시간이 지나지 않은 근무가 있으면 `true`(출근 전·퇴근·24시간 지난 근무는 `false`) |
 | `device` | 내 기기 휴대 상태 |
 | `peerChecks[]` | `checkerUserId`가 `attendanceId`의 작업자를 확인한 기록. 결과는 `outcome`, 사진은 `photoId`, 시각은 `checkedAt` |
 | `prompts[]` | 응답할 안전 확인 알림. `id`, `kind`, `state`, 시작 `dueAt`, 만료 `expiresAt` |
@@ -235,7 +236,7 @@
 | 결과 | 요청 본문 |
 | --- | --- |
 | 확인 | `{"outcome":"checked"}`. 촬영한 보호구 사진이 있으면 `photoId` 추가 |
-| 불일치 | `{"outcome":"mismatch"}`. 사진 없이 전송. 조치 후 `checked`로 다시 저장 |
+| 불일치 | `{"outcome":"mismatch"}`. 사진 없이 전송. 조치 후 `checked`로 다시 저장. 이때 사진은 불일치 기록 뒤에 올린 것만 받고, 그 전 사진은 `409 PHOTO_BEFORE_MISMATCH` |
 
 **응답** `check`에 저장된 점검 기록.
 
@@ -247,6 +248,7 @@
 **기기 휴대 상태 기록** · `PUT /attendances/{id}/device-status`
 
 - **요청** `state`는 `carried`(휴대) 또는 `not_carried`(미휴대). `observedAt`은 측정 시각.
+- **선택** `location`은 `latitude`, `longitude`, `accuracyMeters`, `capturedAt`. 근무 중 휴대 상태의 측정값만 최근 위치 한 건으로 덮어쓴다. 후보 좌표는 호출 시점 기준 최대 45초까지 거리 비교에 사용한다. 퇴근 시 기기 상태와 함께 삭제한다.
 - **응답** `device.state`와 `device.lastSeenAt`. 5분간 새 신호가 없으면 `unverified`.
 
 **고위험 작업 시작·종료** · `PUT /attendances/{id}/high-risk`
@@ -278,13 +280,13 @@
 
 | 선택 필드 | 보낼 값 |
 | --- | --- |
-| `location` | 사건 당시 `latitude`, `longitude`, `accuracyMeters`. 출근용 `capturedAt`은 제외 |
-| `detectedAt` · `attendanceId` | 충격을 감지한 원래 시각(ISO 8601)과 당시 출근 ID. 오프라인 재시도 시 같은 값 사용 |
+| `location` | 사건 위치의 `latitude`, `longitude`, `accuracyMeters`, 선택적인 위치 측정 시각 `capturedAt` |
+| `detectedAt` · `attendanceId` | 충격을 감지한 원래 시각(ISO 8601)과 당시 출근 ID. 오프라인 재시도 시 같은 값 사용. 폰 시계 차이로 서버 시각보다 늦으면 서버 시각, 출근보다 이르면 출근 시각으로 맞추고 원래 값은 기록 `details.deviceTime`에 남김. 수신 `occurredAt`(호출 요청 시각 기준)·전화 화면 `openedAt`(사건 시작 시각 기준)도 같음 |
 | `peakG` | 최대 가속도(g) |
 | `sensorWindow` | 충격 전후 15초의 `offsetMs`·`accelerationG` 표본, 최대 300개 |
 
 - **새 사건** · `201`과 `incident`
-- **같은 사용자의 같은 현장에 진행 중 사건 있음** · 새 `requestId`여도 `200`과 기존 사건
+- **같은 사용자의 같은 현장에 진행 중 사건 있음** · 새 `requestId`여도 `200`과 기존 사건. 기존 사건이 `unanswered`이면 새 상황으로 기록하고 앞서 부른 사람(거절한 사람 포함)까지 다시 호출. 도움 요청은 바로 `calling`, 충격은 `awaiting_worker`(15초 본인 확인) 뒤 호출. 그사이 퇴근 뒤 다시 출근했으면 사건의 근무·구역·안전 동료를 지금 근무로 바꿈. 위치는 감지 120초 안의 새 값으로, `peakG`는 더 큰 값으로 바꿈. `calling`·`responding`·`arrived`이면 새 도움 요청·충격도 기록하고 위치·`peakG`를 같은 기준으로 바꾼 뒤, 거절하지 않은 호출 대상에게 다시 알림(대응자가 정해졌으면 반장에게만). 도움 요청은 본인 응답을 `help_needed`로 바꾸고, 충격은 앞선 `okay`를 지움. `awaiting_worker`에 온 충격은 진행 중인 15초 본인 확인을 그대로 둠
 - **다른 현장에 진행 중 사건 있음** · `409 INCIDENT_STATE_CONFLICT`
 
 **목록** · `GET /incidents/active`
@@ -301,8 +303,8 @@
 | `incident.status` | 의미 |
 | --- | --- |
 | `awaiting_worker` | `workerDueAt`까지 15초간 당사자 응답 대기. 직접 도움 요청은 이 단계를 건너뜀 |
-| `calling` | 근무 중인 지정 동료와 반장 호출. 30초 무응답 시 같은 구역 동료 한 명씩 확대(고위험 작업·다른 사건 대응 중인 대체 동료 제외) |
-| `unanswered` | 수락자가 없고 추가로 호출할 동료가 없음. 기존 초대는 수락 가능 |
+| `calling` | 같은 작업동(작업 구역 글자의 "…동"만 비교. "A동 2층"과 "a동 3층"은 같은 동)의 응답 가능한 후보 중 신고 위치에 수평 직선거리로 가장 가까운 동료에게 먼저 알림. 양쪽 반경이 각각 80m 이하이고, 신고 위치가 사건 기준 30초 이내, 후보 위치가 호출 기준 45초 이내일 때 거리 비교. 거리로 고르기 어려우면 기존 지정 동료·반장 호출과 같은 작업동 추가 호출 사용. 우선 호출에 응답이 없거나 거절하면 반장에게 알리고 다음 후보로 확대. 퇴근을 누르지 않은 채 출근 24시간이 지난 근무는 지정 동료·대체 동료·대응자로 보지 않음 |
+| `unanswered` | 수락자가 없고 지금 호출할 동료가 없음. 기존 초대는 수락 가능. 당사자가 근무 중이고 괜찮다고 답하지 않았으면 30초마다 새로 대응할 수 있게 된 동료를 찾아 호출하고 `calling`으로 돌아감. 이 상태의 `nextCallAt`은 `null` |
 | `responding` · `arrived` | 수락자가 이동 중 · 현장 도착 |
 | `closed` | 사건 종료. `resolution`과 `closedAt`에 종료 사유와 시각 |
 
@@ -312,7 +314,7 @@
 
 | `response` | 처리 |
 | --- | --- |
-| `help_needed` | 도움 요청 |
+| `help_needed` | 도움 요청. `unanswered`이면 같은 응답을 다시 보내도 새 상황으로 앞서 부른 사람(거절한 사람 포함)까지 바로 다시 호출. `calling`·`responding`·`arrived`이면 같은 응답이어도 기록하고 거절하지 않은 호출 대상에게 다시 알림(대응자가 정해졌으면 반장에게만) |
 | `okay` | 본인 확인 15초 안이면 오탐 종료. 동료 호출을 시작한 뒤에는 응답만 기록하고 현장 확인 계속 |
 
 **초대받은 동료·반장** · 사건 변경 응답은 모두 `incident`.
@@ -337,11 +339,13 @@
 2. **관찰** · `PUT /incidents/{id}/observation`에 `condition` 전송. 값은 `unconscious`, `immobile`, `conscious`, `appears_safe`. `observation`과 `observedAt`에 기록되며 반장에게 보내는 상태 알림은 `notices[]`에서 확인.
 3. **완료** · `PUT /incidents/{id}/resolution`에 `reason` 필수. 도움 불필요 `no_help_needed`, 현장 조치 완료 `onsite_action_completed`, 인계 확인 `handoff_confirmed` 중 하나. 현장 사진 `photoId`는 선택. 도착 전 업로드한 사진은 `409 PHOTO_BEFORE_ARRIVAL`.
 
+**반장 확인 종료** · `unanswered`일 때 현장 반장은 수락하지 않아도 같은 `PUT /incidents/{id}/resolution`으로 닫을 수 있음. 반장이 직접 확인한 결과를 `reason`으로 보냄. 도착 기록이 없어 `photoId`는 받지 않음(`409 INCIDENT_STATE_CONFLICT`).
+
 **현장 확인 지연** · 수락 후 120초 동안 상태 관찰 기록이 없으면 반장에게 한 번 알림. 수락자는 계속 대응 가능.
 
 **재호출** · `PUT /incidents/{id}/retry`
 
-`unanswered`일 때 당사자나 현장 반장이 `{}` 전송. `409 NO_RESPONDER_AVAILABLE`이면 직접 연락 안내.
+`unanswered`일 때 당사자나 현장 반장이 `{}` 전송. 거절하지 않은 초대에 다시 알리고 아직 부르지 않은 동료를 한 명 더 호출. 거절한 사람은 다시 부르지 않음(새 도움 요청·충격은 거절한 사람도 다시 부름). `409 NO_RESPONDER_AVAILABLE`이면 직접 연락 안내.
 
 **119 전화 기록**
 
@@ -395,7 +399,7 @@
 **조치와 재확인** · 아래 요청의 응답은 갱신된 `risk`.
 
 1. **배정** · `PUT /sites/{siteId}/risks/{id}/request`. 반장이 `assigneeId`에 현장 구성원의 사용자 ID 전송. 상태는 `open`(미조치).
-2. **조치** · `PUT /sites/{siteId}/risks/{id}/fix`. 현장 구성원이 **본인이 같은 현장에 `risk_after`로 올린 사진**의 ID를 `afterPhotoId`로 전송. 상태는 `awaiting_recheck`(재확인 대기).
+2. **조치** · `PUT /sites/{siteId}/risks/{id}/fix`. 현장 구성원이 **본인이 같은 현장에 `risk_after`로 올린 사진**의 ID를 `afterPhotoId`로 전송. 신고보다 먼저 올린 사진은 `409 PHOTO_BEFORE_REPORT`. 상태는 `awaiting_recheck`(재확인 대기).
 3. **재확인** · `PUT /sites/{siteId}/risks/{id}/recheck`. 다른 현장 구성원이 `{}`를 보내면 `resolved`(완료). 신고자나 실제 조치자가 재확인하면 `403`.
 
 ## 현장 운영
@@ -493,6 +497,17 @@
 - **응답** 인증 헤더로 요청하면 `200 image/jpeg` 바이트.
 - **권한** 미첨부 사진은 업로더만, 위험 사진은 현장 구성원, 동료·사고 사진은 해당 당사자와 반장.
 
+**원본 사진 붙이기** · `PUT /sites/{siteId}/photos/{id}/original`
+
+- 앱은 얼굴을 가린 사진을 먼저 올리고, 얼굴이 있던 경우 가리기 전 원본을 이 경로로 붙입니다.
+- **요청** `multipart/form-data`의 `file`에 사진 1장. 제한은 사진 업로드와 같습니다.
+- **권한** 사진을 올린 본인만. **응답** `204`, 본문 없음.
+
+**원본 사진 열람** · `GET /sites/{siteId}/photos/{id}/original`
+
+- 올린 본인만 볼 수 있습니다. 다른 사람과 원본이 없는 사진은 `404`.
+- 반장 화면, 동료 화면, 보고서는 얼굴을 가린 사진만 씁니다.
+
 **미첨부 사진 삭제** · `DELETE /sites/{siteId}/photos/{id}`
 
 - 본인이 올린 미첨부 사진만 삭제 가능. **응답** `204`, 본문 없음.
@@ -514,6 +529,7 @@
 | `incident.accepted` | `details.role`은 수락자 역할, `details.responseSeconds`는 해당 수락자 호출부터 수락까지 걸린 초 |
 | `incident.responder_unavailable` | 수락자가 대응할 수 없어 다른 동료에게 다시 요청 |
 | `incident.verification_overdue` | 수락 후 120초간 현장 상태 미확인으로 반장에게 확인 요청 |
+| `incident.closed` | `details.reason`은 종료 사유. 반장이 수락자 없이 닫으면 `details.withoutResponder`가 `true` |
 
 **원본 검사** · `GET /sites/{siteId}/timeline/verify`
 
@@ -537,6 +553,8 @@
 
 - **기간** `?month=2026-11`. 월을 생략하면 한국 기준 이번 달. 근로 보고서는 월 대신 `from`과 `to`를 함께 전송 가능(양 끝 포함 최대 366일).
 - **다운로드** 근로·월간·개별 사고 보고서는 기본 JSON. `format=csv` / `format=pdf` → 파일 응답. 파일명은 `Content-Disposition` 헤더에서 확인
+- **파일의 최대 충격** CSV·PDF는 소수 한 자리(예 `4.6`). JSON `peakG`는 받은 값 그대로.
+- **파일의 사건 이름** CSV·PDF의 '사건' 칸은 앱 타임라인과 같은 한국어 이름(예 `출근`). JSON `events[].type`은 코드 그대로.
 
 **내 근로 보고서** · `GET /reports/work`
 
@@ -570,6 +588,7 @@
 
 - **요청** `month`, `offset`, `limit` 선택. 기본 30건, 최대 100건.
 - **응답** `period`, `incidents[]`, `nextOffset`. 종료된 사건 포함. 당사자는 본인 사건, 반장은 현장 전체 사건.
+- **항목** `id`, `workerName`, `zone`, `source`, `status`, `createdAt`, `closedAt`, `resolution`(종료 사유, 열린 사건은 `null`), `responderId`(지금 수락한 대응자, 없으면 `null`). 반장이 수락자 없이 닫은 사건은 `resolution`이 있고 `responderId`가 `null`.
 
 **개별 사고 보고서** · `GET /sites/{siteId}/reports/incidents/{id}`
 

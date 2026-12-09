@@ -9,6 +9,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
 import { AppModule } from '../dist/app.module.js';
 import { AuthService } from '../dist/auth/auth.service.js';
+import { readableSiteCode } from '../dist/sites/sites.service.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -136,6 +137,20 @@ test(
         assert.deepEqual(
           await post(lookup, { code: legacyCode }, first.token),
           { status: 200, body: { site: south } },
+        );
+        // 새 코드는 4-4 여덟 자이고, 하이픈 없이 쳐도 찾는다.
+        const readable = readableSiteCode();
+        assert.match(readable, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+        const east = await site('세 번째 검사 현장', readable, southForeman);
+        assert.equal(
+          (
+            await post(
+              lookup,
+              { code: readable.replace('-', '').toLowerCase() },
+              first.token,
+            )
+          ).body.site.id,
+          east.id,
         );
         assert.deepEqual(await members(north.id), []);
         assert.deepEqual(await members(south.id), []);
@@ -419,6 +434,12 @@ test(
         firstShift = saved.body.attendance;
         assert.equal(firstShift.locationStatus, 'unverified');
         assert.equal(firstShift.buddyUserId, northForeman.user.id);
+        // 반장이 동료면 근무와 관계없이 반장으로 호출된다.
+        assert.equal(
+          (await get(`/attendances/${firstShift.id}/context`, first.token)).body
+            .buddy.callable,
+          true,
+        );
         assert.equal(firstShift.expectedWage, profile.expectedWage);
         secondShift = (
           await post(
@@ -440,6 +461,20 @@ test(
         assert.equal(context.buddy.name, second.user.name);
         assert.equal(context.buddy.attendanceId, secondShift.id);
         assert.equal(context.buddy.zone, profile.zone);
+        assert.equal(context.buddy.callable, true);
+        // 퇴근을 누르지 않은 채 출근 24시간이 지난 동료는 호출되지 않는다고 알린다.
+        const moveCheckIn = (hours) =>
+          db.query(
+            'UPDATE attendances SET checked_in_at=checked_in_at+make_interval(hours => $2) WHERE id=$1',
+            [secondShift.id, hours],
+          );
+        await moveCheckIn(-25);
+        assert.equal(
+          (await get(`/attendances/${firstShift.id}/context`, first.token)).body
+            .buddy.callable,
+          false,
+        );
+        await moveCheckIn(25);
         assert.deepEqual(context.device, {
           state: 'unverified',
           lastSeenAt: null,

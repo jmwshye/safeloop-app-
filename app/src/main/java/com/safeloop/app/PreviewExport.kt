@@ -7,11 +7,33 @@ import java.util.UUID
 
 internal fun previewIncidentLines(call: WorkerCall): List<String> = buildList {
     add("작업자 · ${call.subjectName} / ${call.zone}")
-    if (call.createdAt > 0) add("시스템 기록 · ${clockText(call.createdAt)} 감지 또는 체험 호출 생성")
+    if (call.createdAt > 0) add("시스템 기록 · ${clockText(call.createdAt)} 감지 또는 체험 호출 생성 · ${impactDetail(call)}")
     call.respondedAt?.let { add("사람이 확인 · ${clockText(it)} 본인 응답") }
     call.arrivedAt?.let { add("사람이 확인 · ${clockText(it)} 현장 도착") }
+    call.dialTimes.lastOrNull()?.let { add("기록 · ${clockText(it)} 119 전화 화면 열림. 통화 연결 여부는 별도 확인 필요") }
     add("대응 상태 · ${callStatus(call, call.subject)}")
+    add(REPORT_DISCLAIMER)
     add("이 기기의 체험 기록이에요. 실제 사고나 신고를 입증하지 않아요.")
+}
+
+/** 서버 보고서(report-formats.ts disclaimer)와 같은 문장. 체험 PDF에도 넣는다(U21). */
+internal const val REPORT_DISCLAIMER = "사람이 확인한 사실과 시스템 추정을 구분한 기록입니다. 사고 원인이나 법률상 의무 이행 여부를 확정하지 않습니다."
+
+/** 줄을 쪽 너비에 맞춰 나눈다. 넘치는 글자를 자르지 않고 다음 줄로 보낸다(U21). 단어 중간에서 끊지 않는 것이 먼저다. */
+internal fun wrapLine(line: String, width: Float, measure: (String) -> Float): List<String> {
+    if (measure(line) <= width) return listOf(line)
+    val rows = mutableListOf<String>()
+    var rest = line
+    while (rest.isNotEmpty() && measure(rest) > width) {
+        var end = rest.length
+        while (end > 1 && measure(rest.substring(0, end)) > width) end--
+        val space = rest.lastIndexOf(' ', end - 1)
+        val cut = if (space > 0 && rest.substring(0, space).isNotBlank()) space else end
+        rows += rest.substring(0, cut).trimEnd()
+        rest = rest.substring(cut).trimStart()
+    }
+    if (rest.isNotEmpty()) rows += rest
+    return rows
 }
 
 internal fun createPreviewExport(directory:File, state:WorkerState, from:String, to:String, format:String, callId:String?):File {
@@ -24,7 +46,8 @@ internal fun createPreviewExport(directory:File, state:WorkerState, from:String,
         return file
     }
     require(format=="pdf")
-    val lines = if(callId!=null) previewIncidentLines(state.calls.first { it.id==callId }) else buildList {
+    val monthly = callId=="monthly"
+    val lines = if(monthly) monthlyLines(monthlySummary(state,from)) else if(callId!=null) previewIncidentLines(state.calls.first { it.id==callId }) else buildList {
         add("기간 · $from ~ $to")
         add("예상 일당은 실제 지급액과 다를 수 있어요.")
         for(record in filtered.work.sortedBy{it.day}){
@@ -32,12 +55,15 @@ internal fun createPreviewExport(directory:File, state:WorkerState, from:String,
         }
         if(filtered.work.isEmpty()) add("선택한 기간에 기록이 없어요.")
     }
+    val body=Paint(Paint.ANTI_ALIAS_FLAG).apply{ textSize=13f }
+    // 595pt 쪽에서 왼쪽·오른쪽 32pt를 비운다.
+    val rows=lines.flatMap { wrapLine(it,595f-64f,body::measureText) }
     val document=PdfDocument()
     try {
-        for((index,chunk) in lines.chunked(26).withIndex()){
+        for((index,chunk) in rows.chunked(28).withIndex()){
             val page=document.startPage(PdfDocument.PageInfo.Builder(595,842,index+1).create())
             val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{ textSize=19f }
-            page.canvas.drawText("안전고리 · "+(if(callId==null)"근로 기록" else "사고 경위 보고서")+" · 체험",32f,50f,paint)
+            page.canvas.drawText("안전고리 · "+(if(monthly)"월간 근로일·안전확인 집계" else if(callId==null)"근로 기록" else "사고 경위 보고서")+" · 체험",32f,50f,paint)
             paint.textSize=13f
             chunk.forEachIndexed { row,line -> page.canvas.drawText(line,32f,88f+row*26,paint) }
             document.finishPage(page)

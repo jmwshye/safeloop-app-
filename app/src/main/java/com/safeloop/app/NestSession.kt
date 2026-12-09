@@ -16,6 +16,7 @@ internal data class NestSession(val user: SessionUser, val token: String, val ex
 
 /** Session contents are encrypted by an Android Keystore key, excluded from backup. */
 internal class NestSessionStore(context: Context) {
+    private val app = context.applicationContext
     private val prefs = context.getSharedPreferences("nest-auth", Context.MODE_PRIVATE)
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -33,7 +34,8 @@ internal class NestSessionStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(fields[0], Base64.NO_WRAP)))
             val json = JSONObject(String(cipher.doFinal(Base64.decode(fields[1], Base64.NO_WRAP)), Charsets.UTF_8))
             val session = NestSession(SessionUser(json.getString("uid"), json.getString("name"), json.getString("email")), json.getString("token"), json.getLong("expiresAt"), json.getString("id"))
-            if (session.expiresAt <= System.currentTimeMillis()) { prefs.edit().clear().commit(); null } else session
+            // 만료되면 감시가 꺼지므로 알림과 로그인 화면 안내를 남긴다(U4).
+            if (session.expiresAt <= System.currentTimeMillis()) { prefs.edit().clear().commit(); SessionExpiry.record(app); null } else session
         } catch (_: Exception) { prefs.edit().clear().commit(); null }
     }
     fun save(session: NestSession) = synchronized(lock) {

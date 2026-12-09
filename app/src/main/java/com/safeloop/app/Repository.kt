@@ -19,7 +19,11 @@ class Repository(context: Context) {
     private val context = context.applicationContext
     private val sessions = NestSessionStore(this.context)
     val prefs = this.context.getSharedPreferences("safeloop", Context.MODE_PRIVATE)
-    private val http get() = NestHttp(BuildConfig.API_BASE_URL, BuildConfig.DEBUG)
+    private val http get() = NestHttp(serverUrl, BuildConfig.DEBUG)
+    /** 개발 빌드에서만 앱을 다시 만들지 않고 서버 주소를 바꿀 수 있다. 정식 빌드는 빌드할 때 정한 주소만 쓴다. */
+    var serverUrl: String
+        get() = prefs.getString("apiUrlOverride", null)?.takeIf { BuildConfig.DEBUG } ?: BuildConfig.API_BASE_URL
+        set(value) { check(BuildConfig.DEBUG && !hasSession); prefs.edit().putString("apiUrlOverride", value).commit() }
     val currentUser: SessionUser? get() = sessions.read()?.user
     val hasSession: Boolean get() = currentUser != null
     internal val sessionId: String? get() = sessions.read()?.id
@@ -51,14 +55,19 @@ class Repository(context: Context) {
         catch (_: IOException) { /* Local logout must work while offline. */ }
         finally { withContext(NonCancellable + Dispatchers.IO) { clearLocal(ending.token) } }
     }
-    private fun clearLocal(expectedToken: String? = null) {
-        if (!sessions.clear(expectedToken)) return
+    private fun clearLocal(expectedToken: String? = null): Boolean {
+        if (!sessions.clear(expectedToken)) return false
         context.getSystemService(android.app.NotificationManager::class.java).cancelAll()
         context.stopService(Intent(context, SafetyService::class.java))
         WorkManager.getInstance(context).cancelAllWorkByTag(queueTag)
         prefs.edit().remove("nestSiteId").remove("localCallId").remove("localAlert").remove("ackAlert")
-            .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt").remove("highRiskTask").putBoolean("monitoring", false).commit()
+            .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt")
+            .remove("signalReply").remove("signalReplySent").remove("highRiskTask").remove(PendingInput.DEVICE).remove(PendingInput.ANSWER)
+            .putBoolean("monitoring", false).commit()
         for (folder in listOf("nest-media", "verification")) java.io.File(context.cacheDir, folder).deleteRecursively()
+        // 지금 하는 작업 말하기 녹음은 이 계정·현장의 것이므로 로그아웃·계정 만료 때 함께 지운다.
+        runCatching { TaskVoiceVault(context).wipe() }
+        return true
     }
     suspend fun request(method: String, path: String, body: Map<String, Any?>? = null): Map<String, Any?> = json(method, path, body)
     suspend fun get(path: String): Map<String, Any?> = request("GET", path)
@@ -77,7 +86,11 @@ class Repository(context: Context) {
         val response = http.execute(method, path, token, contentType, body)
         if (expected != null && !expected.matches(identity)) throw ApiException(403, "SESSION_CHANGED", "계정 또는 현장이 변경되어 이전 응답을 취소했어요.")
         if (response.status !in 200..299) {
-            if (response.status == 401 && token != null) clearLocal(token)
+            if (response.status == 401 && token != null) {
+                // 서버가 로그인을 받지 않으면(만료·폐기) 감시가 꺼진다. 지우기 전에 감시 중이었는지 읽어 알린다(U4).
+                val monitoring = SessionExpiry.monitoring(context)
+                if (clearLocal(token)) SessionExpiry.record(context, monitoring)
+            }
             val json = runCatching { JSONObject(String(response.bytes, Charsets.UTF_8)) }.getOrNull()
             val error = json?.optJSONObject("error")
             val message = error?.optString("message")?.takeIf { it.isNotBlank() }
@@ -104,6 +117,21 @@ class Repository(context: Context) {
             JSONObject(String(response.bytes, Charsets.UTF_8)).getJSONObject("photo").getString("id")
         }
     }
+    /** 얼굴을 가리기 전 원본을 같은 사진 기록에 붙인다. 올린 사람만 볼 수 있다. */
+    suspend fun uploadOriginal(photoId: String, bitmap: Bitmap) {
+        val expected = identity
+        val selectedSite = siteId.also { require(it.isNotBlank()) { "현장에 먼저 연결해 주세요." } }
+        withContext(Dispatchers.IO) {
+            val jpeg = ByteArrayOutputStream().apply { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, this)) }.toByteArray()
+            require(jpeg.size <= 5 * 1024 * 1024) { "사진 크기를 5 MiB 이하로 줄여 주세요." }
+            val boundary = "SafeLoop${UUID.randomUUID()}"
+            val multipart = ByteArrayOutputStream().apply {
+                write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"original.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray())
+                write(jpeg); write("\r\n--$boundary--\r\n".toByteArray())
+            }.toByteArray()
+            send("PUT", "/sites/$selectedSite/photos/$photoId/original", multipart, "multipart/form-data; boundary=$boundary", expected = expected)
+        }
+    }
     suspend fun photo(photoId: String): ByteArray {
         UUID.fromString(photoId)
         return send("GET", "/sites/$siteId/photos/$photoId").bytes
@@ -116,13 +144,23 @@ class Repository(context: Context) {
     fun pendingTag() = "nest-pending:${sessionId}:${siteId}"
     fun queueRequest(method: String, path: String, body: Map<String, Any?>, site: String = siteId) {
         val session = sessions.read() ?: return
+        enqueueCommand(OfflineIdentity(session.user.uid, session.id, site), method, path, body)
+    }
+
+    private fun enqueueCommand(expected: OfflineIdentity, method: String, path: String, body: Map<String, Any?>, signalId: String? = null) {
         require(method == "PUT" || (method == "POST" && body["requestId"] is String))
-        val data = workDataOf("method" to method, "path" to path, "site" to site, "uid" to session.user.uid,
-            "session" to session.id, "body" to JSONObject(body).toString())
-        val work = OneTimeWorkRequestBuilder<CommandWorker>().setInputData(data)
+        val data = workDataOf("method" to method, "path" to path, "site" to expected.siteId, "uid" to expected.userId,
+            "session" to expected.sessionId, "body" to JSONObject(body).toString(), "signalReplyId" to signalId)
+        val builder = OneTimeWorkRequestBuilder<CommandWorker>().setInputData(data)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS).addTag(queueTag).addTag(pendingTag()).build()
-        WorkManager.getInstance(context).enqueue(work)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS).addTag(queueTag)
+            .addTag("nest-pending:${expected.sessionId}:${expected.siteId}")
+        // The foreground sender gets the first attempt. WorkManager covers interruption and retries.
+        if (signalId != null) builder.setInitialDelay(3, TimeUnit.SECONDS)
+        val work = builder.build()
+        val manager = WorkManager.getInstance(context)
+        if (signalId == null) manager.enqueue(work)
+        else manager.enqueueUniqueWork("signal-reply:$signalId", ExistingWorkPolicy.KEEP, work)
     }
     fun scheduleSignalRecovery(requestId: String) {
         val session = sessions.read() ?: return
@@ -136,8 +174,11 @@ class Repository(context: Context) {
     }
 
     internal suspend fun recoverSignal(requestId: String, expected: OfflineIdentity): String? {
-        if (!expected.matches(identity) || prefs.getString("signalSession",null) != expected.sessionId ||
-            prefs.getString("signalSite",null) != siteId) return null
+        if (!isCurrentSignal(requestId, expected)) return null
+        prefs.getString("localCallId", null)?.let { id ->
+            sendSignalReply(requestId, id, expected)
+            return id
+        }
         val saved = prefs.getString("pendingSignal", null)?.let(::JSONObject) ?: return null
         if (saved.optString("requestId") != requestId) return null
         val body = jsonMap(saved).toMutableMap()
@@ -147,12 +188,70 @@ class Repository(context: Context) {
         val result = queuedRequest(expected, "POST", "/incidents", body)
         val incident = result["incident"] as? Map<*, *> ?: throw IOException("사건 응답이 비어 있어요.")
         val id = incident["id"] as? String ?: throw IOException("사건 번호를 확인할 수 없어요.")
-        if (prefs.getString("localAlert", null) == requestId && expected.matches(identity)) {
-            prefs.edit().putString("localCallId",id).remove("pendingSignal").remove("signalFailed").commit()
+        synchronized(signalLock) {
+            if (isCurrentSignal(requestId, expected) && prefs.getString("localCallId", null) == null) {
+                prefs.edit().putString("localCallId",id).remove("pendingSignal").remove("signalFailed").commit()
+            }
         }
+        sendSignalReply(requestId, id, expected)
         return id
     }
-    companion object { private val deviceLock = Any(); private const val queueTag = "nest-offline-commands" }
+
+    private fun isCurrentSignal(id: String, expected: OfflineIdentity) =
+        expected.matches(identity) && prefs.getString("localAlert", null) == id &&
+            prefs.getString("signalSession", null) == expected.sessionId && prefs.getString("signalSite", null) == expected.siteId
+
+    internal fun sensorCheck(): LocalSensorCheck? {
+        val id = prefs.getString("localAlert", null) ?: return null
+        if (!isCurrentSignal(id, identity)) return null
+        val at = prefs.getLong("signalAt", 0L)
+        if (at <= 0) return null
+        return LocalSensorCheck(id, at, prefs.getString("localCallId", null),
+            prefs.getString("signalReply", null)?.let { JSONObject(it).getString("response") },
+            prefs.getBoolean("signalReplySent", false), prefs.getBoolean("signalFailed", false))
+    }
+
+    internal fun saveSignalReply(id: String, response: String, now: Long): Boolean {
+        synchronized(signalLock) {
+            val check = sensorCheck()?.takeIf { it.id == id } ?: return false
+            if (!check.canAnswer(now)) return false
+            val body = mapOf("requestId" to UUID.randomUUID().toString(), "response" to response)
+            if (!prefs.edit().putString("signalReply", JSONObject(body).toString()).commit()) return false
+        }
+        scheduleSignalRecovery(id)
+        return true
+    }
+
+    private suspend fun sendSignalReply(signalId: String, callId: String, expected: OfflineIdentity) {
+        val path = "/incidents/$callId/worker-response"
+        val body = synchronized(signalLock) {
+            if (!isCurrentSignal(signalId, expected) || prefs.getBoolean("signalReplySent", false)) return
+            val reply = prefs.getString("signalReply", null)?.let { jsonMap(JSONObject(it)) } ?: return
+            enqueueCommand(expected, "PUT", path, reply, signalId)
+            reply
+        }
+        try {
+            queuedRequest(expected, "PUT", path, body)
+            finishSignalReply(signalId, expected, sent = true)
+        } catch (_: IOException) {
+            // The same idempotent response is already queued for delivery.
+        }
+    }
+
+    internal fun finishSignalReply(id: String, expected: OfflineIdentity, sent: Boolean) = synchronized(signalLock) {
+        if (!isCurrentSignal(id, expected) || prefs.getBoolean("signalReplySent", false)) return
+        val edit = prefs.edit().putBoolean("signalReplySent", sent).putBoolean("signalFailed", !sent)
+        if (sent && sensorCheck()?.reply == "okay") edit.putLong("safeAnswerAt", System.currentTimeMillis())
+        edit.apply()
+    }
+
+    internal fun signalReplyDelivered(id: String, expected: OfflineIdentity) =
+        isCurrentSignal(id, expected) && prefs.getBoolean("signalReplySent", false)
+    companion object {
+        private val deviceLock = Any()
+        internal val signalLock = Any()
+        private const val queueTag = "nest-offline-commands"
+    }
 }
 
 internal fun jsonMap(json: JSONObject): Map<String, Any?> = json.keys().asSequence().associateWith { jsonValue(json.get(it)) }
@@ -167,11 +266,19 @@ class CommandWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val repo = Repository(applicationContext)
         val expected = OfflineIdentity(inputData.getString("uid"), inputData.getString("session"), inputData.getString("site"))
-        if (!expected.matches(repo.identity)) return Result.failure()
         val method = inputData.getString("method") ?: return Result.failure()
         val path = inputData.getString("path") ?: return Result.failure()
+        val signalId = inputData.getString("signalReplyId")
+        if (signalId != null && repo.signalReplyDelivered(signalId, expected)) return Result.success()
+        val body = try { jsonMap(JSONObject(inputData.getString("body") ?: "{}")) } catch (_: org.json.JSONException) { return Result.failure() }
+        val result = if (expected.matches(repo.identity)) send(repo, expected, method, path, body, signalId) else Result.failure()
+        // 보냈거나 더 보낼 수 없으면 이 폰에만 보이던 대기 입력을 지운다. 그 뒤로는 서버 값이 기준이다.
+        if (result !is Result.Retry) PendingInput.settle(applicationContext, path, body)
+        return result
+    }
+
+    private suspend fun send(repo: Repository, expected: OfflineIdentity, method: String, path: String, body: Map<String, Any?>, signalId: String?): Result {
         return try {
-            val body = jsonMap(JSONObject(inputData.getString("body") ?: "{}"))
             try {
                 repo.queuedRequest(expected, method, path, body)
             } catch(error: ApiException) {
@@ -181,11 +288,16 @@ class CommandWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 // Opening 119 after a case was closed is a site event, not part of its closed history.
                 repo.queuedRequest(expected, "POST", "/sites/${expected.siteId}/dial-intents", body)
             }
+            signalId?.let { repo.finishSignalReply(it, expected, sent = true) }
             Result.success()
         } catch (error: ApiException) {
-            if (error.retryable && runAttemptCount < 8) Result.retry() else Result.failure()
+            if (error.retryable && runAttemptCount < 8) return Result.retry()
+            signalId?.let { repo.finishSignalReply(it, expected, sent = false) }
+            Result.failure()
         } catch (_: IOException) {
-            if (runAttemptCount < 8) Result.retry() else Result.failure()
+            if (runAttemptCount < 8) return Result.retry()
+            signalId?.let { repo.finishSignalReply(it, expected, sent = false) }
+            Result.failure()
         } catch (_: IllegalArgumentException) { Result.failure() }
     }
 }

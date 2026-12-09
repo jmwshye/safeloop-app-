@@ -21,6 +21,10 @@ class PushService : FirebaseMessagingService() {
         val eventId = message.data["eventId"] ?: return
         if (type == "incident_alert" && incident != null) {
             repo.queueRequest("PUT", "/incidents/$incident/receipt", mapOf("stage" to "received", "occurredAt" to java.time.Instant.now().toString()), site)
+            // 푸시마다 울린다(다시 요청도 새 푸시로 온다). 폴링이 같은 호출을 한 번 더 울리지 않게 표시만 남긴다.
+            PeerAlert.firstTime(this, incident)
+            PeerAlert.show(this, site, incident, repo.currentUser?.uid, eventId, type, message.data["entityId"])
+            return
         }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("alerts", "안전 확인 요청", NotificationManager.IMPORTANCE_HIGH))
@@ -53,7 +57,8 @@ class PushService : FirebaseMessagingService() {
             val dial = PendingIntent.getActivity(this, incident?.hashCode() ?: 119, Intent(this, MainActivity::class.java)
                 .setAction("com.safeloop.app.DIAL_119").putExtra("dial119", true).putExtra("recipientId", repo.currentUser?.uid).putExtra("siteId", site).putExtra("callId", incident),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            notification.addAction(0, "현장 확인", pending).addAction(0, "119 전화 화면", dial)
+            notification.addAction(0, "현장 확인", pending).addAction(0, "119 전화 화면", dial).setFullScreenIntent(pending, true).setCategory(NotificationCompat.CATEGORY_ALARM)
+            SafetyAlarm.start(this, 10_000, SafetySpeech.PEER_ALERT)
         }
         runCatching { nm.notify(id, notification.build()) }
     }

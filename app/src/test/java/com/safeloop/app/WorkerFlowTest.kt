@@ -4,6 +4,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkerFlowTest {
+ @Test fun localSensorCheckAcceptsAnAnswerBeforeTheServerCreatesTheIncident(){
+  val detectedAt=1_000L
+  val check=LocalSensorCheck("signal",detectedAt,null,null,false,false)
+  assertTrue(check.canAnswer(detectedAt))
+  assertTrue(check.copy(failed=true).canAnswer(check.deadline-1))
+  assertFalse(check.canAnswer(check.deadline))
+  for(reply in listOf("okay","help_needed")){
+   val answered=check.copy(reply=reply)
+   assertFalse(answered.canAnswer(detectedAt))
+   assertFalse(answered.copy(callId="incident").canAnswer(detectedAt))
+  }
+ }
+ @Test fun answeringPreviewSensorSignalStopsLaterSirenAndTorch(){
+  // 체험 모드에서 실제로 흔들어 생긴 신호는 신호 id가 호출 id다. 답하면 서비스가 15초 뒤 손전등을 켜지 않아야 한다.
+  assertEquals("signal",answeredSensorAlert("signal","safe",preview=true,localAlert="signal",localCallId=null))
+  assertEquals("signal",answeredSensorAlert("signal","help",preview=true,localAlert="signal",localCallId=null))
+  assertNull(answeredSensorAlert("menu-demo","safe",preview=true,localAlert="signal",localCallId=null))
+  // 서버 모드는 서버 호출 id로 맞추고, 도움 요청은 괜찮다는 응답으로 오인되지 않게 표시하지 않는다.
+  assertEquals("signal",answeredSensorAlert("incident","safe",preview=false,localAlert="signal",localCallId="incident"))
+  assertNull(answeredSensorAlert("incident","help",preview=false,localAlert="signal",localCallId="incident"))
+  assertNull(answeredSensorAlert("signal","safe",preview=false,localAlert="signal",localCallId=null))
+  assertNull(answeredSensorAlert("signal","safe",preview=true,localAlert=null,localCallId=null))
+ }
+ @Test fun highRiskCodesAreShownInKorean(){assertEquals("비계 위 작업",highRiskLabel("scaffold"));assertEquals("고소작업대 작업",highRiskLabel("aerial_lift"));assertEquals("",highRiskLabel(null))}
+ @Test fun timelineNeverShowsRawResponseCodes(){listOf("safe","help","accepted","arrived","declined","retry","observe:conscious","finish:no_help_needed").forEach{assertFalse(it,responseLabel(it).any{c->c in 'a'..'z'})}}
  @Test fun attendanceDoesNotRequireSafetyChecklist(){val before=WorkerState();val after=before.attend();assertEquals(0,after.checkCount);assertNotNull(after.currentShift);assertEquals(180000,after.currentShift!!.wage);assertThrows(IllegalArgumentException::class.java){after.attend()}}
  @Test fun checkoutCompletesWorkEvenWhenChecksAreMissing(){val started=WorkerState(monitoring=true).attend();val finished=started.checkout();assertNull(finished.currentShift);assertNotNull(finished.todayShift!!.end);assertFalse(finished.monitoring);assertEquals(0,finished.checkCount)}
  @Test fun unknownAndNeedsAttentionStillCountAsAnswered(){
@@ -71,5 +96,22 @@ class WorkerFlowTest {
   assertEquals("불일치",ppeReportLabel("mismatch","statement"))
   assertEquals("사진 없는 진술",ppeReportLabel("checked","statement"))
   assertEquals("사진 미확인",ppeReportLabel("checked","missing_photo"))
+ }
+ @Test fun shiftLeftOpenForADayAsksForCheckoutInsteadOfWorking(){
+  // 퇴근을 누르지 않은 채 출근 24시간이 지나면 서버가 동료 호출에서 뺀다. "근무 중"으로 두지 않고 퇴근 기록을 요청한다.
+  val start=1_000_000_000L
+  val shift=WorkEntry("shift","2026-12-04",start,siteId="A")
+  val live=WorkerState.live("worker","가짜 작업자").copy(siteId="A",work=listOf(shift),liveAttendanceId=shift.id)
+  assertFalse(live.staleShift(start+23*60*60_000L))
+  assertTrue(live.staleShift(start+STALE_SHIFT_MS))
+  assertTrue(live.staleShift(start+25*60*60_000L))
+  // 퇴근한 근무와 체험 모드는 해당하지 않는다.
+  assertFalse(live.copy(work=listOf(shift.copy(end=start+60_000L))).staleShift(start+25*60*60_000L))
+  assertFalse(live.copy(preview=true).staleShift(start+25*60*60_000L))
+  // 폰 시계가 서버보다 1시간 느려도 서버 시각으로 잰다.
+  try{
+   ServerClock.record(serverDateMs=start+24*60*60_000L,receivedAtMs=start+23*60*60_000L)
+   assertTrue(live.staleShift(start+23*60*60_000L))
+  }finally{ServerClock.reset()}
  }
 }

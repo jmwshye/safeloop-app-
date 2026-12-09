@@ -11,6 +11,7 @@ import {
   workPrompts,
 } from '../database/schema.js';
 import { IncidentService } from '../incidents/incident.service.js';
+import { candidateLocationMaxAgeMs } from '../incidents/candidate-selection.js';
 import { appendEvent, bindPhoto } from '../records/records.js';
 import { enqueueNotice } from '../records/notices.js';
 import { denySite, requireSiteForeman } from '../sites/site-access.js';
@@ -76,7 +77,26 @@ export class WorkflowService {
       const age = now.valueOf() - observedAt.valueOf();
       if (age < -10_000 || age >= freshnessMs)
         conflict('DEVICE_READING_STALE', '최신 기기 상태를 다시 보내 주세요.');
-      const values = { state: input.state, observedAt, receivedAt: now };
+      const capturedAt = input.location
+        ? Date.parse(input.location.capturedAt)
+        : NaN;
+      const location =
+        input.state === 'carried' &&
+        input.location &&
+        capturedAt >=
+          Math.max(
+            shift.checkedInAt.valueOf(),
+            now.valueOf() - candidateLocationMaxAgeMs,
+          ) &&
+        capturedAt <= observedAt.valueOf()
+          ? input.location
+          : null;
+      const values = {
+        state: input.state,
+        observedAt,
+        receivedAt: now,
+        location,
+      };
       const [current] = await tx
         .insert(shiftDevices)
         .values({ attendanceId: id, ...values })
@@ -109,6 +129,7 @@ export class WorkflowService {
       zone: string | null;
       highRiskTask: string | null;
       device: ReturnType<typeof deviceStatus> | null;
+      callable: boolean;
     } = null;
     if (shift.siteId && shift.buddyUserId) {
       const [row] = await db
@@ -141,6 +162,12 @@ export class WorkflowService {
             active && !ended && row.attendanceId
               ? deviceStatus(deviceRow, now)
               : null,
+          // 출근 전·퇴근·출근 24시간이 지난 근무면 지정 동료로 부르지 않는다(반장은 늘 부름).
+          callable: await this.incidents.callable(
+            shift.siteId,
+            row.userId,
+            now,
+          ),
         };
       }
     }
@@ -203,6 +230,17 @@ export class WorkflowService {
           purpose: 'ppe',
           entityId: id,
           viewerIds: [target.userId],
+          // 불일치를 고쳤다고 다시 저장할 때는 불일치 기록 뒤에 찍어 올린 사진만 받는다.
+          ...(previous?.outcome === 'mismatch' && input.outcome === 'checked'
+            ? {
+                notBefore: previous.checkedAt,
+                earlyError: {
+                  code: 'PHOTO_BEFORE_MISMATCH',
+                  message:
+                    '불일치를 기록한 뒤 고치고 새로 찍은 사진을 선택해 주세요.',
+                },
+              }
+            : {}),
         });
       const fields = { outcome: input.outcome, photoId, checkedAt: now };
       const [check] = await tx

@@ -36,6 +36,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private var incidentPages=1
  var onboarding by mutableStateOf<String?>(if(session.getBoolean("hasStarted",false)||session.getBoolean("connected",false))null else "welcome");private set
  var choices by mutableStateOf<List<SiteChoice>>(emptyList());private set
+ /** 로그인이 만료돼 로그인 화면으로 왔을 때 보일 이유(U4). */
+ var loginNotice by mutableStateOf<String?>(null);private set
  private val photoCache=mutableMapOf<String,String>()
  private val requestIds=mutableMapOf<String,String>()
 
@@ -53,7 +55,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   viewModelScope.launch {
    try { block() }
    catch(e:CancellationException){throw e}
-   catch(e:Exception){handleSessionError(e);feedback=e.localizedMessage?:"긴급 요청의 연결 상태를 확인해 주세요."}
+   catch(e:Exception){handleSessionError(e);feedback=userMessage(e,"긴급 요청의 연결 상태를 확인해 주세요.")}
    finally{incidentActions.remove(id)}
   }
  }
@@ -61,12 +63,25 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  var feedback by mutableStateOf<String?>(null)
  var openCallId by mutableStateOf<String?>(null)
  var requestedRoute by mutableStateOf<String?>(null)
+ internal var sensorCheck by mutableStateOf<LocalSensorCheck?>(null);private set
+ var signalRecordingId by mutableStateOf<String?>(null);private set
+ private var recordAfterSignal:String?=null
+ // 지금 하는 작업 말하기: 녹음은 이 폰에만 암호화해서 둔다. 서버로 보내지 않는다.
+ private val taskVault by lazy{TaskVoiceVault(app)}
+ var taskVoices by mutableStateOf<List<TaskVoiceNote>>(emptyList());private set
+ /** 고위험 작업 "끝나셨나요?"에 답할 차례인가. 답하기 전까지 오늘 탭에 카드로 남는다. */
+ var highRiskCheckPending by mutableStateOf(false);private set
+ private var checkShownFor:Long?=null
  private val preferencesListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
-  if(key=="signalFailed"&&!state.preview&&monitoringPrefs.getBoolean("signalFailed",false))requestedRoute="call-failed"
-  if(key=="localCallId"&&!state.preview)monitoringPrefs.getString("localCallId",null)?.let{openCall(it)}
+  when(key){
+   "localAlert","localCallId","signalFailed","signalReply","signalReplySent","nestSiteId"->readLiveSensor()
+  }
   if(key=="monitoring")state=state.copy(monitoring=monitoringPrefs.getBoolean("monitoring",false))
   if(key=="previewSignalId"&&state.preview)readPreviewSensor()
  }
+ /** 동료 호출 단계에 내 폰을 마지막으로 울린 시각(U10). 사건마다 따로 센다. */
+ private val remindedAt=mutableMapOf<String,Long>()
+ private fun remindOwnCall(){val call=state.calls.firstOrNull{peerReminderDue(it,state.uid,now,remindedAt[it.id])}?:return;remindedAt[call.id]=now;SafetyAlarm.remind(app)}
  init {
   viewModelScope.launch {
    repository.queueStatuses().collect { items -> pendingWrites=items.count{!it.state.isFinished&&repository.pendingTag() in it.tags} }
@@ -74,18 +89,28 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   monitoringPrefs.registerOnSharedPreferenceChangeListener(preferencesListener)
   if(session.getBoolean("connected",false)&&repository.hasSession&&repository.siteId.isNotEmpty()){
    val user=repository.currentUser;state=WorkerState.live(user?.uid.orEmpty(),user?.name?:"작업자").copy(siteId=repository.siteId);if(session.getBoolean("needsProfile",false))onboarding="profile";listen();registerToken()
-  }else if(repository.hasSession){val user=checkNotNull(repository.currentUser);state=WorkerState.live(user.uid,user.name);onboarding="sites";reloadSites()}else if(session.getBoolean("connected",false)){onboarding="login";state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}
-  refreshMonitoring();readPreviewSensor()
+  }else if(repository.hasSession){val user=checkNotNull(repository.currentUser);state=WorkerState.live(user.uid,user.name);onboarding="sites";reloadSites()}else if(session.getBoolean("connected",false)){onboarding="login";loginNotice=SessionExpiry.notice(app)?:expiryNotice(false);state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}
+  refreshMonitoring();readPreviewSensor();readLiveSensor()
+  sensorCheck?.takeIf{it.reply!=null&&!it.sent}?.let{repository.scheduleSignalRecovery(it.id)}
   viewModelScope.launch{while(isActive){now=System.currentTimeMillis();if(state.preview){
    val expired=state.calls.filter{it.stage=="self"&&it.status=="pending"&&now>=it.deadline}.map{it.id}
    if(expired.isNotEmpty()){update(state.copy(calls=state.calls.map{if(it.id in expired)it.copy(stage="peer")else it}));event("본인 응답 시간 종료","동료 확인 대기 · 체험 기록",true);notifyPreview("안전 확인이 필요해요","체험: 동료 확인 대기 단계입니다.",expired.first())}
-  };delay(1000)}}
+   if(state.currentShift!=null)tickPrompts()
+  };remindOwnCall();checkHighRisk();delay(1000)}}
+ }
+ private fun tickPrompts(){val next=advancePrompts(state.prompts,now);if(next==state.prompts)return
+  val before=state.prompts.associateBy{it.id};update(state.copy(prompts=next))
+  next.forEach{prompt->val was=before[prompt.id]?.state
+   if(was=="scheduled"&&prompt.state=="pending"){notifyPreview("안전하신가요?","휴식 복귀 때라 한 번만 물어요.",prompt.id,openCall=false);SafetySpeech.say(app,SafetySpeech.CHECK_IN)}
+   if(was=="pending"&&prompt.state=="unverified")event("체크인 응답 없음","안전 미확인",true)
+  }
  }
  private fun update(next:WorkerState){state=next;if(next.preview)storage.save(next)}
- private fun event(title:String,detail:String,estimate:Boolean=false){check(state.preview);update(state.copy(events=listOf(WorkerEvent(UUID.randomUUID().toString(),title,detail,estimate=estimate))+state.events))}
+ private fun event(title:String,detail:String,estimate:Boolean=false){check(state.preview);val entry=WorkerEvent(UUID.randomUUID().toString(),title,detail,estimate=estimate);update(state.copy(events=listOf(entry.copy(hash=eventHash(state.events.firstOrNull()?.hash.orEmpty(),entry)))+state.events))}
  var serverDown by mutableStateOf(false)
- private fun action(block:suspend()->Unit){if(busy)return;busy=true;viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);feedback=e.localizedMessage?:"연결을 확인하고 다시 시도해 주세요."}finally{busy=false}}}
- private fun handleSessionError(e:Exception){if(e is ApiException&&e.status==401&&!repository.hasSession&&!state.preview){generation++;polling?.cancel();photoCache.clear();requestIds.clear();pendingSite=null;onboarding="login";app.stopService(Intent(app,SafetyService::class.java));state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}}
+ // 가입·로그인 화면은 오류를 화면 위에 계속 보인다. 다시 시도하면 앞선 오류를 지운다(U28).
+ private fun action(block:suspend()->Unit){if(busy)return;busy=true;feedback=staleFeedback(feedback,onboarding);viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);feedback=userMessage(e,"연결을 확인하고 다시 시도해 주세요.")}finally{busy=false}}}
+ private fun handleSessionError(e:Exception){if(e is ApiException&&e.status==401&&!repository.hasSession&&!state.preview){generation++;polling?.cancel();photoCache.clear();requestIds.clear();pendingSite=null;onboarding="login";loginNotice=SessionExpiry.notice(app)?:expiryNotice(false);app.stopService(Intent(app,SafetyService::class.java));state=WorkerState.live("","작업자").copy(connectionProblem="로그인이 만료됐어요. 내 정보에서 다시 연결해 주세요.")}}
  val captureScope get()=if(state.preview)"preview" else "${repository.sessionId}:${repository.siteId}"
  val sessionVersion get()=generation
  fun acceptsNotification(site:String?,recipient:String?)=if(state.preview)recipient==null&&site.isNullOrBlank() else pushBelongsTo(recipient,site,repository.currentUser?.uid,repository.siteId)
@@ -104,9 +129,16 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   state=state.copy(beforeLocation=status)
  }
  fun checkIn(location:Map<String,Any?>?=null)=action {
-  if(state.preview){update(state.attend());event("출근 기록",state.zone)}
+  if(state.preview){update(state.attend().copy(prompts=if(Features.BREAK_CHECK_INS)scheduledPrompts(now) else emptyList()));event("출근 기록",state.zone)}
   else{repository.request("POST","/attendances",mapOf("siteId" to repository.siteId,"location" to location));changed()}
-  feedback=if(location==null&&!state.preview)"출근을 저장했어요. 위치는 미확인으로 표시됩니다." else "출근을 저장했어요."
+  // 출근하면 넘어짐 감지를 바로 켠다. 점검·동료 찍기를 건너뛰어도 감지 없이 일하지 않게. 끄는 것은 오늘 탭에서 할 수 있다.
+  val watching=!state.preview&&state.currentShift!=null&&!state.monitoring&&runCatching{startMonitoring()}.isSuccess
+  feedback=when{
+   state.preview->"출근을 저장했어요."
+   location==null->if(watching)"출근을 저장하고 움직임 감시를 켰어요. 위치는 미확인으로 표시돼요." else "출근을 저장했어요. 위치는 미확인으로 표시됩니다."
+   watching->"출근을 저장하고 움직임 감시를 켰어요. 폰은 몸에 지니고 일해 주세요."
+   else->"출근을 저장했어요."
+  }
  }
  fun checkOut(onSaved:()->Unit={})=action {
   if(state.preview){update(state.checkout());event("퇴근 기록","오늘 근무 마무리")}
@@ -122,13 +154,13 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun discardCapture(path:String?) {
   if(path==null)return
   val file=File(path)
-  if(file.parentFile==File(app.filesDir,"captures")&&file.extension=="jpg")file.delete()
+  if(file.parentFile==File(app.filesDir,"captures")&&file.extension=="jpg")deleteCapture(path)
  }
  fun checkPeer(target:String?,observed:String,localPhoto:String?,onSaved:()->Unit={})=action {
   require(observed=="착용"||observed=="미착용")
   val checked=observed=="착용"
   require(checked||localPhoto==null){"불일치 모습은 저장하지 않아요."}
-  if(state.preview){update(state.copy(peerEvidence=listOf(PeerEvidence(state.uid,"preview-buddy-shift",if(checked)"checked" else "mismatch",now,localPhoto,localPhoto)),peerChecked=checked,peerStatus=if(!checked)"mismatch" else if(localPhoto!=null)"photo_confirmed" else "statement_only"));event("동료 교차 확인",if(checked)state.buddyName else "불일치 · 조치 후 다시 확인")}
+  if(state.preview){update(state.copy(peerEvidence=listOfNotNull(PeerEvidence(state.uid,"preview-buddy-shift",if(checked)"checked" else "mismatch",now,localPhoto,localPhoto),PeerEvidence("preview-buddy","preview-self-shift","checked",now).takeIf{checked}),peerChecked=checked,peerStatus=if(!checked)"mismatch" else if(localPhoto!=null)"photo_confirmed" else "statement_only"));event("동료 교차 확인",if(checked)state.buddyName else "불일치 · 조치 후 다시 확인")}
   else{val originalBuddy=state.verifiedBuddyTarget(target);val image=if(checked&&localPhoto!=null)upload(localPhoto,"ppe")else null;repository.request("PUT","/attendances/$originalBuddy/peer-check",mapOf("outcome" to if(checked)"checked" else "mismatch","photoId" to image));changed()}
   feedback="동료 확인을 저장했어요.";onSaved()
  }
@@ -147,22 +179,70 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   if(state.preview){val risk=state.risks.first{it.id==id};require(risk.fixerName!=state.name){"조치한 사람 외 동료가 확인해 주세요."};update(state.copy(risks=state.risks.map{if(it.id==id)it.copy(status="verified",verifierName=state.name,verifiedAt=now,canRecheck=false)else it}))}
   else{repository.request("PUT","$sitePath/risks/$id/recheck",emptyMap());changed()};feedback="재확인을 저장했어요."
  }
+ // 체험 모드에는 다른 동료가 없어서 재확인 장면을 대신 보여준다.
+ fun simulateRecheck(id:String)=action {require(state.preview);update(state.copy(risks=state.risks.map{if(it.id==id)it.copy(status="verified",verifierName=state.buddyName,verifiedAt=now)else it}));event("위험 재확인",state.buddyName+" · 체험 예시")}
  fun setCarried(enabled:Boolean)=action {
   if(!enabled){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
   if(state.preview){update(state.copy(carried=enabled,deviceState=if(enabled)"carried" else "not_carried"));event("기기 휴대 상태",if(enabled)"휴대 중" else "미휴대")}
-  else{repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to if(enabled)"carried" else "not_carried","observedAt" to Instant.now().toString()));changed()}
+  else{
+   val id=shiftId();val reading=if(enabled)"carried" else "not_carried";val observedAt=serverInstantNow();val body=mapOf("state" to reading,"observedAt" to observedAt)
+   try{repository.request("PUT","/attendances/$id/device-status",body)}catch(e:java.io.IOException){
+    if(enabled||(e is ApiException&&!e.retryable))throw e
+    // 감시는 이미 껐다. 서버와 화면이 "휴대 중"으로 남지 않게 이 폰에 먼저 반영하고, 연결되면 보낸다(U5).
+    repository.queueRequest("PUT","/attendances/$id/device-status",body)
+    monitoringPrefs.edit().putString(PendingInput.DEVICE,pendingDevice(id,reading,observedAt)).putString("deviceState",reading).apply()
+    state=state.copy(carried=false,deviceState=reading);feedback="연결되지 않아 미휴대를 이 폰에만 반영했어요. 연결되면 서버에 보내요."
+    return@action
+   }
+   monitoringPrefs.edit().remove(PendingInput.DEVICE).apply();changed()
+  }
  }
  fun setMonitoring(enabled:Boolean)=action {
-  require(!enabled||state.currentShift!=null){"먼저 출근을 기록해 주세요."};require(!enabled||state.carried){"휴대폰을 몸에 휴대한 뒤 시작해 주세요."}
-  monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState",state.deviceState).apply()
-  if(!state.preview&&enabled)repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to "carried","observedAt" to Instant.now().toString()))
-  if(enabled)ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))else app.stopService(Intent(app,SafetyService::class.java))
-  update(state.copy(monitoring=enabled));feedback=if(enabled)"감시 중에는 휴대폰을 몸에 휴대해 주세요." else "움직임 감시를 종료했어요."
+  require(!enabled||state.currentShift!=null){"먼저 출근을 기록해 주세요."}
+  if(enabled)startMonitoring() else{monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState",state.deviceState).apply();app.stopService(Intent(app,SafetyService::class.java));update(state.copy(monitoring=false))}
+ feedback=when{!enabled->"움직임 감시를 종료했어요.";state.preview->"감시 중에는 휴대폰을 몸에 휴대해 주세요.";else->"감시 중에는 휴대폰을 몸에 휴대해 주세요. 위치 권한이 있으면 동료 호출에 최근 위치를 사용해요."}
+ }
+ // 감시를 켜는 것은 지금 폰을 몸에 지녔다는 뜻이다. 휴대 상태를 따로 누르지 않아도 휴대 중으로 보낸다.
+ private suspend fun startMonitoring(){
+  monitoringPrefs.edit().putBoolean("previewMonitoring",state.preview).putString("attendanceId",state.currentShift?.id).putString("deviceState","carried").apply()
+  if(!state.preview)repository.request("PUT","/attendances/${shiftId()}/device-status",mapOf("state" to "carried","observedAt" to serverInstantNow()))
+  ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))
+  update(state.copy(monitoring=true,carried=true,deviceState="carried"))
  }
  fun highRisk(task:String?)=action {
-  if(state.preview){require(state.currentShift!=null);val prompt=WorkPrompt(UUID.randomUUID().toString(),if(task==null)"high_risk_end" else "high_risk_start",now,"pending");update(state.copy(highRiskTask=task,highRiskStartedAt=task?.let{now},prompts=state.prompts+prompt));event("고위험 작업",task?:"종료")}
+  if(state.preview){require(state.currentShift!=null);val prompt=WorkPrompt(UUID.randomUUID().toString(),if(task==null)"high_risk_end" else "high_risk_start",now,"pending");update(state.copy(highRiskTask=task,highRiskStartedAt=task?.let{now},prompts=state.prompts+prompt));event("고위험 작업",task?.let(::highRiskLabel)?:"종료")}
   else{repository.request("PUT","/attendances/${shiftId()}/high-risk",mapOf("task" to task));changed()};monitoringPrefs.edit().putString("highRiskTask",task).apply()
  }
+ /** 고위험 작업을 시작하고 정해진 시간이 지나면 "끝나셨나요?"를 한 번 띄우고 알림을 보낸다. 1초마다 부른다. */
+ private fun checkHighRisk(){
+  if(!Features.TASK_VOICE)return
+  val due=highRiskCheckDue(state.highRiskStartedAt,monitoringPrefs.getLong("highRiskAnswerAt",0L).takeIf{it>0})
+  val open=due!=null&&state.highRiskTask!=null&&state.currentShift!=null&&now>=due
+  if(open!=highRiskCheckPending)highRiskCheckPending=open
+  if(open&&checkShownFor!=due){checkShownFor=due;requestedRoute="high-risk-check";notifyHighRiskCheck()}
+ }
+ fun answerHighRiskCheck(answer:EndAnswer){when(answer){
+  EndAnswer.ENDED->{monitoringPrefs.edit().remove("highRiskAnswerAt").apply();highRiskCheckPending=false;highRisk(null)}
+  EndAnswer.CONTINUING->{monitoringPrefs.edit().putLong("highRiskAnswerAt",now).apply();highRiskCheckPending=false;if(state.preview)event("고위험 작업 계속",highRiskLabel(state.highRiskTask)+" · 본인 응답");feedback="${HIGH_RISK_RECHECK_MS/60_000}분 뒤에 다시 물어볼게요."}
+  EndAnswer.UNKNOWN->feedback="잘 못 알아들었어요. 버튼으로 골라 주세요."
+ }}
+ private fun notifyHighRiskCheck(){
+  val nm=app.getSystemService(NotificationManager::class.java)
+  nm.createNotificationChannel(NotificationChannel("checks","작업 중 확인",NotificationManager.IMPORTANCE_DEFAULT))
+  val open=PendingIntent.getActivity(app,7301,Intent(app,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  runCatching{nm.notify(7301,NotificationCompat.Builder(app,"checks").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle((if(state.preview)"[체험] " else "")+"고위험 작업 끝나셨나요?").setContentText(highRiskLabel(state.highRiskTask)+" · 버튼이나 말로 답해 주세요.").setContentIntent(open).setAutoCancel(true).build())}
+ }
+ fun loadTaskVoices(){val owner=captureScope;viewModelScope.launch{taskVoices=withContext(Dispatchers.IO){runCatching{taskVault.list(owner)}.getOrDefault(emptyList())}}}
+ /** 녹음을 이 폰에만 저장하고, 고위험 작업이면 기존 고위험 작업 모드를 켠다. 말한 글자는 저장하지 않는다. */
+ fun keepTaskVoice(pcm:ByteArray,task:String?,heardOnDevice:Boolean){val owner=captureScope;viewModelScope.launch{
+  val saved=withContext(Dispatchers.IO){runCatching{taskVault.save(pcm,task,owner,heardOnDevice)}.getOrNull()}
+  if(saved==null){feedback="녹음을 저장하지 못했어요.";return@launch}
+  if(state.preview)event("작업 음성 기록",taskVoiceLabel(task)+" · 이 폰에만 저장")
+  taskVoices=withContext(Dispatchers.IO){runCatching{taskVault.list(owner)}.getOrDefault(emptyList())}
+  if(task!=null&&state.currentShift!=null&&state.highRiskTask!=task)highRisk(task)
+  feedback=if(task!=null)"녹음을 이 폰에만 저장하고 고위험 작업으로 기록했어요." else "녹음을 이 폰에만 저장했어요."
+ }}
+ suspend fun playableTaskVoice(note:TaskVoiceNote)=withContext(Dispatchers.IO){taskVault.playable(note)}
  fun answerPrompt(id:String,answer:String)=action {
   if(state.preview){
    update(state.copy(prompts=state.prompts.map{if(it.id==id)it.copy(state="answered",response=answer)else it}))
@@ -177,30 +257,100 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun notificationPreferences(emergency:Boolean,site:Boolean)=action {
   if(state.preview)update(state.copy(emergencyPush=emergency,sitePush=site))else{repository.request("PUT","/me/notification-preferences",mapOf("emergencyPush" to emergency,"sitePush" to site));changed()}
  }
- @Suppress("DEPRECATION") fun refreshMonitoring(){val active=(app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getRunningServices(100).any{it.service.className==SafetyService::class.java.name};state=state.copy(monitoring=active)}
- private fun readPreviewSensor(){if(!state.preview)return;val id=monitoringPrefs.getString("previewSignalId",null)?:return;if(monitoringPrefs.getString("previewProcessed",null)==id)return;val at=monitoringPrefs.getLong("previewSignalAt",now);update(state.copy(calls=listOf(WorkerCall(id,subject=state.uid,subjectName=state.name,zone=state.zone,deadline=at+15000,createdAt=at))+state.calls));event("이상 움직임 감지","센서 추정 신호",true);monitoringPrefs.edit().putString("previewProcessed",id).apply()}
- fun simulateSelf(){if(!state.preview)return;if(state.activeCalls.any{it.isSubject(state.uid)})return;val call=WorkerCall(UUID.randomUUID().toString(),subject=state.uid,subjectName=state.name,zone=state.zone,createdAt=now);update(state.copy(calls=listOf(call)+state.calls));event("체험 이상 신호","사고 확정 아님",true);notifyPreview("괜찮으세요?","15초 안에 안전 상태를 확인해 주세요.",call.id)}
+ @Suppress("DEPRECATION") fun refreshMonitoring(){
+  val active=(app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getRunningServices(100).any{it.service.className==SafetyService::class.java.name}
+  val p=monitoringPrefs
+  if(!active&&p.getBoolean("monitoring",false)){
+   // 감시가 켜져 있다고 남았는데 서비스가 없다: 앱 프로세스가 죽었다. 화면이 켜짐으로 남지 않게, 앱을 연 지금 다시 켠다(U9).
+   if(shouldRestartMonitoring(p.getString("deviceState",null),p.getString("attendanceId",null),p.getBoolean("previewMonitoring",false),state.preview)&&(state.preview||repository.hasSession)){
+    if(runCatching{ContextCompat.startForegroundService(app,Intent(app,SafetyService::class.java))}.isSuccess){state=state.copy(monitoring=true);feedback="움직임 감시가 꺼져 있어서 다시 켰어요.";return}
+    // 화면이 뒤에 있어 지금 켤 수 없으면 다음에 앱이 앞에 올 때 다시 시도한다.
+   }else p.edit().putBoolean("monitoring",false).apply()
+  }
+  state=state.copy(monitoring=active)
+ }
+ private fun readLiveSensor(){
+  val previous=sensorCheck
+  val current=if(state.preview)null else repository.sensorCheck()
+  if(current==previous)return
+  sensorCheck=current
+  if(current==null)return
+  now=System.currentTimeMillis()
+  val callId=current.callId
+  if(current.failed&&previous?.failed!=true){
+   if(current.reply==null)requestedRoute="call-failed"
+   else feedback="응답 전달을 확인하지 못했어요. 다시 시도하거나 119에 직접 연락해 주세요."
+  }
+  if(callId!=null&&current.sent&&previous?.id==current.id&&!previous.sent){
+   app.getSystemService(NotificationManager::class.java).cancel(103)
+   if(current.reply=="help_needed"){
+    if(recordAfterSignal==current.id){signalRecordingId=callId;recordAfterSignal=null}
+    requestedRoute="call:$callId"
+   }else{
+    openCall(callId)
+    requestedRoute="signal-sent"
+    feedback="괜찮다는 응답을 서버에 전달했어요."
+   }
+  }else if(callId!=null&&callId!=previous?.callId&&current.reply==null)openCall(callId)
+ }
+ fun openSensorNotification(id:String){
+  readLiveSensor()
+  val check=sensorCheck?.takeIf{it.id==id}?:return
+  if(check.canAnswer(System.currentTimeMillis()))return
+  when{
+   check.reply!=null&&!check.sent->requestedRoute="signal-response"
+   check.callId!=null->openCall(check.callId)
+   check.failed->requestedRoute="call-failed"
+  }
+ }
+ fun answerSensor(id:String,help:Boolean){
+  val answeredAt=System.currentTimeMillis()
+  if(sensorCheck?.takeIf{it.id==id}?.canAnswer(answeredAt)!=true)return
+  if(!repository.saveSignalReply(id,if(help)"help_needed" else "okay",answeredAt)){
+   feedback="응답을 저장하지 못했어요. 다시 시도하거나 119에 직접 연락해 주세요."
+   return
+  }
+  if(help)recordAfterSignal=id
+  requestedRoute="signal-response"
+  val expected=repository.identity
+  if(sensorCheck?.callId!=null)viewModelScope.launch{
+   try{repository.recoverSignal(id,expected)}catch(e:CancellationException){throw e}catch(_:java.io.IOException){}
+  }
+ }
+ fun takeSignalRecording(){signalRecordingId=null}
+ private fun readPreviewSensor(){if(!state.preview)return;val id=monitoringPrefs.getString("previewSignalId",null)?:return;if(monitoringPrefs.getString("previewProcessed",null)==id)return;val at=monitoringPrefs.getLong("previewSignalAt",now);update(state.copy(calls=listOf(WorkerCall(id,subject=state.uid,subjectName=state.name,zone=freshGuess(monitoringPrefs.getString("siteGuess",null),monitoringPrefs.getLong("siteGuessAt",0),at)?:state.zone,deadline=at+15000,createdAt=at,peakG=monitoringPrefs.getFloat("previewSignalPeak",0f).takeIf{it>0f}?.toDouble(),dropMeters=monitoringPrefs.getFloat("previewSignalDrop",0f).takeIf{it>0f}?.toDouble(),assessment=monitoringPrefs.getString("previewSignalAssessment",null)))+state.calls));event("이상 움직임 감지","센서 추정 신호",true);monitoringPrefs.edit().putString("previewProcessed",id).apply()}
+ fun simulateSelf(){if(!state.preview)return;update(state.copy(calls=state.calls.map{if(it.isSubject(state.uid)&&it.status!="closed")it.copy(status="closed",resolution="worker_confirmed_okay")else it}));val call=WorkerCall(UUID.randomUUID().toString(),subject=state.uid,subjectName=state.name,zone=state.zone,createdAt=now);update(state.copy(calls=listOf(call)+state.calls));event("체험 이상 신호","사고 확정 아님",true);notifyPreview("괜찮으세요?","15초 안에 안전 상태를 확인해 주세요.",call.id)}
+ /** 말로 괜찮다고 답한 경우. 사람의 응답이지만 터치와 구분해 남긴다. */
+ fun respondByVoice(callId:String){if(state.preview)event("본인 음성 응답","괜찮다고 말함");respond(callId,"safe")}
+ fun noteVideo(seconds:Int){if(state.preview&&seconds>0)event("상황 영상 저장","소리 없이 ${seconds}초 · 이 폰에만 저장")}
+ fun simulatePrompt(){if(!state.preview)return;val prompt=WorkPrompt(UUID.randomUUID().toString(),"break_return",now,"pending");update(state.copy(prompts=state.prompts+prompt));requestedRoute="prompt:${prompt.id}"}
  fun simulateIncoming(){if(!state.preview)return;val call=WorkerCall(UUID.randomUUID().toString(),subject="preview-buddy",subjectName=state.buddyName,zone=state.buddyZone,stage="peer",createdAt=now);update(state.copy(calls=listOf(call)+state.calls));openCallId=call.id}
  fun respond(callId:String,response:String,localPhoto:String?=null)=runIncidentAction(callId) {
   val call=state.calls.firstOrNull{it.id==callId}?:error("요청 정보를 다시 불러와 주세요.")
+  var queued=false
   if(state.preview){val next=when{
-   response=="safe"->{require(call.isSubject(state.uid));if(call.stage=="self"&&now<call.deadline)call.copy(status="closed",resolution="worker_confirmed_okay",respondedAt=now)else call.copy(workerResponse="okay",respondedAt=now)}
-   response=="help"->call.copy(stage="peer")
-   response=="accepted"->call.accept(state.uid)
+   response=="safe"->{require(call.isSubject(state.uid));if((call.stage=="self"&&now<call.deadline)||call.acceptedBy==null)call.copy(status="closed",resolution="worker_confirmed_okay",respondedAt=now)else call.copy(workerResponse="okay",respondedAt=now)}
+   // 체험 모드도 본인이 도움을 요청한 응답으로 남긴다. 무응답(안전 미확인)과 구분한다(U29).
+   response=="help"->call.copy(stage="peer",workerResponse="help_needed",respondedAt=now)
+   response=="accepted"->call.accept(state.uid).copy(acceptedAt=now)
    response=="arrived"->call.arrive(state.uid)
-   response=="declined"->call.copy(serverStatus="unanswered")
+   response=="declined"->call.declineLocally(state.uid,state.name,now)
    response=="retry"->call.copy(serverStatus="calling")
    response.startsWith("observe:")->call.observe(state.uid,response.substringAfter(':'))
    response.startsWith("finish:")->call.verify(state.uid,localPhoto,response.substringAfter(':'))
    else->error("지원하지 않는 응답입니다.")
-  };update(state.copy(calls=state.calls.map{if(it.id==callId)next else it}));event("안전 확인 응답",response)}
+  };update(state.copy(calls=state.calls.map{if(it.id==callId)next else it}));event(responseLabel(response),call.subjectName)}
   else{val path="/incidents/$callId";val result=when{
-   response=="safe"||response=="help"->{val key="$callId:$response";val body=mapOf("requestId" to requestId(key),"response" to if(response=="safe")"okay" else "help_needed")
-    val r=try{repository.request("PUT","$path/worker-response",body)}catch(e:java.io.IOException){
+   response=="safe"||response=="help"->{val key="$callId:$response";val answer=if(response=="safe")"okay" else "help_needed";val id=requestId(key);val body=mapOf("requestId" to id,"response" to answer)
+    try{repository.request("PUT","$path/worker-response",body).also{requestIds.remove(key);if(monitoringPrefs.getString(PendingInput.ANSWER,null)?.startsWith("$callId|")==true)monitoringPrefs.edit().remove(PendingInput.ANSWER).apply()}}catch(e:java.io.IOException){
      if(e is ApiException&&!e.retryable)throw e
-     feedback="연결되지 않아 응답을 전달하지 못했어요. 다시 시도하거나 119에 직접 연락해 주세요."
-     return@runIncidentAction
-    };requestIds.remove(key);r}
+     // 응답을 버리지 않는다. 같은 requestId로 연결되면 보내고, 그 사이 화면은 이 폰의 응답을 보인다(U6).
+     val at=System.currentTimeMillis()
+     repository.queueRequest("PUT","$path/worker-response",body)
+     monitoringPrefs.edit().putString(PendingInput.ANSWER,pendingAnswer(callId,answer,id,at)).apply()
+     state=state.copy(calls=state.calls.map{if(it.id==callId)it.answeredOffline(answer,at) else it})
+     queued=true;null
+    }}
    response=="accepted"->repository.request("PUT","$path/accept",emptyMap())
    response=="arrived"->repository.request("PUT","$path/arrival",emptyMap())
    response=="declined"->repository.request("PUT","$path/decline",emptyMap())
@@ -208,13 +358,23 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    response.startsWith("observe:")->repository.request("PUT","$path/observation",mapOf("condition" to response.substringAfter(':')))
    response.startsWith("finish:")->{val body=mutableMapOf<String,Any?>("reason" to response.substringAfter(':'));if(localPhoto!=null)body["photoId"]=upload(localPhoto,"incident_scene");repository.request("PUT","$path/resolution",body)}
    else->error("지원하지 않는 응답입니다.")
-  };rememberCall(result.obj("incident"));viewModelScope.launch{changed()}}
-  if(response=="safe"&&monitoringPrefs.getString("localCallId",null)==callId){monitoringPrefs.edit().putString("ackAlert",monitoringPrefs.getString("localAlert",null)).apply();app.getSystemService(NotificationManager::class.java).cancel(103)}
+  };if(result!=null){rememberCall(result.obj("incident"));viewModelScope.launch{changed()}}}
+  answeredSensorAlert(callId,response,state.preview,monitoringPrefs.getString("localAlert",null),monitoringPrefs.getString("localCallId",null))?.let{val edit=monitoringPrefs.edit().putString("ackAlert",it);if(response=="safe")edit.putLong("safeAnswerAt",System.currentTimeMillis());edit.apply();app.getSystemService(NotificationManager::class.java).cancel(103)}
   if(response=="safe")requestedRoute="ack:$callId"
   if(response=="help")requestedRoute="call:$callId"
-  app.getSystemService(NotificationManager::class.java).cancel(callId.hashCode());feedback="응답을 저장했어요."
+  app.getSystemService(NotificationManager::class.java).cancel(callId.hashCode())
+  feedback=when{
+   // 3-4 본문이 "갈 수 없다고 알렸어요"를 보이므로 같은 말을 위에 또 띄우지 않는다.
+   response=="declined"->null
+   // 서버에 바로 보냈으면 화면이 수락·도착·마무리 상태로 바뀐다. 노란 안내를 덧붙이면 문제가 생긴 것처럼 읽힌다.
+   !queued->null
+   response=="safe"->"연결되지 않아 이 폰에 저장했어요. 연결되면 바로 보내요."
+   else->"연결되지 않아 도움 요청을 이 폰에 저장했어요. 연결되면 바로 보내요. 급하면 119를 누르세요."
+  }
  }
- private suspend fun upload(path:String,purpose:String):String{val key="$purpose:$path";photoCache[key]?.let{return it};val bitmap=BitmapFactory.decodeFile(path)?:error("촬영 사진을 읽을 수 없어요.");return try{repository.upload(bitmap,purpose).also{photoCache[key]=it}}finally{bitmap.recycle()}}
+ private suspend fun upload(path:String,purpose:String):String{val key="$purpose:$path";photoCache[key]?.let{return it};val bitmap=withContext(Dispatchers.IO){BitmapFactory.decodeFile(path)}?:error("촬영 사진을 읽을 수 없어요.");return try{repository.upload(bitmap,purpose).also{id->photoCache[key]=id;uploadOriginal(path,id)}}finally{bitmap.recycle()}}
+ // 원본 저장이 실패해도 얼굴을 가린 사진은 이미 기록에 들어갔으므로 흐름을 막지 않는다.
+ private suspend fun uploadOriginal(path:String,id:String){val original=originalPathOf(path);if(!java.io.File(original).exists())return;val bitmap=withContext(Dispatchers.IO){BitmapFactory.decodeFile(original)}?:return;try{repository.uploadOriginal(id,bitmap)}catch(e:CancellationException){throw e}catch(_:Exception){}finally{bitmap.recycle()}}
  fun beginOnboarding(stage:String) {
   if(!state.preview && stage in setOf("code","sites") && state.hasSiteObligation()) {
    feedback="근무나 긴급 대응을 마친 뒤 현장을 바꿀 수 있어요.";return
@@ -229,6 +389,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   try{if(signUp) repository.signUp(email.trim(),password,name.trim()) else repository.signIn(email.trim(),password)}
   catch(e:java.io.IOException){if(e is ApiException)throw e;serverDown=true;throw java.io.IOException("서버에 연결할 수 없어요.",e)}
   session.edit().putBoolean("connected",false).apply()
+  SessionExpiry.clear(app);loginNotice=null
   generation++;polling?.cancel();photoCache.clear();requestIds.clear()
   val user=checkNotNull(repository.currentUser)
   state=WorkerState.live(user.uid,user.name)
@@ -290,6 +451,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  // 서버에 닿지 않으면 입력한 이름으로 체험 모드를 시작한다. 실제 가입으로 표시하지 않는다.
  fun continueOffline(name:String)=action {serverDown=false;feedback=null;enterPreview();if(name.isNotBlank())update(state.copy(name=name.trim()));onboarding="profile"}
  fun usePreview()=action {enterPreview()}
+ fun changeServer(url:String)=action {val clean=url.trim().trimEnd('/');NestHttp(clean,BuildConfig.DEBUG);repository.serverUrl=clean;serverDown=false;feedback="서버 주소를 저장했어요. 다시 시도해 주세요."}
  private suspend fun enterPreview() {
   generation++;polling?.cancel();app.stopService(Intent(app,SafetyService::class.java))
   try {repository.logout()} finally {
@@ -298,17 +460,23 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    photoCache.clear();requestIds.clear();finishOnboarding()
   }
  }
- fun resetPreview(){if(!state.preview)return;app.stopService(Intent(app,SafetyService::class.java));update(WorkerState.preview());feedback="체험 기록을 초기화했어요."}
- fun emergency(incidentId:String?=null){if(state.preview){event("119 전화 화면 열기","실제 통화·접수 여부는 확인하지 않음");return};if(!repository.hasSession||repository.siteId.isBlank()){feedback="전화 화면을 열었지만 로그인·현장 연결을 확인할 수 없어 기록은 저장하지 못했어요.";return};val activeId=incidentId?.takeUnless{id->state.calls.any{it.id==id&&it.status=="closed"}}
+ // 체험 기록이 쓰던 사진·상황 영상도 함께 지운다(U22). 연결 모드에서 남겨 둔 파일은 체험 기록이 쓰지 않으므로 남는다.
+ fun resetPreview(){if(!state.preview)return;app.stopService(Intent(app,SafetyService::class.java));val media=previewMedia(state,app.filesDir);update(WorkerState.preview());runCatching{taskVault.wipe()};viewModelScope.launch(Dispatchers.IO){runCatching{media.delete()}};taskVoices=emptyList();feedback="체험 기록을 초기화했어요."}
+ /** 연결 종료 전에 물을 이 폰의 사진·상황 영상(U22). 체험 기록과 현장 사진(따로 보관 기간이 있음)이 쓰는 것은 빼고 센다. */
+ internal fun connectedMedia(siteShots:Collection<String> =emptyList()):LocalMedia=if(state.preview)LocalMedia() else localMedia(app.filesDir,previewMedia(storage.load(),app.filesDir).paths+siteShots.map{java.io.File(it).absolutePath})
+ /** 연결을 끝내며 이 폰의 사진·상황 영상을 지운다. 서버 기록은 지우지 않는다. */
+ internal fun usePreviewDeleting(media:LocalMedia)=action {withContext(Dispatchers.IO){runCatching{media.delete()}};enterPreview();feedback="이 폰의 사진·상황 영상을 지우고 체험 모드로 바꿨어요."}
+ fun emergency(incidentId:String?=null){if(state.preview){event("119 전화 화면 열기","실제 통화·접수 여부는 확인하지 않음");incidentId?.let{id->update(state.copy(calls=state.calls.map{if(it.id==id)it.copy(dialTimes=it.dialTimes+now)else it}))};return};if(!repository.hasSession||repository.siteId.isBlank()){feedback="전화 화면을 열었지만 로그인·현장 연결을 확인할 수 없어 기록은 저장하지 못했어요.";return};val activeId=incidentId?.takeUnless{id->state.calls.any{it.id==id&&it.status=="closed"}}
   val path=if(activeId==null)"$sitePath/dial-intents" else "/incidents/$activeId/dial-intent"
   runCatching{repository.queueRequest(if(activeId==null)"POST" else "PUT",path,mapOf("requestId" to UUID.randomUUID().toString(),"openedAt" to Instant.now().toString()))}.onFailure{feedback="전화 화면은 열었지만 기록 저장을 예약하지 못했어요."}}
  fun retrySignal()=action {
   val body=monitoringPrefs.getString("pendingSignal",null)
   val sameSession=monitoringPrefs.getString("signalSession",null)==repository.sessionId&&monitoringPrefs.getString("signalSite",null)==repository.siteId
-  if(body!=null&&sameSession){
-   val key=org.json.JSONObject(body).getString("requestId")
+  val check=sensorCheck
+  if(sameSession&&(body!=null||(check?.reply!=null&&!check.sent))){
+   val key=check?.id?:org.json.JSONObject(body!!).getString("requestId")
    val recovered=repository.recoverSignal(key,repository.identity)
-   if(recovered!=null){openCall(recovered);requestedRoute="call:$recovered"}
+   if(recovered!=null&&check?.reply==null){openCall(recovered);requestedRoute="call:$recovered"}
   }else{
    refresh()
    val ongoing=state.activeCalls.firstOrNull{it.isSubject(state.uid)}
@@ -317,6 +485,13 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  }
  fun openNotice(type:String,id:String?){when(type){"risk_action"->if(id!=null){requestedRoute="risk:$id"};"work_prompt"->if(id!=null){refreshNow();requestedRoute="prompt:$id"};"high_risk","high_risk_end"->{refreshNow();requestedRoute="peer"};"safety_review"->feedback="안전점검 검토 요청이에요. 반장은 관리자 화면에서 확인해 주세요."}}
 
+ /** 폴링으로 받은 호출 화면이 실제로 떠 있으면 열람으로 남긴다. 알림을 누르지 않고 화면으로 본 경우에도 반장 웹의 `열람` 칸이 비지 않게. */
+ fun markOpened(call:WorkerCall){
+  if(state.preview||call.status=="closed")return
+  val me=call.recipients.firstOrNull{it.id==state.uid}?:return
+  if(me.openedAt!=null)return
+  repository.queueRequest("PUT","/incidents/${call.id}/receipt",mapOf("stage" to "opened","occurredAt" to Instant.now().toString()))
+ }
  fun openCall(id:String){
   openCallId=id
   if(state.preview)return
@@ -348,13 +523,13 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun loadMonth(month:String){val next=YearMonth.parse(month).toString();if(next!=recordsMonth)incidentPages=1;recordsMonth=next;if(!state.preview)action{refresh()}}
  fun loadDay(day:String){if(day!=timelineDay){timelinePages=1;if(!state.preview)state=state.copy(events=emptyList(),nextTimeline=null)};timelineDay=day;if(!state.preview)action{refresh()}}
  fun refreshNow(){if(!state.preview)action{refresh()}}
- fun correctEvent(id:String,note:String)=action{require(note.isNotBlank());if(state.preview)event("정정 요청",note)else{val key="correction:$id:$note";val site=state.events.firstOrNull{it.id==id&&it.canCorrect}?.siteId?.takeIf{it.isNotBlank()}?:error("선택한 안전 기록을 다시 열어 주세요.");repository.request("POST","/sites/$site/timeline/$id/corrections",mapOf("requestId" to requestId(key),"note" to note));requestIds.remove(key);changed()};feedback="원본을 보존하고 정정 요청을 저장했어요."}
+ fun correctEvent(id:String,note:String)=action{require(note.isNotBlank());if(state.preview){update(state.copy(correctionsByEvent=state.correctionsByEvent+(id to (state.correctionsByEvent[id].orEmpty()+correctionText("pending",note,null)))));event("정정 요청",note)}else{val key="correction:$id:$note";val site=state.events.firstOrNull{it.id==id&&it.canCorrect}?.siteId?.takeIf{it.isNotBlank()}?:error("선택한 안전 기록을 다시 열어 주세요.");repository.request("POST","/sites/$site/timeline/$id/corrections",mapOf("requestId" to requestId(key),"note" to note));requestIds.remove(key);changed()};feedback="원본을 보존하고 정정 요청을 저장했어요."}
  fun loadMoreRisks()=action{if(state.nextRisks!=null){riskPages++;refresh()}}
  fun loadMoreTimeline()=action{if(state.nextTimeline!=null){timelinePages++;refresh()}}
  fun loadMoreIncidents()=action{if(state.nextIncidents!=null){incidentPages++;refresh()}}
  private suspend fun pages(path:String,field:String,nextKey:String,cursorKey:String,count:Int):Map<String,Any?>{val values=mutableListOf<Map<String,Any?>>();var cursor:Number?=null;var result:Map<String,Any?> = emptyMap();repeat(count){result=repository.get(path+(cursor?.let{"&$cursorKey=$it"}?:""));values+=result.rows(field);cursor=result.number(nextKey);if(cursor==null)return result+mapOf(field to values)};return result+mapOf(field to values)}
 
- private fun listen(){polling?.cancel();polling=viewModelScope.launch{while(isActive&&!state.preview){try{refresh()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);if(repository.hasSession)state=state.copy(connectionProblem=e.localizedMessage?:"서버 연결을 확인해 주세요.")};delay(5000)}}}
+ private fun listen(){polling?.cancel();polling=viewModelScope.launch{while(isActive&&!state.preview){try{refresh()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);if(repository.hasSession)state=state.copy(connectionProblem=userMessage(e,"연결되면 다시 불러와요."))};delay(5000)}}}
  private suspend fun refresh()=refreshMutex.withLock {
   if(state.preview)return@withLock
   val version=generation;val siteId=repository.siteId;val uid=state.uid;val selectedMonth=recordsMonth;val selectedDay=timelineDay
@@ -378,15 +553,19 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   })?.takeIf{it.isNotBlank()} ?: siteId
   val timeline=pages("/sites/$recordSite/timeline?scope=self&day=$selectedDay&limit=100","events","nextBefore","before",timelinePages)
   val revision=incidentRevision
-  val active=repository.get("/incidents/active?siteId=$siteId").rows("incidents").map(::mapCall)
+  // 목록을 받기 전에 읽어야, 받은 뒤 막 생긴 사건의 알림을 지우지 않는다.
+  val sensorCall=monitoringPrefs.getString("localCallId",null)
+  val active=withPendingAnswer(repository.get("/incidents/active?siteId=$siteId").rows("incidents").map(::mapCall),monitoringPrefs.getString(PendingInput.ANSWER,null))
   val reports=pages("/sites/$siteId/reports/incidents?month=$selectedMonth&limit=100","incidents","nextOffset","offset",incidentPages)
   val prefs=repository.get("/me/notification-preferences")
   val corrections=repository.get("/sites/$recordSite/corrections").rows("corrections")
   if(version!=generation||state.preview||repository.siteId!=siteId||selectedMonth!=recordsMonth||selectedDay!=timelineDay)return@withLock
+  // 연결되면 보낼 미휴대가 남아 있으면 서버의 앞선 "휴대 중"보다 이 폰의 값을 보인다(U5).
+  val deviceState=pendingDeviceState(monitoringPrefs.getString(PendingInput.DEVICE,null),today.nullText("id"))?:context.obj("device").text("state").ifBlank{"unverified"}
   val buddy=context.obj("buddy");val checks=today.obj("safetyCheck");val pairs=context.rows("peerChecks").map{PeerEvidence(it.text("checkerUserId"),it.text("attendanceId"),it.text("outcome"),parseTime(it["checkedAt"])?:0,it.nullText("photoId"),photoCache[it.nullText("photoId")])}
   val peerStatus=peerVerificationStatus(today.text("id"),uid,buddy.nullText("userId"),buddy.nullText("attendanceId"),site.text("foremanId"),pairs)
   val reportRows=reports.rows("incidents")
-  val summaryCalls=reportRows.map{row->WorkerCall(id=row.text("id"),subject=if(site.text("role")=="worker")uid else "",detailLoaded=false,subjectName=row.text("workerName"),zone=row.text("zone"),stage="peer",status=if(row["closedAt"]!=null)"closed" else "pending",serverStatus=row.text("status"),createdAt=parseTime(row["createdAt"])?:0)}
+  val summaryCalls=reportRows.map{reportSummaryCall(it,uid,site.text("role")=="worker")}
   val selected=visibleCallId
   val openDetail=selected?.takeUnless{id->active.any{it.id==id}}?.let{id->
    state.calls.firstOrNull{it.id==id&&it.status=="closed"&&it.detailLoaded}
@@ -398,28 +577,109 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   val currentWork=if(today.isNotEmpty())listOf(mapWork(today).copy(site=site.text("name")))else emptyList()
   state=state.copy(name=signedInUser.name.ifBlank{state.name},siteId=siteId,site=site.text("name"),code=site.text("code"),job=site.text("occupation"),zone=site.text("zone"),wage=site.number("expectedWage")?.toInt()?:0,wageKnown=site["expectedWage"]!=null,
    work=(currentWork+work+state.work.filter{!it.day.startsWith(recordsMonth)}).distinctBy{it.id}.sortedByDescending{it.start},checks=listOf("fallHazard","floorAndGuardrail","protectiveEquipment").map{answerLabel(checks[it])},
-   locationStatus=today.text("locationStatus").ifBlank{"unverified"},liveAttendanceId=today.nullText("id"),buddyId=buddy.nullText("userId"),buddyAttendanceId=buddy.nullText("attendanceId"),buddyName=buddy.text("name").ifBlank{"배정 대기"},buddyZone=buddy.nullText("zone")?:"구역 미확인",buddyState=buddy.obj("device").text("state").let{when(it){"carried"->"휴대 중";"not_carried"->"미휴대";else->"연결 미확인"}},
-   carried=context.obj("device").text("state")=="carried",deviceState=context.obj("device").text("state").ifBlank{"unverified"},peerChecked=peerStatus in listOf("photo_confirmed","statement_only"),peerStatus=peerStatus,peerEvidence=pairs,highRiskTask=today.nullText("highRiskTask"),highRiskStartedAt=parseTime(today["highRiskStartedAt"]),
+   locationStatus=today.text("locationStatus").ifBlank{"unverified"},liveAttendanceId=today.nullText("id"),buddyId=buddy.nullText("userId"),buddyAttendanceId=buddy.nullText("attendanceId"),buddyName=buddy.text("name").ifBlank{"배정 대기"},buddyZone=buddy.nullText("zone")?:"구역 미확인",buddyState=buddy.obj("device").text("state").let{when(it){"carried"->"휴대 중";"not_carried"->"미휴대";else->"연결 미확인"}},buddyCallable=buddy["callable"] as? Boolean?:true,
+   carried=deviceState=="carried",deviceState=deviceState,peerChecked=peerStatus in listOf("photo_confirmed","statement_only"),peerStatus=peerStatus,peerEvidence=pairs,highRiskTask=today.nullText("highRiskTask"),highRiskStartedAt=parseTime(today["highRiskStartedAt"]),
    prompts=context.rows("prompts").map{WorkPrompt(it.text("id"),it.text("kind"),parseTime(it["dueAt"])?:0,it.text("state"),it.nullText("response"))},
    risks=risks.rows("risks").map(::mapRisk),selectedRisk=if(openRiskId==detailId)detail?.let(::mapRisk) else state.selectedRisk,riskCounts=mapOf("open" to (risks.obj("counts").number("open")?.toInt()?:0),"resolved" to (risks.obj("counts").number("awaiting_recheck")?.toInt()?:0),"verified" to (risks.obj("counts").number("resolved")?.toInt()?:0)),nextRisks=risks.number("nextOffset")?.toInt(),events=timeline.rows("events").map(::mapEvent),nextTimeline=timeline.number("nextBefore")?.toInt(),calls=allCalls,reportCallIds=summaryCalls.map{it.id}.toSet(),nextIncidents=reports.number("nextOffset")?.toInt(),
-   emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{"${when(it.text("status")){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · ${it.text("note")}"+(it.nullText("reviewNote")?.let{review->"\n검토 의견 · $review"}?:"")},connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
+   emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))},correctionsByEvent=corrections.groupBy({it.text("eventId")},{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))}),connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
   monitoringPrefs.edit().putString("attendanceId",state.currentShift?.id).putString("highRiskTask",state.highRiskTask).putString("deviceState",state.deviceState).apply()
   if(state.currentShift==null&&state.monitoring){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false)}
+  // 사건이 끝났으면 충격 감지 알림(103)을 지운다. 남아 있으면 끝난 사건을 다시 확인하라고 읽힌다(U19).
+  if(sensorAlertEnded(sensorCall,active.map{it.id}.toSet()))app.getSystemService(NotificationManager::class.java).cancel(103)
+  else updateSelfAlert(sensorCall?.let{id->allCalls.firstOrNull{it.id==id}},siteId,uid)
+  alertNewCalls(siteId,uid)
+ }
+ private var selfAlertText:String?=null
+ /** 본인 확인 시간이 지나 동료 호출로 넘어가면 화면을 덮던 알림을 지금 단계 문구로 조용히 바꾼다. 사용자가 지운 알림은 다시 띄우지 않는다. */
+ private fun updateSelfAlert(call:WorkerCall?,siteId:String,uid:String){
+  val (title,body)=call?.let(SelfAlert::stageText)?:return
+  if(selfAlertText==call.id+title+body)return
+  val nm=app.getSystemService(NotificationManager::class.java)
+  if(runCatching{nm.activeNotifications.none{it.id==SelfAlert.ID}}.getOrDefault(true))return
+  selfAlertText=call.id+title+body
+  SelfAlert.show(app,call.id,siteId,uid,title,body,urgent=false)
+ }
+ /** 푸시가 오지 않아도 폴링으로 받은 새 호출을 울리고 3-4 화면을 연다(U3). 이미 알린 호출은 다시 울리지 않는다. */
+ private fun alertNewCalls(siteId:String,uid:String){
+  val incoming=callsToAlert(state.calls,uid)
+  PeerAlert.clearAnswered(app,incoming.map{it.id}.toSet())
+  incoming.forEach{call->
+   if(!PeerAlert.firstTime(app,call.id))return@forEach
+   repository.queueRequest("PUT","/incidents/${call.id}/receipt",mapOf("stage" to "received","occurredAt" to Instant.now().toString()))
+   PeerAlert.show(app,siteId,call.id,uid)
+   if(visibleCallId==null)openCallId=call.id
+  }
  }
  private fun mapWork(m:Map<String,Any?>)=WorkEntry(m.text("id"),m.text("workDate"),parseTime(m["checkedInAt"])?:0,parseTime(m["checkedOutAt"]),m.number("expectedWage")?.toInt()?:0,wageKnown=m["expectedWage"]!=null,zone=m.text("zone"),siteId=m.text("siteId"),occupation=m.text("occupation"))
  private fun mapRisk(m:Map<String,Any?>)=WorkerRisk(id=m.text("id"),title=m.text("title"),zone=m.text("zone"),note=m.text("note"),category=categoryLabel(m.text("category")),status=when(m.text("status")){"resolved"->"verified";"awaiting_recheck"->"resolved";else->"open"},photo=photoCache[m.nullText("beforePhotoId")],time=parseTime(m["createdAt"])?:0,anonymous=m["anonymous"]==true,beforePhotoId=m.nullText("beforePhotoId"),afterPhotoId=m.nullText("afterPhotoId"),afterPhoto=photoCache[m.nullText("afterPhotoId")],fixerName=m.nullText("fixerName"),verifierName=m.nullText("verifierName"),fixedAt=parseTime(m["fixedAt"]),verifiedAt=parseTime(m["verifiedAt"]),canRecheck=m["canRecheck"]==true)
  private fun mapEvent(m:Map<String,Any?>)=WorkerEvent(m.text("id"),eventTitle(m.text("type")),eventDetail(m.text("type"),m.obj("details")),parseTime(m["recordedAt"])?:0,m["source"]=="system",m["actorId"]==state.uid||m["subjectId"]==state.uid||(m["type"]=="risk.reported"&&m["actorId"]==null),m.text("siteId"))
- private fun mapCall(m:Map<String,Any?>):WorkerCall{val id=m.text("id");val status=m.text("status");val position=m.obj("location");return WorkerCall(id=id,subject=m.text("workerId"),subjectName=m.obj("worker").text("name").ifBlank{state.name},zone=m.text("zone"),stage=if(status=="awaiting_worker")"self" else "peer",status=when(status){"closed"->"closed";"responding","arrived"->"accepted";else->"pending"},deadline=parseTime(m[if(status=="awaiting_worker")"workerDueAt" else "nextCallAt"])?:0,acceptedBy=m.nullText("responderId"),arrivedAt=parseTime(m["arrivedAt"]),photo=photoCache[m.nullText("photoId")],resolution=m.nullText("resolution"),serverStatus=status,observation=m.nullText("observation"),photoId=m.nullText("photoId"),recipients=m.rows("recipients").map{CallRecipient(it.text("userId"),it.text("name"),it.text("role"),it.text("delivery"),parseTime(it["receivedAt"]),parseTime(it["openedAt"]),parseTime(it["acceptedAt"]),parseTime(it["declinedAt"]))},latitude=position.number("latitude")?.toDouble(),longitude=position.number("longitude")?.toDouble(),accuracy=position.number("accuracyMeters")?.toDouble(),workerResponse=m.nullText("workerResponse"),respondedAt=parseTime(m["workerRespondedAt"]),acceptedAt=parseTime(m["acceptedAt"]),dialTimes=m.rows("dialIntents").mapNotNull{parseTime(it["openedAt"])},observationNotice=m.rows("notices").lastOrNull{it.text("type")=="observation"}?.let{when(it.text("status")){"sent"->"발송 ${clockText(parseTime(it["sentAt"]))} · 단말 수신 미확인";"failed"->"발송 실패";else->"발송 대기"}},createdAt=parseTime(m["createdAt"])?:0)}
+ private fun mapCall(m:Map<String,Any?>):WorkerCall{val id=m.text("id");val status=m.text("status");val position=m.obj("location");return WorkerCall(id=id,subject=m.text("workerId"),subjectName=m.obj("worker").text("name").ifBlank{state.name},zone=m.text("zone"),stage=if(status=="awaiting_worker")"self" else "peer",status=when(status){"closed"->"closed";"responding","arrived"->"accepted";else->"pending"},deadline=ServerClock.toLocal(parseTime(m[if(status=="awaiting_worker")"workerDueAt" else "nextCallAt"])?:0),acceptedBy=m.nullText("responderId"),arrivedAt=parseTime(m["arrivedAt"]),photo=photoCache[m.nullText("photoId")],resolution=m.nullText("resolution"),serverStatus=status,observation=m.nullText("observation"),photoId=m.nullText("photoId"),recipients=m.rows("recipients").map{CallRecipient(it.text("userId"),it.text("name"),it.text("role"),it.text("delivery"),parseTime(it["receivedAt"]),parseTime(it["openedAt"]),parseTime(it["acceptedAt"]),parseTime(it["declinedAt"]))},latitude=position.number("latitude")?.toDouble(),longitude=position.number("longitude")?.toDouble(),accuracy=position.number("accuracyMeters")?.toDouble(),workerResponse=m.nullText("workerResponse"),respondedAt=parseTime(m["workerRespondedAt"]),acceptedAt=parseTime(m["acceptedAt"]),dialTimes=m.rows("dialIntents").mapNotNull{parseTime(it["openedAt"])},observationNotice=m.rows("notices").lastOrNull{it.text("type")=="observation"}?.let{when(it.text("status")){"sent"->"발송 ${clockText(parseTime(it["sentAt"]))} · 단말 수신 미확인";else->deliveryLabel(it.text("status"))}},createdAt=parseTime(m["createdAt"])?:0)}
  private fun rememberCall(m:Map<String,Any?>){if(m.isNotEmpty()){incidentRevision++;val call=mapCall(m);state=state.copy(calls=listOf(call)+state.calls.filter{it.id!=call.id})}}
  private fun registerToken(){if(FirebaseApp.getApps(app).isEmpty())return;viewModelScope.launch{runCatching{repository.registerDevice(FirebaseMessaging.getInstance().token.await())}.onFailure{feedback="API 연결은 완료했지만 푸시 기기 등록에 실패했어요. 알림 설정을 확인해 주세요."}}}
- private fun notifyPreview(title:String,body:String,callId:String){val nm=app.getSystemService(NotificationManager::class.java);nm.createNotificationChannel(NotificationChannel("alerts","안전 확인 요청",NotificationManager.IMPORTANCE_HIGH).apply{enableVibration(true)});val open=PendingIntent.getActivity(app,callId.hashCode(),Intent(app,MainActivity::class.java).putExtra("callId",callId),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE);runCatching{nm.notify(callId.hashCode(),NotificationCompat.Builder(app,"alerts").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("[체험] $title").setContentText(body).setContentIntent(open).setAutoCancel(true).build())}}
+ private fun notifyPreview(title:String,body:String,callId:String,openCall:Boolean=true){val nm=app.getSystemService(NotificationManager::class.java);nm.createNotificationChannel(NotificationChannel("alerts","안전 확인 요청",NotificationManager.IMPORTANCE_HIGH).apply{enableVibration(true)});val target=Intent(app,MainActivity::class.java).putExtra("alert",true);if(openCall)target.putExtra("callId",callId);val open=PendingIntent.getActivity(app,callId.hashCode(),target,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE);runCatching{nm.notify(callId.hashCode(),NotificationCompat.Builder(app,"alerts").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("[체험] $title").setContentText(body).setContentIntent(open).setFullScreenIntent(open,true).setCategory(NotificationCompat.CATEGORY_ALARM).setAutoCancel(true).build())}}
  override fun onCleared(){polling?.cancel();monitoringPrefs.unregisterOnSharedPreferenceChangeListener(preferencesListener);super.onCleared()}
 }
 @Suppress("UNCHECKED_CAST") private fun Map<String,Any?>.obj(key:String)=(this[key] as? Map<String,Any?>)?:emptyMap()
 @Suppress("UNCHECKED_CAST") private fun Map<String,Any?>.rows(key:String)=(this[key] as? List<*>)?.mapNotNull{it as? Map<String,Any?>}?:emptyList()
+/** 사고 보고서 목록 한 줄을 사건 요약으로 바꾼다. 닫힌 사건은 종료 사유·대응자로 반장 확인 종료를 구분한다(서버 PR #41). 값이 없으면 예전처럼 안전 확인 완료로 본다. */
+internal fun reportSummaryCall(row:Map<String,Any?>,uid:String,worker:Boolean):WorkerCall{
+ val closed=row["closedAt"]!=null
+ return WorkerCall(id=row.text("id"),subject=if(worker)uid else "",detailLoaded=false,subjectName=row.text("workerName"),zone=row.text("zone"),stage="peer",status=if(closed)"closed" else "pending",serverStatus=row.text("status"),createdAt=parseTime(row["createdAt"])?:0,
+  acceptedBy=row.nullText("responderId").takeIf{closed},resolution=row.nullText("resolution"))
+}
 private fun Map<String,Any?>.text(key:String)=this[key]?.toString().orEmpty()
 private fun Map<String,Any?>.nullText(key:String)=this[key]?.toString()?.takeIf{it.isNotBlank()}
 private fun Map<String,Any?>.number(key:String)=this[key] as? Number
+/**
+ * 감시 서비스는 ackAlert가 없으면 15초 뒤 찾기 신호를 켠다(사이렌·손전등은 Features.FINDING_BEACON으로 꺼 두고 안내 음성만 낸다). 본인이 답한 신호를 돌려준다.
+ * 체험 모드의 센서 신호는 서버를 거치지 않아 신호 id가 곧 호출 id다. 도움 요청은 앱이 직접 사이렌을 켜므로 서비스가 다시 켜지 않게 한다.
+ * 서버 모드의 도움 요청은 서비스가 괜찮다는 응답으로 보내므로 표시하지 않는다.
+ */
+/**
+ * 감시 서비스가 사람의 종료 없이 사라졌을 때 다시 켤지(U9). 서비스는 정상 종료하면 monitoring을 false로 남기므로,
+ * monitoring이 true로 남았는데 서비스가 없으면 프로세스가 죽은 것이다. 휴대 중이고 근무 기록이 있으며 같은 모드(체험·연결)일 때만 켠다.
+ */
+internal fun shouldRestartMonitoring(deviceState:String?,attendanceId:String?,previewMonitoring:Boolean,preview:Boolean):Boolean=
+ deviceState=="carried"&&!attendanceId.isNullOrBlank()&&previewMonitoring==preview
+/**
+ * 화면에 보일 오류 문장. 서버가 준 한국어 문장은 그대로 쓰고,
+ * "Failed to connect to /10.0.2.2:3000" 같은 기술 문구는 보이지 않는다(U24).
+ */
+internal fun userMessage(e:Throwable,next:String):String{
+ val text=e.localizedMessage?.trim().orEmpty()
+ val korean=text.any{it in '가'..'힣'}
+ return when{
+  korean->text
+  e is ApiException->"서버가 요청을 처리하지 못했어요. $next"
+  e is java.io.IOException->"서버에 연결하지 못했어요. $next"
+  else->next
+ }
+}
+/** 새 동작을 시작할 때 남길 안내. 가입·로그인 화면(onboarding)에서는 앞선 오류를 지운다. 본 화면은 스낵바가 알아서 지운다. */
+internal fun staleFeedback(current:String?,onboarding:String?)=if(onboarding!=null)null else current
+/** 정정 요청 한 건. 원본은 그대로 두고 요청과 검토 결과만 보인다. */
+internal fun correctionText(status:String,note:String,review:String?)="${when(status){"accepted"->"수락";"declined"->"반려";else->"검토 대기"}} · $note"+(review?.let{"\n검토 의견 · $it"}?:"")
+/** 본인 확인(3-1) 시간. 감지 뒤 이 시간이 지나면 동료 호출 단계로 넘어간다. */
+internal const val SELF_CHECK_MS=15_000L
+/** 동료 호출 단계에 본인 폰을 다시 울리는 간격(U10). */
+internal const val PEER_REMIND_MS=30_000L
+/**
+ * 동료 호출 단계에 본인 폰을 짧게 다시 울릴 때인가(U10). 본인이 정신을 차렸을 때 답하게 하려는 것이다.
+ * 동료 호출은 감지 15초 뒤 시작하고(서버 사건의 마감 칸은 다음 호출 시각이라 쓰지 않는다), 그 뒤 30초마다 울린다.
+ * 본인이 답했거나, 동료가 도착했거나, 사건이 끝났으면 울리지 않는다.
+ */
+internal fun peerReminderDue(call:WorkerCall,uid:String,now:Long,lastAt:Long?)=
+ call.isSubject(uid)&&call.stage=="peer"&&call.status!="closed"&&call.workerResponse==null&&call.arrivedAt==null&&call.createdAt>0&&
+ now-(call.createdAt+SELF_CHECK_MS)>=PEER_REMIND_MS&&(lastAt==null||now-lastAt>=PEER_REMIND_MS)
+
+/** 충격 감지 알림이 가리키는 서버 사건이 진행 중 목록에 없다: 끝났다. 아직 서버에 못 보낸 신호(사건 id 없음)는 끝난 것이 아니다. */
+internal fun sensorAlertEnded(localCallId:String?,activeIds:Set<String>)=localCallId!=null&&localCallId !in activeIds
+internal fun answeredSensorAlert(callId:String,response:String,preview:Boolean,localAlert:String?,localCallId:String?):String?=when{
+ localAlert==null->null
+ response=="safe"&&callId==localCallId->localAlert
+ preview&&callId==localAlert&&(response=="safe"||response=="help")->localAlert
+ else->null
+}
 private fun answerLabel(value:Any?)=when(value){"confirmed"->"확인";"needs_attention"->"개선 필요";"unknown"->"모름";else->""}
 private fun categoryCode(label:String)=mapOf("추락" to "fall","넘어짐" to "trip","충돌" to "collision","감전" to "electric")[label]?:"other"
 private fun categoryLabel(code:String)=mapOf("fall" to "추락","trip" to "넘어짐","collision" to "충돌","electric" to "감전")[code]?:"기타"
@@ -439,7 +699,7 @@ private fun eventDetail(type:String,d:Map<String,Any?>):String=when{
  type=="work.check_in_answered"->if(d.text("response")=="okay")"괜찮아요" else "도움이 필요해요"
  type=="work.high_risk_started"->mapOf("scaffold" to "비계","ladder" to "사다리","opening" to "개구부","aerial_lift" to "고소작업대")[d.text("task")]?:"고위험 작업"
  type=="work.high_risk_ended"->"고위험 작업 종료 후 안부 확인"
- type=="incident.signal_detected"->d.number("peakG")?.let{"최대 충격 ${it}G · 사고 확정 아님"}?:"센서 추정 신호 · 사고 확정 아님"
+ type=="incident.signal_detected"->d.number("peakG")?.let{"최대 충격 ${peakText(it.toDouble())} · 사고 확정 아님"}?:"센서 추정 신호 · 사고 확정 아님"
  type=="incident.observation"->mapOf("unconscious" to "의식 없음","immobile" to "움직이기 어려움","conscious" to "의식 있음","appears_safe" to "안전해 보임")[d.text("condition")]?:"직접 본 상태 기록"
  type=="incident.dialer_opened"->"전화 화면 열기 · 실제 통화·신고 접수 증명 아님"
  else->"서버에 저장된 원본 기록"

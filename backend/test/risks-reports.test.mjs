@@ -193,6 +193,17 @@ test(
           ).rows[0].n,
           1,
         );
+        // 신고보다 먼저 올린 사진은 조치 사진으로 받지 않는다.
+        const early = await photo(fixer.id, 'risk_after');
+        await db.query(
+          "UPDATE photos SET created_at=(SELECT created_at FROM risk_reports WHERE id=$2) - interval '1 second' WHERE id=$1",
+          [early, risk.id],
+        );
+        const tooEarly = await call('PUT', item + '/fix', fixer, {
+          afterPhotoId: early,
+        });
+        assert.equal(tooEarly.status, 409);
+        assert.equal((await tooEarly.json()).error.code, 'PHOTO_BEFORE_REPORT');
         const image = await photo(fixer.id, 'risk_after');
         for (let n = 0; n < 2; n++)
           assert.equal(
@@ -445,6 +456,10 @@ test(
         assert.ok(!text.includes('전날'));
         assert.ok(text.includes(original));
         assert.ok(text.includes('근무 시각 확인 요청'));
+        // 파일의 사건 칸은 코드 대신 앱 타임라인과 같은 이름
+        for (const label of ['출근', '동료 확인', '작업 중 상태 응답'])
+          assert.ok(text.includes('"' + label + '"'), label);
+        assert.doesNotMatch(text, /"(attendance|peer|work)\.[a-z_]+"/);
         const response = await call('GET', route + 'pdf', worker);
         assert.equal(response.status, 200);
         assert.match(response.headers.get('content-type'), /application\/pdf/);
@@ -466,7 +481,7 @@ test(
         ]);
         await db.query(
           `INSERT INTO incidents(id,worker_id,site_id,attendance_id,foreman_id,zone,source,status,created_at,closed_at,peak_g,photo_id,location)
-       VALUES($1,$2,$3,$4,$5,'2층','abnormal_movement','closed',now(),now(),3.4,$6,'{"latitude":37.99,"longitude":127.99,"accuracyMeters":20}')`,
+       VALUES($1,$2,$3,$4,$5,'2층','abnormal_movement','closed',now(),now(),3.4567,$6,'{"latitude":37.99,"longitude":127.99,"accuracyMeters":20}')`,
           [id, worker.id, siteId, shift, manager.id, photoId],
         );
         await database.db.transaction((tx) =>
@@ -493,7 +508,18 @@ test(
         const response = await call('GET', route, worker);
         assert.equal(response.status, 200);
         const content = await response.json();
-        assert.equal(content.incident.peakG, 3.4);
+        assert.equal(content.incident.peakG, 3.4567);
+        // 파일은 최대 충격을 소수 한 자리로, 사건을 이름으로. JSON은 그대로
+        const incidentCsv = await (
+          await call('GET', route + '?format=csv', worker)
+        ).text();
+        assert.ok(incidentCsv.includes('"3.5"'));
+        assert.ok(!incidentCsv.includes('3.4567'));
+        assert.ok(incidentCsv.includes('"이상 움직임 감지"'));
+        assert.ok(!incidentCsv.includes('incident.signal_detected'));
+        assert.ok(
+          content.events.some((e) => e.type === 'incident.signal_detected'),
+        );
         assert.equal(content.incident.scenePhotoId, photoId);
         assert.ok(
           content.events.some(
