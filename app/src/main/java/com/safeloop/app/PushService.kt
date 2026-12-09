@@ -62,7 +62,8 @@ class PushService : FirebaseMessagingService() {
  * 할 일이 생기지 않는 소식. 소리·진동 없이 목록에만 둔다. 공사 현장에서는 울릴 때마다 하던 일에서 눈을 돌리게 된다.
  * 동료의 고위험 작업 시작도 그렇다. 그 동료에게 일이 생기면 호출이 따로 크게 울린다.
  */
-internal fun infoOnlyPush(type: String) = type == "incident_closed" || type == "high_risk" || type == "high_risk_end"
+internal fun infoOnlyPush(type: String) = type == "incident_closed" || type == "high_risk" || type == "high_risk_end" ||
+    type == "buddy_changed" || type == "correction_reviewed"
 
 /**
  * 소리 없이 둘 소식. 본인이 괜찮다고 답한 소식은 지금 현장으로 가는 사람만 발걸음을 바꿔야 하므로 그 사람에게만 울린다.
@@ -85,7 +86,30 @@ internal fun pushSlot(type: String, incident: String?, entity: String?, eventId:
     entity != null && type == "safety_review" -> "review:$entity"
     entity != null && (type == "high_risk" || type == "high_risk_end") -> "high-risk:$entity"
     entity != null && type == "work_prompt" -> promptSlot(entity)
+    // 하루에 짝이 여러 번 바뀌어도 내 근무 하나에 한 칸만 둔다(마지막 소식만 의미가 있다).
+    entity != null && type == "buddy_changed" -> "buddy:$entity"
     else -> eventId
+}
+
+/**
+ * 알림 본문. 무엇을 하면 되는지를 쓴다. 이름·위치 같은 개인 정보는 푸시에 싣지 않으므로,
+ * 받는 사람 기준의 말(안전 동료, 나에게 맡긴)로 누구 일인지 알 수 있게 한다.
+ */
+internal fun noticeText(type: String): String = when (type) {
+    "incident_unanswered" -> NO_RESPONDER_TEXT
+    "incident_alert" -> "본인의 안전을 확보한 뒤 앱에서 동료의 상태를 확인해 주세요."
+    "incident_verification_overdue" -> "현장에 간 동료가 아직 상태를 알리지 않았어요. 전화로 확인해 주세요."
+    "incident_observation" -> "현장에 간 동료가 본 상태를 알렸어요. 앱에서 확인해 주세요."
+    "incident_worker_safe" -> "작업자가 괜찮다고 답했어요. 현장에 가는 중이면 앱에서 확인해 주세요."
+    "incident_closed" -> "기록 탭에서 마무리 내용을 볼 수 있어요."
+    "work_prompt" -> "앱을 열어 괜찮아요를 눌러 주세요."
+    "high_risk" -> "안전 동료가 비계·사다리 같은 고위험 작업을 시작했어요. 따로 할 일은 없어요."
+    "high_risk_end" -> "안전 동료가 고위험 작업을 끝냈어요. 따로 할 일은 없어요."
+    "safety_review" -> "작업 전 확인에서 '모름'을 고른 작업자가 있어요. 관리자 화면에서 확인해 주세요."
+    "risk_action" -> "나에게 조치를 맡긴 위험 요소가 있어요. 신고 탭에서 확인해 주세요."
+    "buddy_changed" -> "오늘 탭에서 새 안전 동료를 확인해 주세요."
+    "correction_reviewed" -> "눌러서 결과를 확인해 주세요."
+    else -> "앱에서 확인해 주세요."
 }
 
 internal fun promptSlot(promptId: String) = "prompt:$promptId"
@@ -113,6 +137,8 @@ internal fun showSiteNotice(context: Context, type: String, site: String, incide
         "high_risk_end" -> "동료가 고위험 작업을 마쳤어요"
         "safety_review" -> "안전 점검 확인 요청"
         "risk_action" -> "위험 요소 조치 요청"
+        "buddy_changed" -> "안전 동료가 바뀌었어요"
+        "correction_reviewed" -> "정정 요청 결과가 나왔어요"
         else -> return
     }
     val intent = Intent(context, MainActivity::class.java).putExtra("siteId", site).putExtra("callId", incident)
@@ -122,7 +148,7 @@ internal fun showSiteNotice(context: Context, type: String, site: String, incide
     val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val notification = NotificationCompat.Builder(context, if (urgent) "alerts" else "site-updates")
         .setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(title)
-        .setContentText(when { type == "incident_unanswered" -> NO_RESPONDER_TEXT; urgent -> "본인의 안전을 확보한 뒤 앱에서 동료의 상태를 확인해 주세요."; else -> "앱에서 최신 현장 기록을 확인해 주세요." })
+        .setContentText(noticeText(type))
         .setContentIntent(pending).setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT).setAutoCancel(true)
     if (urgent) {
         val dial = PendingIntent.getActivity(context, incident?.hashCode() ?: 119, Intent(context, MainActivity::class.java)

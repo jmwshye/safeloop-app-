@@ -45,6 +45,11 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  var state by mutableStateOf(storage.load());private set
  var now by mutableStateOf(System.currentTimeMillis());private set
  var busy by mutableStateOf(false);private set
+ // 출근 저장을 누른 시각. 위치를 읽고 저장한 뒤 다시 불러오기까지 첫 화면이 '출근하기'로 남아 저장이 안 된 것처럼 보였다.
+ var checkInStartedAt by mutableStateOf(0L);private set
+ fun beginCheckIn(){checkInStartedAt=System.currentTimeMillis()}
+ fun endCheckIn(){checkInStartedAt=0L}
+ fun savingCheckIn(at:Long)=state.todayShift==null&&at-checkInStartedAt in 0..CHECK_IN_WAIT_MS
  private val incidentActions=mutableStateMapOf<String,Boolean>()
  fun incidentBusy(id:String)=incidentActions.containsKey(id)
  private var visibleCallId:String?=null
@@ -129,8 +134,10 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   state=state.copy(beforeLocation=status)
  }
  fun checkIn(location:Map<String,Any?>?=null)=action {
-  if(state.preview){update(state.attend().copy(prompts=if(Features.BREAK_CHECK_INS)scheduledPrompts(now) else emptyList()));event("출근 기록",state.zone)}
-  else{repository.request("POST","/attendances",mapOf("siteId" to repository.siteId,"location" to location));changed()}
+  try{
+   if(state.preview){update(state.attend().copy(prompts=if(Features.BREAK_CHECK_INS)scheduledPrompts(now) else emptyList()));event("출근 기록",state.zone)}
+   else{repository.request("POST","/attendances",mapOf("siteId" to repository.siteId,"location" to location));changed()}
+  }finally{checkInStartedAt=0L}
   feedback=if(location==null&&!state.preview)"출근을 저장했어요. 위치는 미확인으로 표시됩니다." else "출근을 저장했어요."
  }
  fun checkOut(onSaved:()->Unit={})=action {
@@ -199,7 +206,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   update(state.copy(monitoring=enabled));feedback=if(enabled)"감시 중에는 휴대폰을 몸에 휴대해 주세요." else "움직임 감시를 종료했어요."
  }
  fun highRisk(task:String?)=action {
-  if(state.preview){require(state.currentShift!=null);val prompt=WorkPrompt(UUID.randomUUID().toString(),if(task==null)"high_risk_end" else "high_risk_start",now,"pending");update(state.copy(highRiskTask=task,highRiskStartedAt=task?.let{now},prompts=state.prompts+prompt));event("고위험 작업",task?.let(::highRiskLabel)?:"종료")}
+  // 연결 모드와 같이, 시작·끝 버튼을 누른 사람에게 "안전하신가요?"를 다시 묻지 않는다.
+  if(state.preview){require(state.currentShift!=null);update(state.copy(highRiskTask=task,highRiskStartedAt=task?.let{now}));event("고위험 작업",task?.let(::highRiskLabel)?:"종료")}
   else{repository.request("PUT","/attendances/${shiftId()}/high-risk",mapOf("task" to task));changed()};monitoringPrefs.edit().putString("highRiskTask",task).apply()
  }
  /** 고위험 작업을 시작하고 정해진 시간이 지나면 "끝나셨나요?"를 한 번 띄우고 알림을 보낸다. 1초마다 부른다. */
@@ -419,7 +427,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    if(ongoing!=null)requestedRoute="call:${ongoing.id}" else feedback="진행 중인 호출을 찾지 못했어요. 주변 동료나 반장님께 직접 연락해 주세요."
   }
  }
- fun openNotice(type:String,id:String?){when(type){"risk_action"->if(id!=null){requestedRoute="risk:$id"};"work_prompt"->if(id!=null){refreshNow();requestedRoute="prompt:$id"};"high_risk","high_risk_end"->{refreshNow();requestedRoute="peer"};"safety_review"->feedback="안전점검 검토 요청이에요. 반장은 관리자 화면에서 확인해 주세요."}}
+ fun openNotice(type:String,id:String?){when(type){"risk_action"->if(id!=null){requestedRoute="risk:$id"};"work_prompt"->if(id!=null){refreshNow();requestedRoute="prompt:$id"};"high_risk","high_risk_end"->{refreshNow();requestedRoute="peer"};"buddy_changed"->{refreshNow();requestedRoute="page:today"};"correction_reviewed"->{refreshNow();requestedRoute="page:corrections"};"safety_review"->feedback="안전점검 검토 요청이에요. 반장은 관리자 화면에서 확인해 주세요."}}
 
  fun openCall(id:String){
   openCallId=id
@@ -458,7 +466,9 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  fun loadMoreIncidents()=action{if(state.nextIncidents!=null){incidentPages++;refresh()}}
  private suspend fun pages(path:String,field:String,nextKey:String,cursorKey:String,count:Int):Map<String,Any?>{val values=mutableListOf<Map<String,Any?>>();var cursor:Number?=null;var result:Map<String,Any?> = emptyMap();repeat(count){result=repository.get(path+(cursor?.let{"&$cursorKey=$it"}?:""));values+=result.rows(field);cursor=result.number(nextKey);if(cursor==null)return result+mapOf(field to values)};return result+mapOf(field to values)}
 
- private fun listen(){polling?.cancel();polling=viewModelScope.launch{while(isActive&&!state.preview){try{refresh()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);if(repository.hasSession)state=state.copy(connectionProblem=userMessage(e,"연결되면 다시 불러와요."))};delay(5000)}}}
+ // 연결 문제는 두 번 이어서 실패해야 띄운다. 앱을 막 열었을 때 첫 요청이 한 번 실패해
+ // 인터넷이 되는데도 "인터넷에 연결하지 못했어요"가 몇 초 떴다 사라졌다. 첫 실패는 2초 뒤 다시 해 본다.
+ private fun listen(){polling?.cancel();polling=viewModelScope.launch{var misses=0;while(isActive&&!state.preview){try{refresh();misses=0}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);misses++;if(repository.hasSession&&showConnectionProblem(e,misses))state=state.copy(connectionProblem=userMessage(e,"연결되면 다시 불러와요."))};delay(if(misses==1)2000 else 5000)}}}
  private suspend fun refresh()=refreshMutex.withLock {
   if(state.preview)return@withLock
   val version=generation;val siteId=repository.siteId;val uid=state.uid;val selectedMonth=recordsMonth;val selectedDay=timelineDay
@@ -506,11 +516,11 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   val currentWork=if(today.isNotEmpty())listOf(mapWork(today).copy(site=site.text("name")))else emptyList()
   state=state.copy(name=signedInUser.name.ifBlank{state.name},siteId=siteId,site=site.text("name"),code=site.text("code"),job=site.text("occupation"),zone=site.text("zone"),wage=site.number("expectedWage")?.toInt()?:0,wageKnown=site["expectedWage"]!=null,
    work=(currentWork+work+state.work.filter{!it.day.startsWith(recordsMonth)}).distinctBy{it.id}.sortedByDescending{it.start},checks=listOf("fallHazard","floorAndGuardrail","protectiveEquipment").map{answerLabel(checks[it])},
-   locationStatus=today.text("locationStatus").ifBlank{"unverified"},liveAttendanceId=today.nullText("id"),buddyId=buddy.nullText("userId"),buddyAttendanceId=buddy.nullText("attendanceId"),buddyName=buddy.text("name").ifBlank{"배정 대기"},buddyZone=buddy.nullText("zone")?:"구역 미확인",buddyState=buddy.obj("device").text("state").let{when(it){"carried"->"휴대 중";"not_carried"->"미휴대";else->"연결 미확인"}},buddyCallable=buddy["callable"] as? Boolean?:true,
+   locationStatus=today.text("locationStatus").ifBlank{"unverified"},liveAttendanceId=today.nullText("id"),buddyId=buddy.nullText("userId"),buddyAttendanceId=buddy.nullText("attendanceId"),buddyName=buddy.text("name").ifBlank{"배정 대기"},buddyZone=buddy.nullText("zone")?:"구역 미확인",buddyLeft=buddy.nullText("checkedOutAt")!=null,buddyState=if(buddy.nullText("checkedOutAt")!=null)"퇴근" else buddy.obj("device").text("state").let{when(it){"carried"->"휴대 중";"not_carried"->"미휴대";else->"연결 미확인"}},buddyCallable=buddy["callable"] as? Boolean?:true,
    carried=deviceState=="carried",deviceState=deviceState,peerChecked=peerStatus in listOf("photo_confirmed","statement_only"),peerStatus=peerStatus,peerEvidence=pairs,highRiskTask=today.nullText("highRiskTask"),highRiskStartedAt=parseTime(today["highRiskStartedAt"]),
    prompts=context.rows("prompts").map{WorkPrompt(it.text("id"),it.text("kind"),parseTime(it["dueAt"])?:0,it.text("state"),it.nullText("response"))},
    risks=risks.rows("risks").map(::mapRisk),selectedRisk=if(openRiskId==detailId)detail?.let(::mapRisk) else state.selectedRisk,riskCounts=mapOf("open" to (risks.obj("counts").number("open")?.toInt()?:0),"resolved" to (risks.obj("counts").number("awaiting_recheck")?.toInt()?:0),"verified" to (risks.obj("counts").number("resolved")?.toInt()?:0)),nextRisks=risks.number("nextOffset")?.toInt(),events=timeline.rows("events").map(::mapEvent),nextTimeline=timeline.number("nextBefore")?.toInt(),calls=allCalls,reportCallIds=summaryCalls.map{it.id}.toSet(),nextIncidents=reports.number("nextOffset")?.toInt(),
-   emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),corrections=corrections.map{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))},correctionsByEvent=corrections.groupBy({it.text("eventId")},{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))}),connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
+   emergencyPush=prefs["emergencyPush"] as? Boolean?:true,sitePush=prefs["sitePush"] as? Boolean?:true,foremanPhone=site.nullText("foremanPhone"),siteForeman=site.text("foremanId")==uid,corrections=corrections.map{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))},correctionsByEvent=corrections.groupBy({it.text("eventId")},{correctionText(it.text("status"),it.text("note"),it.nullText("reviewNote"))}),connectionProblem=null,lastSyncedAt=System.currentTimeMillis())
   monitoringPrefs.edit().putString("attendanceId",state.currentShift?.id).putString("highRiskTask",state.highRiskTask).putString("deviceState",state.deviceState).apply()
   // 서버에서 퇴근 처리되어 감시를 끄면 알린다. 앱을 보고 있지 않으면 꺼진 줄 모른다(6편).
   if(state.currentShift==null&&state.monitoring){app.stopService(Intent(app,SafetyService::class.java));state=state.copy(monitoring=false);MonitoringBoot.notifyShiftEnded(app,state.todayShift!=null)}
@@ -539,7 +549,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private fun mapWork(m:Map<String,Any?>)=WorkEntry(m.text("id"),m.text("workDate"),parseTime(m["checkedInAt"])?:0,parseTime(m["checkedOutAt"]),m.number("expectedWage")?.toInt()?:0,wageKnown=m["expectedWage"]!=null,zone=m.text("zone"),siteId=m.text("siteId"),occupation=m.text("occupation"))
  private fun mapRisk(m:Map<String,Any?>)=WorkerRisk(id=m.text("id"),title=m.text("title"),zone=m.text("zone"),note=m.text("note"),category=categoryLabel(m.text("category")),status=when(m.text("status")){"resolved"->"verified";"awaiting_recheck"->"resolved";else->"open"},photo=photoCache[m.nullText("beforePhotoId")],time=parseTime(m["createdAt"])?:0,anonymous=m["anonymous"]==true,beforePhotoId=m.nullText("beforePhotoId"),afterPhotoId=m.nullText("afterPhotoId"),afterPhoto=photoCache[m.nullText("afterPhotoId")],fixerName=m.nullText("fixerName"),verifierName=m.nullText("verifierName"),fixedAt=parseTime(m["fixedAt"]),verifiedAt=parseTime(m["verifiedAt"]),canRecheck=m["canRecheck"]==true,assigneeId=m.nullText("assigneeId"))
  private fun mapEvent(m:Map<String,Any?>)=WorkerEvent(m.text("id"),eventTitle(m.text("type")),eventDetail(m.text("type"),m.obj("details")),parseTime(m["recordedAt"])?:0,m["source"]=="system",m["actorId"]==state.uid||m["subjectId"]==state.uid||(m["type"]=="risk.reported"&&m["actorId"]==null),m.text("siteId"))
- private fun mapCall(m:Map<String,Any?>):WorkerCall{val id=m.text("id");val status=m.text("status");val position=m.obj("location");return WorkerCall(id=id,subject=m.text("workerId"),subjectName=m.obj("worker").text("name").ifBlank{state.name},zone=m.text("zone"),stage=if(status=="awaiting_worker")"self" else "peer",status=when(status){"closed"->"closed";"responding","arrived"->"accepted";else->"pending"},deadline=ServerClock.toLocal(parseTime(m[if(status=="awaiting_worker")"workerDueAt" else "nextCallAt"])?:0),acceptedBy=m.nullText("responderId"),arrivedAt=parseTime(m["arrivedAt"]),photo=photoCache[m.nullText("photoId")],resolution=m.nullText("resolution"),serverStatus=status,observation=m.nullText("observation"),photoId=m.nullText("photoId"),recipients=m.rows("recipients").map{CallRecipient(it.text("userId"),it.text("name"),it.text("role"),it.text("delivery"),parseTime(it["receivedAt"]),parseTime(it["openedAt"]),parseTime(it["acceptedAt"]),parseTime(it["declinedAt"]))},latitude=position.number("latitude")?.toDouble(),longitude=position.number("longitude")?.toDouble(),accuracy=position.number("accuracyMeters")?.toDouble(),workerResponse=m.nullText("workerResponse"),respondedAt=parseTime(m["workerRespondedAt"]),acceptedAt=parseTime(m["acceptedAt"]),dialTimes=m.rows("dialIntents").mapNotNull{parseTime(it["openedAt"])},observationNotice=m.rows("notices").lastOrNull{it.text("type")=="observation"}?.let{when(it.text("status")){"sent"->"발송 ${clockText(parseTime(it["sentAt"]))} · 단말 수신 미확인";else->deliveryLabel(it.text("status"))}},createdAt=parseTime(m["createdAt"])?:0,manual=m.text("source")=="manual_help")}
+ private fun mapCall(m:Map<String,Any?>):WorkerCall{val id=m.text("id");val status=m.text("status");val position=m.obj("location");return WorkerCall(id=id,subject=m.text("workerId"),subjectName=m.obj("worker").text("name").ifBlank{state.name},zone=m.text("zone"),stage=if(status=="awaiting_worker")"self" else "peer",status=when(status){"closed"->"closed";"responding","arrived"->"accepted";else->"pending"},deadline=ServerClock.toLocal(parseTime(m[if(status=="awaiting_worker")"workerDueAt" else "nextCallAt"])?:0),acceptedBy=m.nullText("responderId"),arrivedAt=parseTime(m["arrivedAt"]),photo=photoCache[m.nullText("photoId")],resolution=m.nullText("resolution"),serverStatus=status,observation=m.nullText("observation"),photoId=m.nullText("photoId"),recipients=m.rows("recipients").map{CallRecipient(it.text("userId"),it.text("name"),it.text("role"),it.text("delivery"),parseTime(it["receivedAt"]),parseTime(it["openedAt"]),parseTime(it["acceptedAt"]),parseTime(it["declinedAt"]))},latitude=position.number("latitude")?.toDouble(),longitude=position.number("longitude")?.toDouble(),accuracy=position.number("accuracyMeters")?.toDouble(),workerResponse=m.nullText("workerResponse"),respondedAt=parseTime(m["workerRespondedAt"]),acceptedAt=parseTime(m["acceptedAt"]),dialTimes=m.rows("dialIntents").mapNotNull{parseTime(it["openedAt"])},observationNotice=m.rows("notices").lastOrNull{it.text("type")=="observation"}?.let{when(it.text("status")){"sent"->"보냄 ${clockText(parseTime(it["sentAt"]))}";else->deliveryLabel(it.text("status"))}},createdAt=parseTime(m["createdAt"])?:0,manual=m.text("source")=="manual_help")}
  private fun rememberCall(m:Map<String,Any?>){if(m.isNotEmpty()){incidentRevision++;val call=mapCall(m);state=state.copy(calls=listOf(call)+state.calls.filter{it.id!=call.id})}}
  private fun registerToken(){if(FirebaseApp.getApps(app).isEmpty())return;viewModelScope.launch{runCatching{repository.registerDevice(FirebaseMessaging.getInstance().token.await())}.onFailure{feedback="이 폰으로 알림을 받지 못할 수 있어요. 폰의 알림 설정을 확인해 주세요."}}}
  private fun notifyPreview(title:String,body:String,callId:String,openCall:Boolean=true){val nm=app.getSystemService(NotificationManager::class.java);nm.createNotificationChannel(NotificationChannel("alerts","안전 확인 요청",NotificationManager.IMPORTANCE_HIGH).apply{enableVibration(true)});val target=Intent(app,MainActivity::class.java).putExtra("alert",true);if(openCall)target.putExtra("callId",callId);val open=PendingIntent.getActivity(app,callId.hashCode(),target,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE);
@@ -593,6 +603,9 @@ internal fun correctionText(status:String,note:String,review:String?)="${when(st
 internal const val SELF_CHECK_MS=15_000L
 /** 동료 호출 단계에 본인 폰을 다시 울리는 간격(U10). */
 internal const val PEER_REMIND_MS=30_000L
+internal const val CHECK_IN_WAIT_MS=20_000L
+/** 연결이 끊겨 실패한 것이면 두 번째부터 띄운다. 다른 오류(권한, 현장 없음)는 바로 띄운다. */
+internal fun showConnectionProblem(e:Exception,misses:Int)=e !is java.io.IOException||misses>1
 /**
  * 동료 호출 단계에 본인 폰을 짧게 다시 울릴 때인가(U10). 본인이 정신을 차렸을 때 답하게 하려는 것이다.
  * 동료 호출은 감지 15초 뒤 시작하고(서버 사건의 마감 칸은 다음 호출 시각이라 쓰지 않는다), 그 뒤 30초마다 울린다.
@@ -634,7 +647,7 @@ private fun eventDetail(type:String,d:Map<String,Any?>):String=when{
  type.startsWith("correction.")->d.text("note")
  type=="work.check_in_answered"->if(d.text("response")=="okay")"괜찮아요" else "도움이 필요해요"
  type=="work.high_risk_started"->mapOf("scaffold" to "비계","ladder" to "사다리","opening" to "개구부","aerial_lift" to "고소작업대")[d.text("task")]?:"고위험 작업"
- type=="work.high_risk_ended"->"고위험 작업 종료 후 안부 확인"
+ type=="work.high_risk_ended"->"고위험 작업 종료"
  type=="incident.signal_detected"->d.number("peakG")?.let{"최대 충격 ${peakText(it.toDouble())} · 사고 확정 아님"}?:"센서 추정 신호 · 사고 확정 아님"
  type=="incident.observation"->mapOf("unconscious" to "의식 없음","immobile" to "움직이기 어려움","conscious" to "의식 있음","appears_safe" to "안전해 보임")[d.text("condition")]?:"직접 본 상태 기록"
  type=="incident.dialer_opened"->"전화 화면 열기 · 실제 통화·신고 접수 증명 아님"

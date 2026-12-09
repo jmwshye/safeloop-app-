@@ -153,6 +153,7 @@ class MainActivity:ComponentActivity(){
   if(controller.state.preview&&purpose!=LocationPurpose.RESPONDER){if(purpose==LocationPurpose.CHECK_IN)controller.checkIn();return}
   if(locationRequest!=null){controller.feedback="위치 확인 중이에요.";return}
   locationRequest=LocationRequest(purpose,controller.captureScope)
+  if(purpose==LocationPurpose.CHECK_IN)controller.beginCheckIn()
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED &&
      ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED)
       locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -164,7 +165,7 @@ class MainActivity:ComponentActivity(){
   resolvingLocation=false
   val callback=responderLocation
   responderLocation=null
-  if(purpose==null)return
+  if(purpose==null){controller.endCheckIn();return}
   val fix=location?.let{mapOf("latitude" to it.latitude,"longitude" to it.longitude,"accuracyMeters" to it.accuracy.toDouble(),"capturedAt" to java.time.Instant.ofEpochMilli(ServerClock.toServer(it.time)).toString())}
   when(purpose) {
    LocationPurpose.CHECK_IN -> controller.checkIn(fix)

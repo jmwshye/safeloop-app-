@@ -76,6 +76,10 @@ data class WorkerState(
  val peerEvidence:List<PeerEvidence> = emptyList(),val peerStatus:String="pending",val highRiskTask:String?=null,val highRiskStartedAt:Long?=null,val prompts:List<WorkPrompt> = emptyList(),
  val emergencyPush:Boolean=true,val sitePush:Boolean=true,val connectionProblem:String?=null,val lastSyncedAt:Long?=null,
  val foremanPhone:String?=null,val corrections:List<String> = emptyList(),
+ /** 이 현장의 반장이다. 반장은 정해진 짝 없이 짝 없는 작업자들을 맡는다. */
+ val siteForeman:Boolean=false,
+ /** 짝이 오늘 근무를 이미 퇴근했다. 반장이 먼저 퇴근하면 짝이 바뀌지 않아 "반장님과 서로 찍기"가 남았다. */
+ val buddyLeft:Boolean=false,
  /** 기록 줄마다 보낸 정정 요청. 다시 열면 보낸 요청을 보인다(U27). */
  val correctionsByEvent:Map<String,List<String>> = emptyMap(),val nextTimeline:Int?=null,val nextRisks:Int?=null,val nextIncidents:Int?=null,val beforeLocation:String="unverified",val riskCounts:Map<String,Int> = emptyMap()
 ) {
@@ -95,6 +99,10 @@ data class WorkerState(
   else work.firstOrNull{it.id==liveAttendanceId&&it.siteId==siteId}
  val currentShift get()=todayShift?.takeIf{it.end==null}
  // 체험은 서버 호출이 없어 보지 않는다. 출근 시각은 서버 시각이라 폰 시계를 서버 기준으로 바꿔 잰다.
+ /** 짝 없는 반장. 서로 찍기·안전 동료 안내가 맞지 않는다("배정 대기 님과 서로 찍기"). */
+ fun soloForeman()=siteForeman&&buddyId==null
+ /** 오늘은 서로 찍을 수 없다. 할 일로 세지 않고 "동료 찍기"를 권하지 않는다. */
+ fun peerUnavailable()=soloForeman()||buddyLeft
  fun staleShift(now:Long)=!preview&&currentShift?.let{ServerClock.toServer(now)-it.start>=STALE_SHIFT_MS}==true
  val workZone get()=todayShift?.zone?.ifBlank { "미입력" } ?: zone
  val workOccupation get()=todayShift?.occupation?.ifBlank { "미입력" } ?: job

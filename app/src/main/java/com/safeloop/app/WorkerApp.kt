@@ -59,6 +59,10 @@ import androidx.compose.ui.window.DialogProperties
   "simulate-self"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_SELF)}
   "simulate-peer"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_PEER)}
   "simulate-checkin"->{navigate(WorkerPage.TODAY);controller.simulatePrompt()}
+  // 안전 동료가 바뀌었다는 알림은 오늘 탭을 연다. 정정 결과 알림은 기록 탭의 정정 요청 목록을 바로 연다.
+  // 기록 탭만 열면 근로 기록 달력이 떠서, 결과를 찾으려면 안전 타임라인 맨 아래까지 내려가야 했다.
+  "page:today"->{sheet=null;navigate(WorkerPage.TODAY)}
+  "page:corrections"->{navigate(WorkerPage.RECORDS);sheet="corrections"}
   else->{if(route.startsWith("call:"))controller.openCall(route.removePrefix("call:"));if(route=="peer")controller.loadPeerPhotos();sheet=route}
  }}
  LaunchedEffect(controller.requestedRoute){controller.requestedRoute?.let{open(it);controller.requestedRoute=null}}
@@ -81,7 +85,7 @@ import androidx.compose.ui.window.DialogProperties
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
    }
   },bottomBar={Column {
-   if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now)
+   if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now,controller.savingCheckIn(controller.now))
    Column(Modifier.onSizeChanged{dockHeight=it.height}){
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)

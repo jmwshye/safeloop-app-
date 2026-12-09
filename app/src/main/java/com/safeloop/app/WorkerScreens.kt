@@ -45,10 +45,11 @@ data class WorkerActions(
  if(!pinned)TodayAction(s,skippedTasks,onSheet,onPage,now())
 }
 
-private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.checkCount==3&&s.peerChecked)&&!skipped&&!s.monitoring
+private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.checkCount==3&&(s.peerChecked||s.peerUnavailable()))&&!skipped&&!s.monitoring
 
 // 오늘 탭의 주 버튼 하나. 글자를 크게 써도 스크롤 없이 보이도록 하단 탭 위에 고정한다.
-@Composable fun TodayAction(s:WorkerState,skipped:Boolean,onSheet:(String)->Unit,onPage:(WorkerPage)->Unit,now:Long=System.currentTimeMillis()){
+@Composable fun TodayAction(s:WorkerState,skipped:Boolean,onSheet:(String)->Unit,onPage:(WorkerPage)->Unit,now:Long=System.currentTimeMillis(),savingCheckIn:Boolean=false){
+ if(s.todayShift==null&&savingCheckIn){Box(Modifier.fillMaxWidth().background(CanvasColor).padding(horizontal=20.dp,vertical=8.dp)){SLButton("출근 저장 중",{},enabled=false)};return}
  val action: Pair<String,()->Unit> = when{
   s.todayShift==null->"출근하기" to {onSheet("attendance")}
   s.currentShift==null->"오늘의 기록 보기" to {onPage(WorkerPage.RECORDS)}
@@ -75,15 +76,17 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
 
 // 1-2 오늘 · 출근 완료
 @Composable private fun TodayTasks(s:WorkerState,onOpen:(String)->()->Unit,onSkip:()->Unit){
- val checksDone=s.checkCount==3;val left=(if(checksDone)0 else 1)+(if(s.peerChecked)0 else 1)
+ val checksDone=s.checkCount==3;val left=(if(checksDone)0 else 1)+(if(s.peerChecked||s.peerUnavailable())0 else 1)
  PageHeading("${clockText(s.todayShift?.start)} 출근했어요","오늘 할 일이\n${left}가지 있어요")
  SLCard(color=BrandSoft){
-  TaskRow("1. 작업 전 3가지 확인","${s.checkCount} / 3 확인",checksDone,onOpen("checklist"))
-  HorizontalDivider(color=Color(0xFFBCD3F7))
-  TaskRow("2. 동료와 서로 찍기","${s.buddyName} 님과 · 1분이면 끝나요",s.peerChecked,onOpen("peer"))
+  TaskRow("1. 작업 전 3가지 확인",listOfNotNull("${s.checkCount} / 3 확인",s.checkIssueText()).joinToString(" · "),checksDone,onOpen("checklist"))
+  if(!s.soloForeman()){
+   HorizontalDivider(color=Color(0xFFBCD3F7))
+   TaskRow("2. 동료와 서로 찍기",peerTaskDetail(s),s.peerChecked,if(s.buddyLeft){{}}else onOpen("peer"))
+  }
  }
- if(s.checks.any{it=="개선 필요"||it=="모름"})SmallNote("반장님 확인이 필요한 항목이 있어요.",amber=true)
- BuddySummary(s)
+ if(s.checks.any{it=="개선 필요"||it=="모름"})SmallNote(if(s.siteForeman)"'개선 필요'·'모름' 항목을 직접 살펴 주세요." else "반장님 확인이 필요한 항목이 있어요.",amber=true)
+ if(!s.soloForeman())BuddySummary(s)
  Text("건너뛰어도 근무 기록은 그대로 남아요.",fontSize=14.sp,lineHeight=22.sp,color=Muted)
  GhostButton("건너뛰고 작업 시작",onSkip)
 }
@@ -95,6 +98,16 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
  Text("오늘의 안전 동료",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
  Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.buddyName,46);Column(Modifier.weight(1f)){Text(s.buddyName,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text(s.buddyZone,fontSize=14.sp,color=Muted)};SLPill(if(s.waitingForBuddyPhoto())"동료 촬영 대기" else peerLabel(s.peerStatus),amber=!s.peerChecked)}
 }}
+/** 작업 전 확인에서 '개선 필요'·'모름'을 고른 수. 3가지를 다 골랐다고 모두 괜찮은 것은 아니다. 없으면 null. */
+internal fun WorkerState.checkIssueText():String?=listOf("개선 필요","모름").mapNotNull{label->checks.count{it==label}.takeIf{it>0}?.let{"$label $it"}}.joinToString(" · ").ifBlank{null}
+/** 서로 찍기 안내. 짝이 아직 없거나 출근 전이면 지금 찍을 수 없다고 쓴다. 출근 전인 반장님과 찍으라고 하거나 '배정 대기 님과'로 보였다. */
+internal fun peerTaskDetail(s:WorkerState)=when{s.buddyId==null->"안전 동료가 정해지면 서로 찍어요";s.buddyLeft->"${s.buddyName} 님이 퇴근해 오늘은 서로 찍을 수 없어요";s.buddyAttendanceId==null->"${s.buddyName} 님이 출근하면 서로 찍어요";else->"${s.buddyName} 님과 · 1분이면 끝나요"}
+/** 출근과 퇴근이 다른 날이면 날짜를 둘 다 쓴다. 끝 날짜가 없으면 사흘 근무가 6시간처럼 읽혔다. */
+internal fun shiftSpanText(start:Long,end:Long)=if(dayText(start)==dayText(end))"${clockText(start)} ~ ${clockText(end)}" else "${dayClockText(start)} ~ ${dayClockText(end)}"
+internal fun multiDayShift(start:Long,end:Long)=dayText(start)!=dayText(end)
+/** 며칠에 걸친 근무에도 일당은 한 번만 붙는다. 하루치라고 써서 78시간 일한 값으로 읽히지 않게 한다. */
+internal fun wageLabel(multiDay:Boolean)=if(multiDay)"예상 일당 · 하루치" else "예상 일당"
+private fun dayText(at:Long)=dayClockText(at).substringBeforeLast(' ')
 /** 내가 동료를 찍어 저장했고 동료가 나를 찍기를 기다린다. "촬영 전"으로 두면 내 사진이 사라진 것처럼 보인다(U26). */
 internal fun WorkerState.waitingForBuddyPhoto()=peerStatus=="pending"&&peerEvidence.any{it.checkerId==uid}
 // 서버(PR #41 buddy.callable)가 지금 사건이 나도 이 동료를 부르지 않는다고 하면(출근 전·퇴근·출근 24시간 지남)
@@ -102,7 +115,7 @@ internal fun WorkerState.waitingForBuddyPhoto()=peerStatus=="pending"&&peerEvide
 internal fun buddySummary(s:WorkerState)="${s.buddyName} · ${when{!s.buddyCallable->"호출 안 됨";s.peerChecked->peerLabel(s.peerStatus);else->s.buddyState}}"
 internal fun peerLabel(status:String)=when(status){"photo_confirmed"->"사진 교차 확인";"statement_only"->"사진 없는 확인";"mismatch"->"불일치";else->"촬영 전"}
 // 1초마다 바뀌는 근무 시간은 이 칸에서만 읽어, 오늘 탭 전체가 매초 다시 그려지지 않게 한다.
-@Composable private fun WorkSummary(s:WorkerState,next:WorkPrompt?,now:()->Long){FlatCard(listOfNotNull("근무 시간" to durationText(s.currentShift!!.start,now()),"안전 동료" to buddySummary(s),next?.let{"다음 확인" to clockText(it.dueAt)}))}
+@Composable private fun WorkSummary(s:WorkerState,next:WorkPrompt?,now:()->Long){FlatCard(listOfNotNull("근무 시간" to durationText(s.currentShift!!.start,now()),if(s.soloForeman())null else "안전 동료" to buddySummary(s),next?.let{"다음 확인" to clockText(it.dueAt)}))}
 internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/60000).coerceAtLeast(0);return "${minutes/60}시간 ${minutes%60}분"}
 
 // 2-1 오늘 · 작업 중. 고위험·미휴대 상태는 맨 위 카드가 바뀐다.
@@ -119,7 +132,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
  }
  val next=s.prompts.firstOrNull{it.state=="scheduled"}
  WorkSummary(s,next,now)
- if(s.checkCount<3||!s.peerChecked)SLCard(Modifier.clickable{onSheet(if(s.checkCount<3)"checklist" else "peer")}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text("남은 작업 전 확인",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("3가지 확인 ${s.checkCount}/3 · ${if(s.waitingForBuddyPhoto())"동료 촬영 대기" else "동료 "+peerLabel(s.peerStatus)}",fontSize=14.sp,color=Muted)};SLIcon("chevron",Modifier.size(20.dp),Muted)}}
+ if(s.checkCount<3||(!s.peerChecked&&!s.peerUnavailable()))SLCard(Modifier.clickable{onSheet(if(s.checkCount<3)"checklist" else "peer")}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text("남은 작업 전 확인",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text(listOfNotNull("3가지 확인 ${s.checkCount}/3",s.checkIssueText(),when{s.peerUnavailable()->null;s.waitingForBuddyPhoto()->"동료 촬영 대기";else->"동료 "+peerLabel(s.peerStatus)}).joinToString(" · "),fontSize=14.sp,color=Muted)};SLIcon("chevron",Modifier.size(20.dp),Muted)}}
  // 2-4 지금 하는 작업을 말로 남긴다. 녹음은 이 폰에만 저장한다.
  if(Features.TASK_VOICE)SLCard{Text("지금 하는 작업 말하기",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("말로 남기면 내 기록이 되고, 고위험 작업이면 감시가 더 민감해져요. 녹음은 이 폰에만 저장돼요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("말로 작업 남기기",{onSheet("task-voice")},secondary=true,icon="mic")}
  if(s.highRiskTask==null)SLCard{Text("비계·사다리·개구부 작업이에요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고위험 작업으로 켜면 감시가 더 민감해져요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("고위험 작업 시작",{onSheet("high-risk")},secondary=true)}
@@ -143,11 +156,13 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
 // 퇴근 후
 @Composable private fun TodayAfterWork(s:WorkerState,onSheet:(String)->Unit){
  val shift=s.todayShift!!
- PageHeading(dateLabel(),"오늘도\n수고했어요")
+ val end=shift.end?:shift.start
+ val multiDay=multiDayShift(shift.start,end)
+ PageHeading(dateLabel(),if(multiDay)"퇴근을\n기록했어요" else "오늘도\n수고했어요")
  SLCard(color=BrandSoft){
-  Text("${clockText(shift.start)} ~ ${clockText(shift.end)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
-  Text(durationText(shift.start,shift.end?:shift.start),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
-  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("예상 일당",fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
+  Text(shiftSpanText(shift.start,end),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
+  Text(durationText(shift.start,end),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(wageLabel(multiDay),fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
   Text("실제 지급액과 다를 수 있어요.",fontSize=14.sp,color=Muted)
  }
  if(Features.SAFETY_TEMPERATURE)remember(s.work,s.events){safetyTemperature(s.work,s.events)}.todayGain.takeIf{it>0}?.let{SLPill("오늘 안전 온도 +%.1f°C".format(java.util.Locale.ROOT,it),brand=true)}

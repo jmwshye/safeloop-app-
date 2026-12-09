@@ -106,7 +106,8 @@ private val WarnInk=Color(0xFF5E3A00)
   Text("어떤 작업이에요?",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   listOf("scaffold","ladder","opening","aerial_lift").forEach{value->RadioRow(highRiskLabel(value),task==value){task=value}}
   SLCard(color=BrandSoft){Text("이 작업을 하는 동안",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 움직임 감시가 더 민감해져요\n· 안전 동료에게 상태가 공유돼요\n· 끝내기 전까지만 켜져 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
-  NoteText("작업 중에는 폰을 보지 않아도 돼요. 확인 요청은 작업 전후에만 와요.")
+  // 시작·끝 때 "안전하신가요?"를 묻지 않으므로(12월 9일) "확인 요청은 작업 전후에만 와요"는 지웠다.
+  NoteText("작업 중에는 폰을 보지 않아도 돼요.")
   SLButton("고위험 작업 시작",{onSave(task)},enabled=!busy&&task.isNotEmpty())
  }else{
   ScreenHead("고위험 작업을\n끝낼까요?")
@@ -161,7 +162,8 @@ private val WarnInk=Color(0xFF5E3A00)
  when(c.stageFor(s.uid)){
   CallStage.CLOSED->CallClosed(c,s)
   CallStage.CALLING->CallingPeers(c,s,now,busy,onDial,actions.phone,onFailed,{actions.record(c.id)},onRespond)
-  CallStage.OTHER_RESPONDER->{ScreenHead("다른 동료가\n확인 중이에요","본인의 안전을 먼저 확보해 주세요.");FlatCard(listOf("작업자" to c.subjectName,"위치" to c.zone))}
+  // 반장님처럼 함께 불렸다가 다른 사람이 간 경우에도, 간 사람이 알린 상태를 여기서 본다.
+  CallStage.OTHER_RESPONDER->{ScreenHead("다른 동료가\n확인 중이에요","본인의 안전을 먼저 확보해 주세요.");FlatCard(listOfNotNull("작업자" to c.subjectName,"위치" to c.zone,c.observation?.let{"간 사람이 본 상태" to observationLabel(it)}))}
   // 3-4 버튼은 시트 아래에 고정한다(IncomingCallActions).
   CallStage.INCOMING->IncomingCall(c,s,now,actions)
   CallStage.GOING->GoingToCall(c,s,busy,actions,onRespond)
@@ -249,17 +251,20 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  NoteText("119 전화 화면을 연 기록이에요. 실제로 통화가 연결됐는지는 앱이 알 수 없어요.")
  SLButton(if(photo==null)"사진 없이 마무리" else "마무리",{onRespond("finish:$reason",photo)},enabled=!busy,icon="check")
 }
+internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없음","immobile" to "움직이기 어려움","conscious" to "의식 있음","appears_safe" to "안전해 보임")[value]?:value
 @Composable private fun CallClosed(c:WorkerCall,s:WorkerState){
  if(!c.detailLoaded){SmallNote("종료된 요청의 세부 내용을 불러오고 있어요.");return}
  val byForeman=c.closedWithoutResponder
+ // 반장님 폰에서는 반장님이 직접 닫은 것이다. 남 일처럼 "반장님이"라고 쓰지 않는다.
+ val iClosed=byForeman&&c.recipients.any{it.role=="foreman"&&it.id==s.uid}
  SLPill(if(byForeman)"반장 확인" else "안전 확인 완료",fact=true)
- ScreenHead(if(byForeman)"반장님이 확인하고\n닫았어요" else "${c.subjectName} 님\n대응을 마쳤어요")
+ ScreenHead(if(iClosed)"직접 확인하고\n닫았어요" else if(byForeman)"반장님이 확인하고\n닫았어요" else "${c.subjectName} 님\n대응을 마쳤어요")
  FlatCard(buildList{
   add("위치" to c.zone);add("발생 시각" to clockText(c.createdAt.takeIf{it>0}))
   if(byForeman)add("현장 대응" to "간 사람 없음")
   c.arrivedAt?.let{add("도착 시각" to clockText(it))}
   add("마무리" to when(c.resolution){"worker_confirmed_okay"->"본인이 괜찮다고 응답";"no_help_needed"->"도움 불필요 확인";"handoff_confirmed"->"구조대·반장에게 인계";"onsite_action_completed"->"현장 조치 완료";else->"종료"})
-  c.observation?.let{add("직접 확인한 상태" to (mapOf("unconscious" to "의식 없음","immobile" to "움직이기 어려움","conscious" to "의식 있음","appears_safe" to "안전해 보임")[it]?:it))}
+  c.observation?.let{add("직접 확인한 상태" to observationLabel(it))}
  })
  c.recipients.forEach{DetailRow(it.name,recipientStatus(it))}
  if(c.isSubject(s.uid))SituationVideo(c.id)
@@ -301,16 +306,18 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 // 5-1 퇴근
 @Composable fun CheckoutSheet(s:WorkerState,now:Long,busy:Boolean,onCheckout:()->Unit){
  val shift=s.currentShift
- ScreenHead("오늘도\n수고했어요")
+ val multiDay=shift!=null&&multiDayShift(shift.start,now)
+ ScreenHead(if(multiDay)"퇴근을\n기록해요" else "오늘도\n수고했어요")
  if(shift!=null)SLCard(color=BrandSoft){
-  Text("${if(s.staleShift(now))dayClockText(shift.start) else clockText(shift.start)} ~ ${clockText(now)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
+  Text(shiftSpanText(shift.start,now),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
-  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("예상 일당",fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(wageLabel(multiDay),fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
   Text("실제 지급액과 다를 수 있어요.",fontSize=14.sp,color=Muted)
  }
+ if(multiDay)SmallNote("출근한 지 하루가 넘었어요. 실제로 일한 시간과 다르면 퇴근한 뒤 기록 탭에서 정정을 요청해 주세요.",amber=true)
  SLCard{
   Text("오늘 한 일",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
-  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(s.checkCount==3)SLPill("3가지 확인",fact=true) else SLPill("3가지 확인 ${s.checkCount}/3",neutral=true);if(s.peerChecked)SLPill("서로 찍기",fact=true) else SLPill("서로 찍기 안 함",neutral=true)}
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(s.checkCount==3&&s.checkIssueText()!=null)SLPill("3가지 확인 · ${s.checkIssueText()}",amber=true) else if(s.checkCount==3)SLPill("3가지 확인",fact=true) else SLPill("3가지 확인 ${s.checkCount}/3",neutral=true);if(s.peerChecked)SLPill("서로 찍기",fact=true) else if(!s.soloForeman())SLPill("서로 찍기 안 함",neutral=true)}
  }
  NoteText("퇴근하면 움직임 감시도 꺼져요.")
  SLButton("퇴근하기",onCheckout,enabled=!busy)

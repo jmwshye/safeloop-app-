@@ -14,7 +14,7 @@ class WorkerStorage(context:Context) {
   val text=prefs.getString("state",null)?:return WorkerState.preview()
   val j=JSONObject(text)
   WorkerState(name=j.getString("name"),job=j.optString("job","설비 작업자"),wageKnown=j.optBoolean("wageKnown",true),deviceState=j.optString("deviceState",if(j.optBoolean("carried",true))"carried" else "not_carried"),peerStatus=j.optString("peerStatus","pending"),highRiskTask=j.stringOrNull("highRiskTask"),highRiskStartedAt=j.longOrNull("highRiskStartedAt"),
-   emergencyPush=j.optBoolean("emergencyPush",true),sitePush=j.optBoolean("sitePush",true),
+   emergencyPush=j.optBoolean("emergencyPush",true),siteForeman=j.optBoolean("siteForeman"),buddyLeft=j.optBoolean("buddyLeft"),sitePush=j.optBoolean("sitePush",true),
    peerEvidence=j.optJSONArray("peerEvidence")?.objects().orEmpty().map{PeerEvidence(it.getString("checker"),it.getString("subject"),it.getString("outcome"),it.getLong("time"),it.stringOrNull("photo"),it.stringOrNull("photo"))},
    prompts=j.optJSONArray("prompts")?.objects().orEmpty().map{WorkPrompt(it.getString("id"),it.getString("kind"),it.getLong("due"),it.getString("state"),it.stringOrNull("response"))},zone=j.getString("zone"),wage=j.getInt("wage"),carried=j.optBoolean("carried",true),monitoring=j.optBoolean("monitoring"),peerChecked=j.optBoolean("peerChecked"),
    checks=j.getJSONArray("checks").strings(),
@@ -25,7 +25,7 @@ class WorkerStorage(context:Context) {
  }.getOrElse{WorkerState.preview()}
  fun save(s:WorkerState){if(s.preview)writer.execute{write(s)}}
  private fun write(s:WorkerState){
-  val j=JSONObject().put("name",s.name).put("job",s.job).put("wageKnown",s.wageKnown).put("peerStatus",s.peerStatus).put("highRiskTask",s.highRiskTask).put("zone",s.zone).put("wage",s.wage).put("carried",s.carried).put("deviceState",s.deviceState).put("monitoring",s.monitoring).put("peerChecked",s.peerChecked).put("checks",JSONArray(s.checks))
+  val j=JSONObject().put("name",s.name).put("job",s.job).put("wageKnown",s.wageKnown).put("peerStatus",s.peerStatus).put("siteForeman",s.siteForeman).put("buddyLeft",s.buddyLeft).put("highRiskTask",s.highRiskTask).put("zone",s.zone).put("wage",s.wage).put("carried",s.carried).put("deviceState",s.deviceState).put("monitoring",s.monitoring).put("peerChecked",s.peerChecked).put("checks",JSONArray(s.checks))
   j.put("highRiskStartedAt",s.highRiskStartedAt).put("emergencyPush",s.emergencyPush).put("sitePush",s.sitePush)
   j.put("peerEvidence",JSONArray(s.peerEvidence.map{JSONObject().put("checker",it.checkerId).put("subject",it.subjectAttendanceId).put("outcome",it.outcome).put("time",it.checkedAt).put("photo",it.photo)}))
   j.put("prompts",JSONArray(s.prompts.map{JSONObject().put("id",it.id).put("kind",it.kind).put("due",it.dueAt).put("state",it.state).put("response",it.response)}))
