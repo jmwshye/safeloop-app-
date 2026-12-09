@@ -120,35 +120,39 @@ import java.io.File
     if (role != null) {
         Text("지금 위치(정답): ${label.text}${label.heightM?.let { " · 1층 바닥에서 %.1fm".format(java.util.Locale.ROOT, it) }.orEmpty()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(false, { saveLabel(label.copy(floor = ((label.floor ?: 1) - 1).let { if (it == 0) -1 else it })) }, { Text("한 층 아래", fontSize = 13.sp) })
-            FilterChip(false, { saveLabel(label.copy(floor = ((label.floor ?: 1) + 1).let { if (it == 0) 1 else it })) }, { Text("한 층 위", fontSize = 13.sp) })
-            FilterChip(label.floor == null, { saveLabel(label.copy(floor = if (label.floor == null) 1 else null)) }, { Text("이동 중", fontSize = 13.sp) })
+            FilterChip(false, { saveLabel(label.down()) }, { Text("한 층 아래", fontSize = 13.sp) })
+            FilterChip(false, { saveLabel(label.up()) }, { Text("한 층 위", fontSize = 13.sp) })
+            FilterChip(label.moving, { saveLabel(label.toggleMoving()) }, { Text("이동 중", fontSize = 13.sp) })
         }
         SLField("층 높이(m, 이 건물에서 잰 값)", floorHeight, { v ->
             floorHeight = v
             saveLabel(label.copy(floorHeightM = v.toDoubleOrNull()?.takeIf { it in 2.0..10.0 }))
         }, placeholder = "예: 3.6", keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
-        Text("층을 옮길 때는 \"이동 중\"을 누르고, 도착해서 층을 고르세요. 계단에서 잰 줄은 분석에서 뺍니다.", fontSize = 13.sp, lineHeight = 20.sp, color = Muted)
+        Text("층을 옮길 때는 \"이동 중\"을 누르고, 도착하면 \"한 층 위·아래\"로 층을 맞추세요. 같은 층으로 돌아왔으면 \"이동 중\"을 다시 누르세요. 계단에서 잰 줄은 분석에서 뺍니다.", fontSize = 13.sp, lineHeight = 20.sp, color = Muted)
     }
     Text("기록 ${rows.size}줄", fontSize = 14.sp, color = Muted)
     SLButton(if (exporting) "기상청 기압을 받는 중…" else "기압 시험 CSV 내보내기", {
         exporting = true
         scope.launch {
             runCatching {
+                var kmaMissing = false
                 val file = withContext(Dispatchers.IO) {
                     val all = PressureLog.rows(context)
                     val repo = Repository(context)
                     var station: PressureLog.Station? = null
                     val readings = mutableListOf<PressureLog.Kma>()
-                    // 기상청 값을 받지 못해도 폰 기록은 내보낸다(기상청 칸만 빈다).
-                    runCatching {
-                        PressureLog.chunks(all.minOf { it.at } - 5 * 60_000, all.maxOf { it.at } + 5 * 60_000).forEach { (from, to) ->
+                    // 기상청 값을 받지 못해도 폰 기록은 내보낸다(기상청 칸만 빈다). 구간마다 따로 받아 한 구간 실패가 전체를 비우지 않게 한다.
+                    PressureLog.chunks(all.minOf { it.at } - 5 * 60_000, all.maxOf { it.at } + 5 * 60_000).forEach { (from, to) ->
+                        runCatching {
                             val (s, r) = PressureLog.parseSeries(repo.get("/sites/${repo.siteId}/weather/pressure?from=${java.time.Instant.ofEpochMilli(from)}&to=${java.time.Instant.ofEpochMilli(to)}"))
                             station = station ?: s; readings += r
-                        }
+                        }.onFailure { kmaMissing = true; android.util.Log.w("PressureLog", "기상청 기압 조회 실패: ${it.javaClass.simpleName} ${it.message}") }
                     }
+                    if (station == null) kmaMissing = true
                     File(File(context.cacheDir, "exports").apply { mkdirs() }, "safeloop-pressure.csv").apply { writeText(PressureLog.merge(all, station, readings)) }
                 }
+                // 기상청 칸이 빈 파일은 B 방식을 계산할 수 없다. 모르고 넘기지 않게 알린다.
+                if (kmaMissing) onMessage("기상청 기압을 다 받지 못해 일부 칸이 비어 있어요. 서버 연결을 확인하고 다시 내보내세요.")
                 val uri = FileProvider.getUriForFile(context, "com.safeloop.app.files", file)
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "기압 시험 기록 내보내기"))
             }.onFailure { onMessage("기압 기록을 내보내지 못했어요.") }

@@ -25,14 +25,19 @@ object PressureLog {
 
     enum class Role(val label: String) { TEST("시험 폰"), REFERENCE("기준 폰(한곳에 둠)") }
 
-    data class Label(val floor: Int?, val floorHeightM: Double?) {
+    /** 지금 위치(정답). 이동 중에도 떠난 층을 기억해, 도착해서 "한 층 위"를 누르면 그 층에서 센다. 0층은 없다(1 아래는 지하 1층 = -1). */
+    data class Label(val floor: Int, val floorHeightM: Double?, val moving: Boolean = false) {
         /** 정답 높이(m). 출근한 1층 바닥 기준. 층 높이를 넣지 않았거나 이동 중이면 null */
         val heightM: Double? get() {
-            val f = floor ?: return null
+            if (moving) return null
             val h = floorHeightM?.takeIf { it > 0 } ?: return null
-            return (if (f >= 1) f - 1 else f) * h
+            return (if (floor >= 1) floor - 1 else floor) * h
         }
-        val text: String get() = floor?.let { if (it < 0) "지하 ${-it}층" else "${it}층" } ?: "이동 중"
+        private val floorText get() = if (floor < 0) "지하 ${-floor}층" else "${floor}층"
+        val text: String get() = if (moving) "이동 중(${floorText}에서 출발)" else floorText
+        fun up() = copy(floor = (floor + 1).let { if (it == 0) 1 else it }, moving = false)
+        fun down() = copy(floor = (floor - 1).let { if (it == 0) -1 else it }, moving = false)
+        fun toggleMoving() = copy(moving = !moving)
     }
 
     data class Row(val at: Long, val role: Role, val event: String, val device: String, val hpa: Double, val samples: Int,
@@ -50,12 +55,13 @@ object PressureLog {
 
     fun label(context: Context): Label {
         val p = prefs(context)
-        // 처음에는 1층(출근한 곳). 이동 중은 0으로 둔다(0층은 없다).
-        return Label(p.getInt("pressureFloor", 1).takeIf { it != 0 },
-            p.getFloat("pressureFloorHeightM", 0f).toDouble().takeIf { it > 0 })
+        // 처음에는 1층(출근한 곳). 예전 빌드는 이동 중을 0으로 남겼다.
+        val floor = p.getInt("pressureFloor", 1)
+        return Label(if (floor == 0) 1 else floor, p.getFloat("pressureFloorHeightM", 0f).toDouble().takeIf { it > 0 },
+            moving = floor == 0 || p.getBoolean("pressureMoving", false))
     }
     fun setLabel(context: Context, label: Label) {
-        prefs(context).edit().putInt("pressureFloor", label.floor ?: 0)
+        prefs(context).edit().putInt("pressureFloor", label.floor).putBoolean("pressureMoving", label.moving)
             .putFloat("pressureFloorHeightM", label.floorHeightM?.toFloat() ?: 0f).apply()
     }
 
@@ -81,15 +87,22 @@ object PressureLog {
     private fun num(v: Double) = String.format(Locale.ROOT, "%.3f", v)
 
     fun encode(r: Row): String = listOf(r.at, r.role.name, r.event, r.device.replace(',', ' '), num(r.hpa), r.samples, num(r.spreadHpa),
-        r.label.floor?.toString() ?: MOVING, r.label.floorHeightM?.let(::num).orEmpty()).joinToString(",")
+        if (r.label.moving) "$MOVING:${r.label.floor}" else r.label.floor.toString(), r.label.floorHeightM?.let(::num).orEmpty()).joinToString(",")
 
     fun decode(line: String): Row? {
         val p = line.split(',')
         if (p.size < 9) return null
         return runCatching {
             Row(p[0].toLong(), Role.valueOf(p[1]), p[2], p[3], p[4].toDouble(), p[5].toInt(), p[6].toDouble(),
-                Label(p[7].takeIf { it != MOVING }?.toInt(), p[8].toDoubleOrNull()))
+                label(p[7], p[8].toDoubleOrNull()))
         }.getOrNull()
+    }
+
+    /** 기록 칸: "3", "moving:3"(3층에서 출발), 예전 기록의 "moving" */
+    private fun label(text: String, floorHeightM: Double?) = when {
+        text == MOVING -> Label(1, floorHeightM, moving = true)
+        text.startsWith("$MOVING:") -> Label(text.substringAfter(':').toInt(), floorHeightM, moving = true)
+        else -> Label(text.toInt(), floorHeightM)
     }
 
     const val HEADER = "time,role,event,device,phone_hpa,samples,spread_hpa,kma_stn,kma_station_km,kma_hpa,kma_observed_at,kma_lag_s,kma_ta,kma_ws10,label_floor,label_height_m"
@@ -116,7 +129,7 @@ object PressureLog {
                 k?.let { Math.round((r.at - it.at) / 1000.0).toString() }.orEmpty(),
                 k?.ta?.let { String.format(Locale.ROOT, "%.1f", it) }.orEmpty(),
                 k?.ws10?.let { String.format(Locale.ROOT, "%.1f", it) }.orEmpty(),
-                r.label.floor?.toString() ?: MOVING,
+                if (r.label.moving) MOVING else r.label.floor.toString(),
                 r.label.heightM?.let { String.format(Locale.ROOT, "%.2f", it) }.orEmpty(),
             ).joinToString(",")).append('\n')
         }

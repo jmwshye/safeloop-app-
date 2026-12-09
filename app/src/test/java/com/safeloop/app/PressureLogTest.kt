@@ -8,13 +8,18 @@ class PressureLogTest {
     private val t0 = 1_765_170_000_000L // 2025-12-08 14:00 KST
 
     private fun row(at: Long, hpa: Double, floor: Int?, floorH: Double? = 3.5) =
-        PressureLog.Row(at, PressureLog.Role.TEST, "log", "Test Phone", hpa, 20, 0.05, PressureLog.Label(floor, floorH))
+        PressureLog.Row(at, PressureLog.Role.TEST, "log", "Test Phone", hpa, 20, 0.05,
+            PressureLog.Label(floor ?: 1, floorH, moving = floor == null))
 
     @Test fun encodeDecodeRoundTrip() {
         val r = row(t0, 1001.234, 3)
         assertEquals(r, PressureLog.decode(PressureLog.encode(r)))
         val moving = row(t0, 1001.0, null, null)
         assertEquals(moving, PressureLog.decode(PressureLog.encode(moving)))
+        // 이동 중에도 떠난 층을 남긴다. 예전 기록의 "moving"도 읽는다.
+        val leftThird = r.copy(label = r.label.toggleMoving())
+        assertEquals(leftThird, PressureLog.decode(PressureLog.encode(leftThird)))
+        assertEquals(PressureLog.Label(1, 3.5, moving = true), PressureLog.decode("$t0,TEST,log,Test Phone,1001.000,20,0.050,moving,3.500")!!.label)
         assertNull(PressureLog.decode("broken,line"))
     }
 
@@ -23,7 +28,19 @@ class PressureLogTest {
         assertEquals(7.0, PressureLog.Label(3, 3.5).heightM!!, 0.0)
         assertEquals(-3.5, PressureLog.Label(-1, 3.5).heightM!!, 0.0)
         assertNull(PressureLog.Label(3, null).heightM)
-        assertNull(PressureLog.Label(null, 3.5).heightM)
+        assertNull(PressureLog.Label(3, 3.5, moving = true).heightM)
+    }
+
+    @Test fun arrivingAfterMovingCountsFromTheFloorLeft() {
+        // 3층에서 이동 중을 누르고 4층에 도착해 "한 층 위"를 누르면 4층이다(예전에는 2층이 됐다).
+        val third = PressureLog.Label(3, 3.5)
+        val arrived = third.toggleMoving().up()
+        assertEquals(PressureLog.Label(4, 3.5), arrived)
+        assertEquals("이동 중(3층에서 출발)", third.toggleMoving().text)
+        // 1층 아래는 지하 1층, 지하 1층 위는 1층(0층 없음)
+        assertEquals(-1, PressureLog.Label(1, null).down().floor)
+        assertEquals(1, PressureLog.Label(-1, null).up().floor)
+        assertEquals("지하 1층", PressureLog.Label(-1, null).text)
     }
 
     @Test fun mergeAttachesNearestValidKmaMinute() {
