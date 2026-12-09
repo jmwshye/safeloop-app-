@@ -28,18 +28,26 @@ fun WorkerCall.stageFor(uid: String): CallStage = when {
     else -> CallStage.WRAP_UP                                            // 3-7
 }
 
-/** 이 동료가 `지금 갈 수 없어요`를 눌렀다(U13). */
+/** 서버 기록에 이 동료의 거절이 남아 있다. 앱에는 거절 버튼이 없지만 서버는 거절을 받는다. */
 fun WorkerCall.declinedBy(uid: String) = recipients.any { it.id == uid && it.declinedAt != null }
 
-/** 3-4에서 수락·거절을 누를 수 있는지. 체험 모드는 초대 목록이 없다. */
-fun WorkerCall.canAnswer(uid: String, preview: Boolean) =
-    !declinedBy(uid) && (preview || recipients.any { it.id == uid })
-
-/** 체험 모드에서 `지금 갈 수 없어요`. 서버처럼 내 초대에 거절 시각을 남긴다. */
-fun WorkerCall.declineLocally(uid: String, name: String, at: Long): WorkerCall {
-    val mine = recipients.firstOrNull { it.id == uid }?.copy(declinedAt = at) ?: CallRecipient(uid, name, "buddy", "sent", declinedAt = at)
-    return copy(recipients = recipients.filter { it.id != uid } + mine)
+/**
+ * 새로 온 호출(3-4)이 지금 열린 호출 시트를 밀어내고 앞에 와도 되는지(3편).
+ * 끝난 사건, 다른 동료가 맡은 사건, 내가 거절한 호출처럼 이 화면에서 더 할 일이 없으면 새 호출을 띄운다.
+ * 내 사건, 내가 가는 중·도착·마무리 중인 사건, 아직 답하지 않은 다른 호출은 그대로 두고 알림으로만 알린다.
+ */
+fun newCallMayReplace(visible: WorkerCall?, uid: String): Boolean = when (visible?.stageFor(uid)) {
+    null, CallStage.CLOSED, CallStage.OTHER_RESPONDER -> true
+    CallStage.INCOMING -> visible.declinedBy(uid)
+    else -> false
 }
+
+/**
+ * 3-4에서 `확인하러 갈게요`를 누를 수 있는지. 체험 모드는 초대 목록이 없다.
+ * 거절 기록이 있어도 아무도 수락하지 않은 동안은 수락할 수 있다(서버와 같은 규칙).
+ */
+fun WorkerCall.canAnswer(uid: String, preview: Boolean) =
+    preview || recipients.any { it.id == uid }
 
 /** 서버 알림 상태(incident_pushes.status)를 화면 글자로. 발송 불가를 `발송 대기`로 쓰지 않는다(U14). */
 fun deliveryLabel(status: String?) = when (status) {
@@ -59,7 +67,10 @@ fun callingHeadline(c: WorkerCall, preview: Boolean): Pair<String, String> {
     val responder = c.recipients.firstOrNull { it.acceptedAt != null && it.declinedAt == null }?.name
     if (c.acceptedBy != null) return (if (c.arrivedAt != null) "동료가 도착했어요" else "동료가 오고 있어요") to
         "${responder?.let { "$it 님이" } ?: "동료가"} ${if (c.arrivedAt != null) "현장에 도착했어요" else "확인하러 오고 있어요"}. $dial"
-    if (preview) return "동료를 부르고 있어요" to "안전 동료와 반장님께 알렸어요. $dial"
+    // 수락자 없음이면 부르고 있다고 쓰지 않는다(9편). 이미 초대된 동료는 계속 수락할 수 있다.
+    if (c.serverStatus == "unanswered") return "수락한 동료가 없어요" to "주변 동료나 반장님께 직접 연락하세요. $dial"
+    // 체험 모드는 다른 사람에게 알리지 않는다(6편).
+    if (preview) return "동료를 부르고 있어요" to "실제 상황이면 안전 동료와 반장님께 알려요. $dial"
     val reached = c.recipients.any { it.delivery == "sent" || it.receivedAt != null || it.openedAt != null || it.declinedAt != null }
     val undeliverable = c.recipients.isNotEmpty() && c.recipients.all { it.delivery in setOf("unavailable", "failed", "cancelled") }
     return "동료를 부르고 있어요" to when {
@@ -74,6 +85,26 @@ fun callingStatus(c: WorkerCall): String? = when (c.workerResponse) {
     "help_needed" -> "본인이 도움 요청"
     "okay" -> "본인이 괜찮다고 응답"
     else -> null
+}
+
+/** 3-4 호출 받음의 제목·알람 음성·기록 표시. */
+data class IncomingWording(val head: String, val voice: String, val record: String, val confirmed: Boolean)
+
+/**
+ * 동료가 받는 호출 문구. 본인이 도움을 요청했거나 괜찮다고 답했으면 무응답(`응답하지 않아요`)으로 쓰지 않고
+ * 사람이 확인한 표시로 보인다. 답이 없을 때만 시스템 추정이다(U29).
+ */
+/** 호출이 시작된 시각에 붙이는 이름. 직접 도움 요청을 센서 감지처럼 보이지 않게 한다(사람 확인과 시스템 추정 구분). */
+fun callStartLabel(c: WorkerCall?): String = if (c?.manual == true) "도움 요청" else "충격 감지"
+
+fun incomingWording(c: WorkerCall): IncomingWording {
+    val name = c.subjectName
+    val safety = "내 안전을 먼저 확보하세요."
+    return when (c.workerResponse) {
+        "help_needed" -> IncomingWording("$name 님이\n도움을 요청했어요", "$name 님이 도움을 요청했어요. $safety", "본인이 도움 요청", true)
+        "okay" -> IncomingWording("$name 님이\n괜찮다고 응답했어요", "$name 님이 괜찮다고 응답했어요. $safety", "본인이 괜찮다고 응답", true)
+        else -> IncomingWording("$name 님이\n응답하지 않아요", "$name 님이 응답하지 않아요. $safety", "시스템이 추정", false)
+    }
 }
 
 /**

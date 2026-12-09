@@ -165,7 +165,7 @@ fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락�
 
 @Composable fun EventRow(e:WorkerEvent,preview:Boolean){Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(12.dp)){
  Box(Modifier.size(30.dp).background(if(e.estimate)PaleAmber else OkSoft,CircleShape),contentAlignment=Alignment.Center){SLIcon(if(e.estimate)"activity" else "check",Modifier.size(15.dp),if(e.estimate)Amber else Ok)}
- Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(e.title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(e.detail,fontSize=14.sp,lineHeight=21.sp,color=Muted);SLPill(if(e.estimate)"시스템이 추정" else "사람이 확인",amber=e.estimate,fact=!e.estimate,estimate=e.estimate)};Text(clockText(e.time),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
+ Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(e.title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);if(e.detail.isNotBlank())Text(e.detail,fontSize=14.sp,lineHeight=21.sp,color=Muted);SLPill(if(e.estimate)"시스템이 추정" else "사람이 확인",amber=e.estimate,fact=!e.estimate,estimate=e.estimate)};Text(clockText(e.time),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
 }}
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -178,7 +178,7 @@ fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락�
   Text("종류",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   val kinds=listOf("추락","넘어짐","충돌","감전","기타");PickRow(kinds,kinds.indexOf(category)){category=kinds[it]}
   PhotoCapture(photo,"위험 요소를 찍어요","사람이 아니라 위험한 곳만 찍어요"){actions.capture("risk_before","new")}
-  SLField("위치",zone,{zone=it},"예: 2층 동측 개구부")
+  SLField("위치",zone,{zone=it},"예: 101동 1층 동측 개구부")
   if(note.isNotBlank())SLCard{Text("들은 내용",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);SLField("고칠 내용이 있으면 고쳐 주세요",note,{note=it},singleLine=false)}
   SLCard{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("이름 숨기기",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("사업주에게 신고자가 보이지 않아요",fontSize=14.sp,color=Muted)};Switch(anonymous,{anonymous=it},colors=SwitchDefaults.colors(checkedTrackColor=Brand))}}
   SLButton(if(busy)"신고를 저장하고 있어요…" else "신고 보내기",{onSubmit(title,zone,category,note,anonymous,photo){title="";note="";photo=null;tab=1}},enabled=!busy&&zone.isNotBlank(),icon="arrow")
@@ -186,7 +186,7 @@ fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락�
  }else{
   FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){val count={status:String->s.riskCounts[status]?:s.risks.count{it.status==status}};SLPill("미조치 ${count("open")}",amber=true);SLPill("재확인 대기 ${count("resolved")}",brand=true);SLPill("완료 ${count("verified")}")}
   if(s.risks.isEmpty())SLCard{EmptyState("shield","아직 등록된 위험이 없어요","발견한 위험을 사진으로 알려 주세요.")}
-  s.risks.forEach{risk->SLCard(modifier=Modifier.clickable{onSheet("risk:${risk.id}")}){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){SLPill(risk.category,amber=risk.status=="open",brand=risk.status=="resolved");SLPill(riskStatusLabel(risk),amber=risk.status=="open",brand=risk.status=="resolved")};Text(risk.title,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text("${risk.zone} · ${clockText(risk.time)} 신고",fontSize=14.sp,color=Muted)}}
+  s.risks.forEach{risk->SLCard(modifier=Modifier.clickable{onSheet("risk:${risk.id}")}){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){SLPill(risk.category,amber=risk.status=="open",brand=risk.status=="resolved");SLPill(riskStatusLabel(risk),amber=risk.status=="open",brand=risk.status=="resolved")};if(risk.askedToFix(s.uid))SLPill("나에게 조치 요청",brand=true);Text(risk.title,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text("${risk.zone} · ${clockText(risk.time)} 신고",fontSize=14.sp,color=Muted)}}
   if(s.nextRisks!=null)SLButton("신고 더 보기",onMore,enabled=!busy,secondary=true)
   Text("신고한 사람 이름은 보이지 않아요.",fontSize=14.sp,color=Muted)
   SLButton("새 신고",{tab=0},icon="plus")
@@ -205,7 +205,7 @@ private fun riskStatusLabel(risk:WorkerRisk)=when(risk.status){"verified"->"재�
  ScreenTitle(if(tab==0)"내 근로 기록" else "오늘의 기록")
  ChoiceTabs(listOf("근로 기록","안전 타임라인"),tab){tab=it}
  if(tab==0){
-  SLCard(color=BrandSoft){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("${yearMonth.monthValue}월 근로 현황",Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Bold,color=Brand);SLPill(if(s.preview)"체험 데이터 포함" else "서버 기록",amber=s.preview)};Row(Modifier.fillMaxWidth()){
+  SLCard(color=BrandSoft){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("${yearMonth.monthValue}월 근로 현황",Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Bold,color=Brand);if(s.preview)SLPill("체험 기록 포함",amber=true)};Row(Modifier.fillMaxWidth()){
    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)){Text("근로일",fontSize=13.sp,color=Muted);Row(verticalAlignment=Alignment.Bottom){Text("${entries.distinctBy{it.day}.size}",fontSize=28.sp,fontWeight=FontWeight.Bold,color=Ink);Text(" 일",fontSize=14.sp,color=Muted,modifier=Modifier.padding(bottom=5.dp))}}
    Column(Modifier.weight(2f),verticalArrangement=Arrangement.spacedBy(7.dp)){Text("예상 일당 합계",fontSize=13.sp,color=Muted);Row(verticalAlignment=Alignment.Bottom){Text(moneyText(entries.sumOf{it.wage}),fontSize=28.sp,fontWeight=FontWeight.Bold,color=Ink);Text(" 원",fontSize=14.sp,color=Muted,modifier=Modifier.padding(bottom=5.dp))}}
   };if(entries.any{!it.wageKnown})Text("일당 미입력 ${entries.count{!it.wageKnown}}건은 합계에서 제외",fontSize=13.sp,color=Amber);Text("예상 금액은 실제 지급액·법정 수당과 다를 수 있어요.",fontSize=13.sp,color=Muted)}
@@ -223,12 +223,13 @@ private fun riskStatusLabel(risk:WorkerRisk)=when(risk.status){"verified"->"재�
   SLButton("기록 내보내기",onExport,icon="download")
  }else{
   TimelineLegend()
+  // 위가 이른 기록이므로 더 이른 기록을 불러오는 버튼도 위에 둔다(8편).
+  if(s.nextTimeline!=null)SLButton("이전 기록 더 보기",onMore,secondary=true)
   val rows=s.events.filter{!s.preview||java.time.Instant.ofEpochMilli(it.time).atZone(koreaZone).toLocalDate().toString()==selectedDay}.sortedBy{it.time}
   if(rows.isEmpty())SLCard{EmptyState("records","아직 확인 기록이 없어요","출근과 점검, 동료 확인부터 시작해 보세요.")}
   else FlatBox{rows.forEach{entry->TimelineRow(clockText(entry.time),entry.title,entry.detail.ifBlank{null},estimate=entry.estimate,onClick={onSheet("event:${entry.id}")})}}
   if(s.preview&&s.events.size>1&&s.events.all{it.hash.isNotBlank()})Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){Text("기록 변경 탐지",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);if(chainIntact(s.events))SLPill("변경 없음",fact=true)else SLPill("변경 의심",amber=true)}
   Text("기록은 사업주가 지울 수 없어요. 잘못된 내용은 정정 기록으로만 고칠 수 있어요.",fontSize=14.sp,lineHeight=22.sp,color=Muted)
-  if(s.nextTimeline!=null)SLButton("기록 더 보기",onMore,secondary=true)
   SLButton("내 근로 기록 보기",{tab=0})
   GhostButton("정정 요청 확인",{onSheet("corrections")})
  }
@@ -238,8 +239,8 @@ private fun riskStatusLabel(risk:WorkerRisk)=when(risk.status){"verified"->"재�
  ScreenTitle("내 정보")
  SLCard {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Avatar(s.name,52);Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(s.name,fontSize=21.sp,fontWeight=FontWeight.Bold,color=Ink);Text(listOf(s.job,s.zone).filter{it.isNotBlank()}.joinToString(" · "),fontSize=14.sp,lineHeight=20.sp,color=Muted);Row{SLPill(if(s.preview)"체험 모드" else "현장 연결",amber=s.preview)}}};if(Features.SAFETY_TEMPERATURE)TemperatureSummary(remember(s.work,s.events){safetyTemperature(s.work,s.events)}){onSheet("temperature")}}
  SLCard {MenuRow("person","내 작업 정보","직종 · 작업 구역 · 예상 일당"){onSheet("profile")};HorizontalDivider(color=Line);MenuRow("link",if(s.preview)"실제 현장 연결하기" else "나의 현장",if(s.preview)"관리자의 참여 코드로 시작하세요" else "${s.site} · ${s.code}"){onSheet(if(s.preview)"connect" else "site")};HorizontalDivider(color=Line);MenuRow("bell","알림 설정","긴급 호출을 놓치지 않도록"){onSettings()};HorizontalDivider(color=Line);MenuRow("shield","기록과 개인정보","수집하는 정보와 내 열람 권한"){onSheet("privacy")};if(Features.TASK_VOICE){HorizontalDivider(color=Line);MenuRow("mic","내 작업 음성 기록","이 폰에만 있는 녹음 · 나만 들을 수 있어요"){onSheet("task-voices")}};HorizontalDivider(color=Line);MenuRow("info","안전 감지 이용 안내","휴대 위치 · 감지의 한계"){onSheet("guide")}}
- if(s.preview){SectionHeading("앱 체험 도구");SLCard {Text("실제 센서 감시와 앱의 확인 흐름을 시험할 수 있어요. 아래 시험 신호는 다른 사람에게 전송되지 않습니다.",fontSize=14.sp,lineHeight=22.sp,color=Muted);MenuRow("activity","본인 확인 알림 체험","15초 응답 대기와 무응답 흐름"){onSheet("simulate-self")};HorizontalDivider(color=Line);MenuRow("people","동료 현장 확인 체험","수락 → 도착 → 상태 확인 → 마무리"){onSheet("simulate-peer")};if(Features.BREAK_CHECK_INS){HorizontalDivider(color=Line);MenuRow("clock","작업 중 안전 확인 체험","휴식 복귀 때 한 번 묻는 화면"){onSheet("simulate-checkin")}};TextButton({onSheet("reset")}){Text("체험 기록 초기화",fontSize=14.sp,color=Muted)}}}
- else SLCard {MenuRow("logout","연결을 종료하고 체험 모드로","서버 기록은 그대로 보존됩니다"){onSheet("disconnect")}}
+ if(s.preview){SectionHeading("앱 체험 도구");SLCard {Text("실제 센서 감시와 앱의 확인 흐름을 시험할 수 있어요. 아래 시험 신호는 다른 사람에게 알리지 않아요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);MenuRow("activity","본인 확인 알림 체험","15초 응답 대기와 무응답 흐름"){onSheet("simulate-self")};HorizontalDivider(color=Line);MenuRow("people","동료 현장 확인 체험","수락 → 도착 → 상태 확인 → 마무리"){onSheet("simulate-peer")};if(Features.BREAK_CHECK_INS){HorizontalDivider(color=Line);MenuRow("clock","작업 중 안전 확인 체험","휴식 복귀 때 한 번 묻는 화면"){onSheet("simulate-checkin")}};TextButton({onSheet("reset")}){Text("체험 기록 초기화",fontSize=14.sp,color=Muted)}}}
+ else SLCard {MenuRow("logout","연결을 종료하고 체험 모드로","지금까지의 기록은 지워지지 않아요"){onSheet("disconnect")}}
  if(BuildConfig.DEBUG){SectionHeading("개발용");SLCard {MenuRow("activity","감지 시험 기록","충격 앞뒤 센서 기록 · 정답 붙이기 · 내보내기"){onSheet("traces")}}}
  Text("기록의 첫 번째 주인은 나예요.",Modifier.fillMaxWidth(),fontSize=14.sp,color=Muted,textAlign=TextAlign.Center)
 }

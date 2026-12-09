@@ -98,6 +98,9 @@ class MainActivity:ComponentActivity(){
  }
  override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);handleIntent(intent)}
  override fun onResume(){super.onResume();if(::controller.isInitialized)controller.refreshMonitoring()}
+ // 앱이 앞에 떠 있는 동안에는 화면이 이미 보여 주는 내용을 알림 배너·소리로 겹쳐 알리지 않는다(AppVisibility).
+ override fun onStart(){super.onStart();AppVisibility.visible=true}
+ override fun onStop(){AppVisibility.visible=false;super.onStop()}
  private fun handleIntent(intent:Intent){
   // 긴급 알림으로 열 때만 잠금 화면 위에 띄운다. 평소 기록은 잠금을 풀어야 보인다.
   val urgent=intent.getBooleanExtra("alert",false)||intent.getBooleanExtra("peerAlert",false)
@@ -208,7 +211,7 @@ class MainActivity:ComponentActivity(){
    try{val version=controller.sessionVersion;val bytes=controller.report(path);if(version!=controller.sessionVersion||controller.state.preview)return@launch;val file=withContext(Dispatchers.IO){File(cacheDir,"nest-media").apply{mkdirs()}.let{File(it,"safeloop-${UUID.randomUUID()}.$format")}.apply{writeBytes(bytes)}}
     if(version!=controller.sessionVersion||controller.state.preview){file.delete();return@launch}
     val uri=FileProvider.getUriForFile(this@MainActivity,"com.safeloop.app.files",file)
-    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(if(format=="pdf")"application/pdf" else "text/csv").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"서버 기록 내보내기"))
+    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(if(format=="pdf")"application/pdf" else "text/csv").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"기록 내보내기"))
    }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){controller.feedback=e.localizedMessage?:"보고서를 내보내지 못했어요."}
   }
  }

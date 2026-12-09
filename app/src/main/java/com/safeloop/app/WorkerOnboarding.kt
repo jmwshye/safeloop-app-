@@ -63,7 +63,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     // 로그인이 만료돼 이 화면으로 왔으면 이유를 먼저 알린다(U4).
                     if (!signup) controller.loginNotice?.let { SmallNote(it, amber = true) }
                     if (controller.serverDown) {
-                        SmallNote("지금은 서버에 연결할 수 없어요. 체험 모드로 이어서 볼 수 있어요. 기록은 이 폰에만 저장돼요.", amber = true)
+                        SmallNote("체험 모드로 이어서 볼 수 있어요. 기록은 이 폰에만 저장돼요.", amber = true)
                         SLButton("체험 모드로 계속", { controller.continueOffline(name) }, enabled = !busy, secondary = true)
                         if (BuildConfig.DEBUG) {
                             SLField("서버 주소를 받았다면", server, { server = it }, "https://")
@@ -115,7 +115,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     Text("직종", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Muted)
                     PickRow(jobs, if (other) jobs.lastIndex else jobs.indexOf(job)) { other = it == jobs.lastIndex; job = if (other) "" else jobs[it] }
                     if (other) SLField("직종 직접 입력", job, { job = it })
-                    SLField("작업 구역", zone, { zone = it }, "예: 2층 슬래브")
+                    SLField("작업 구역", zone, { zone = it }, "예: 101동 1층")
                     SLField("하루 예상 일당 · 선택", wage, { wage = it.filter(Char::isDigit).take(8) }, "예: 230000")
                     NoteText("예상 일당은 내 기록용이에요. 실제 지급액과 다를 수 있어요.")
                     SLButton("저장", { controller.finishProfile(job, zone, wage.toIntOrNull()) },

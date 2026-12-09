@@ -18,6 +18,7 @@ object SafetySpeech {
     const val RECORDING = "도움을 요청했어요. 상황을 영상으로 남기고 있어요."
     const val CHECK_IN = "안전하신가요? 괜찮으시면 앱에서 괜찮아요를 눌러 주세요."
     const val PEER_ALERT = "동료 안전 확인 요청이 왔어요. 내 안전을 먼저 확보하세요."
+    const val NO_RESPONDER = "아직 아무도 수락하지 않았어요. 직접 확인하거나 사람을 보내 주세요. 내 안전을 먼저 확보하세요."
 
     private var engine: TextToSpeech? = null
     private var ready = false

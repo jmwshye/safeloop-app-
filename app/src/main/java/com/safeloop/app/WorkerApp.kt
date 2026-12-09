@@ -92,8 +92,8 @@ import androidx.compose.ui.window.DialogProperties
    }}}
    }
   }}){padding->Column(Modifier.padding(padding)){
-   if(state.connectionProblem!=null){SmallNote("서버 연결 미확인 · ${state.connectionProblem}",amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
-   if(!state.preview&&controller.pendingWrites>0)SmallNote("서버 저장 대기 · ${controller.pendingWrites}건",amber=true)
+   if(state.connectionProblem!=null){SmallNote(state.connectionProblem,amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
+   if(!state.preview&&controller.pendingWrites>0)SmallNote("아직 못 보낸 기록 ${controller.pendingWrites}건 · 연결되면 보내요",amber=true)
    if(controller.busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Brand,trackColor=BrandSoft)
    key(page){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     when(page){
@@ -106,7 +106,8 @@ import androidx.compose.ui.window.DialogProperties
    }}
   }}
  val activeSheet=sheet
- LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")}?.removePrefix("call:"))}
+ // 3-6 응답 확인(ack:)도 세부를 불러와야 "내 응답" 시각이 보인다.
+ LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")||it.startsWith("ack:")}?.substringAfter(":"),activeSheet?.startsWith("call:")==true)}
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
  // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
  val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.takeIf{sheetStage==CallStage.INCOMING}?.let{call->{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
@@ -143,14 +144,14 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet.startsWith("prompt:")->PromptSheet(state.prompts.firstOrNull{it.id==activeSheet.removePrefix("prompt:")},controller.busy){answer->controller.answerPrompt(activeSheet.removePrefix("prompt:"),answer);sheet=null}
    activeSheet=="notifications"->{NotificationSwitches(state.emergencyPush,state.sitePush,controller.busy,controller::notificationPreferences);VoiceSetting();SituationSetting();SLButton("휴대폰 알림 권한 설정",actions.notificationSettings,secondary=true)}
    activeSheet=="export"->ExportSheet(state,actions.export,actions.shareReport,controller::loadMoreIncidents){sheet="report:$it"}
-   activeSheet.startsWith("event:")->{val entry=state.events.firstOrNull{it.id==activeSheet.removePrefix("event:")};if(entry!=null){EventRow(entry,state.preview);DetailRow("원본 기록 ID",entry.id);if(entry.hash.isNotBlank())DetailRow("기록 연결값",entry.hash.take(12));DetailRow("서버 저장 시각",java.time.Instant.ofEpochMilli(entry.time).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));val requested=state.correctionsByEvent[entry.id].orEmpty();if(requested.isNotEmpty()){Text("보낸 정정 요청",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);requested.forEach{SmallNote(it)}};if(state.preview||entry.canCorrect){var note by remember(entry.id){mutableStateOf("")};SLField(if(requested.isEmpty())"정정할 내용" else "더 정정할 내용",note,{note=it},singleLine=false);SLButton("원본을 보존하고 정정 요청",{controller.correctEvent(entry.id,note);sheet=null},enabled=!controller.busy&&note.isNotBlank())}}}
+   activeSheet.startsWith("event:")->{val entry=state.events.firstOrNull{it.id==activeSheet.removePrefix("event:")};if(entry!=null){EventRow(entry,state.preview);DetailRow("원본 기록 ID",entry.id);DetailRow("기록된 시각",java.time.Instant.ofEpochMilli(entry.time).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));val requested=state.correctionsByEvent[entry.id].orEmpty();if(requested.isNotEmpty()){Text("보낸 정정 요청",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);requested.forEach{SmallNote(it)}};if(state.preview||entry.canCorrect){var note by remember(entry.id){mutableStateOf("")};SLField(if(requested.isEmpty())"정정할 내용" else "더 정정할 내용",note,{note=it},singleLine=false);SLButton("원본을 보존하고 정정 요청",{controller.correctEvent(entry.id,note);sheet=null},enabled=!controller.busy&&note.isNotBlank())}}}
    activeSheet=="corrections"->{if(state.corrections.isEmpty())SmallNote("정정 요청이 없어요.");state.corrections.forEach{Text(it,color=Ink)}}
    activeSheet=="privacy"->PrivacySheet(state.preview)
    activeSheet=="temperature"->TemperatureSheet(safetyTemperature(state.work,state.events),state.preview)
    activeSheet=="guide"->GuideSheet()
    activeSheet=="traces"->TraceSheet{controller.feedback=it}
-   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워집니다. 실제 서버 기록에는 영향을 주지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
-   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
+   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워집니다. 실제 근무 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
+   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 지금까지의 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
     // 이 폰에만 남은 사진·상황 영상을 지울지 본인이 정한다(U22). 현장 사진은 따로 보관 기간이 있어 세지 않는다.
     val media=remember{controller.connectedMedia(actions.siteScan?.shots?.map{it.path}.orEmpty())}
     DisconnectChoice(media,controller.busy,{controller.usePreviewDeleting(media);sheet=null}){controller.usePreview();sheet=null}}
@@ -246,7 +247,7 @@ internal fun selfCheckNote(remaining:Long,preview:Boolean,connected:Boolean)=whe
  remaining>0->"응답이 없으면 안전 동료와 반장님께 알림이 가요."
  preview->"응답 시간이 지났어요. 체험이라 실제로 알리지 않아요."
  connected->"동료와 반장님께 알리고 있어요."
- else->"응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요."
+ else->"응답 시간이 지났어요. 동료에게 알림이 갔는지 알 수 없어요."
 }
 
 @Composable fun SelfCheckContent(remaining:Long,busy:Boolean,canListen:Boolean,preview:Boolean,onSafe:()->Unit,onHelp:()->Unit,onDial:()->Unit,modifier:Modifier=Modifier,connected:Boolean=true){

@@ -76,7 +76,7 @@ class Repository(context: Context) {
         val result = send(method, path, bytes, "application/json; charset=utf-8", authenticated, boundIdentity)
         if (result.bytes.isEmpty()) return emptyMap()
         try { return jsonMap(JSONObject(String(result.bytes, Charsets.UTF_8))) }
-        catch (error: Exception) { throw IOException("서버 응답 형식을 확인해 주세요.", error) }
+        catch (error: Exception) { throw IOException("받은 내용을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.", error) }
     }
     private suspend fun send(method: String, path: String, body: ByteArray? = null, contentType: String? = null, authenticated: Boolean = true, expected: OfflineIdentity? = if (authenticated) identity else null): HttpPayload = withContext(Dispatchers.IO) {
         val session = if (authenticated) sessions.read() ?: throw ApiException(401, "UNAUTHORIZED", "다시 로그인해 주세요.") else null
@@ -94,7 +94,7 @@ class Repository(context: Context) {
             val error = json?.optJSONObject("error")
             val message = error?.optString("message")?.takeIf { it.isNotBlank() }
                 ?: json?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: if (response.status == 401) "다시 로그인해 주세요." else "서버 요청을 처리하지 못했어요. (${response.status})"
+                ?: if (response.status == 401) "다시 로그인해 주세요." else "요청을 처리하지 못했어요. 잠시 뒤 다시 시도해 주세요."
             throw ApiException(response.status, error?.optString("code")?.takeIf { it.isNotBlank() } ?: "HTTP_${response.status}", message)
         }
         response
@@ -176,6 +176,9 @@ class Repository(context: Context) {
         val id = incident["id"] as? String ?: throw IOException("사건 번호를 확인할 수 없어요.")
         if (prefs.getString("localAlert", null) == requestId && expected.matches(identity)) {
             prefs.edit().putString("localCallId",id).remove("pendingSignal").remove("signalFailed").commit()
+            // 연결이 돌아와 보냈으면 "아직 보내지 못했어요" 알림을 지금 서버 상태로 바꾼다(5편).
+            recoveredSignalNotice(requestId, prefs.getString("localAlert", null), prefs.getString("ackAlert", null), incident["status"] as? String)
+                ?.let { notifySelfAlert(context, expected.siteId, expected.userId, id, it, requestId, quiet = true, shownInApp = true) }
         }
         return id
     }

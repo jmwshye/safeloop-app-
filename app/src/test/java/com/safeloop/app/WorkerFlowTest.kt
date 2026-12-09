@@ -16,7 +16,7 @@ class WorkerFlowTest {
   assertNull(answeredSensorAlert("signal","safe",preview=true,localAlert=null,localCallId=null))
  }
  @Test fun highRiskCodesAreShownInKorean(){assertEquals("비계 위 작업",highRiskLabel("scaffold"));assertEquals("고소작업대 작업",highRiskLabel("aerial_lift"));assertEquals("",highRiskLabel(null))}
- @Test fun timelineNeverShowsRawResponseCodes(){listOf("safe","help","accepted","arrived","declined","retry","observe:conscious","finish:no_help_needed").forEach{assertFalse(it,responseLabel(it).any{c->c in 'a'..'z'})}}
+ @Test fun timelineNeverShowsRawResponseCodes(){listOf("safe","help","accepted","arrived","retry","observe:conscious","finish:no_help_needed").forEach{assertFalse(it,responseLabel(it).any{c->c in 'a'..'z'})}}
  @Test fun attendanceDoesNotRequireSafetyChecklist(){val before=WorkerState();val after=before.attend();assertEquals(0,after.checkCount);assertNotNull(after.currentShift);assertEquals(180000,after.currentShift!!.wage);assertThrows(IllegalArgumentException::class.java){after.attend()}}
  @Test fun checkoutCompletesWorkEvenWhenChecksAreMissing(){val started=WorkerState(monitoring=true).attend();val finished=started.checkout();assertNull(finished.currentShift);assertNotNull(finished.todayShift!!.end);assertFalse(finished.monitoring);assertEquals(0,finished.checkCount)}
  @Test fun unknownAndNeedsAttentionStillCountAsAnswered(){
@@ -101,5 +101,15 @@ class WorkerFlowTest {
    ServerClock.record(serverDateMs=start+24*60*60_000L,receivedAtMs=start+23*60*60_000L)
    assertTrue(live.staleShift(start+23*60*60_000L))
   }finally{ServerClock.reset()}
+ }
+ @Test fun assignedRiskIsMarkedOnlyForTheAssignee(){
+  // 8편: 반장이 위험을 B에게 맡겨도 B 앱에 맡겨진 표시가 없었다. 맡은 사람에게만, 아직 조치하지 않았을 때만 표시한다.
+  val risk=WorkerRisk("r","바닥 미끄러움","101동 1층","",assigneeId="buddy")
+  assertTrue(risk.askedToFix("buddy"))
+  assertFalse(risk.askedToFix("worker"))
+  assertFalse(risk.copy(status="resolved").askedToFix("buddy"))
+  assertFalse(risk.copy(status="verified").askedToFix("buddy"))
+  assertFalse(risk.copy(assigneeId=null).askedToFix("buddy"))
+  assertFalse(risk.copy(assigneeId="").askedToFix(""))
  }
 }
