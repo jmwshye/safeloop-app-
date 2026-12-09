@@ -205,18 +205,26 @@ private val WrapUpSaver=listSaver<WrapUpChoice,String>({listOf(it.reason,it.phot
 private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";else->"같은 구역 동료"}
 private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";else->deliveryLabel(r.delivery)}
 
+/** 3-4 머리말과 알람 문장. 직접 도움을 요청했거나 괜찮다고 답한 사람을 `응답하지 않아요`라고 쓰지 않는다. */
+internal fun incomingHead(c:WorkerCall):Pair<String,String> = when(c.workerResponse){
+ "help_needed"->"${c.subjectName} 님이\n도움을 요청했어요" to "${c.subjectName} 님이 도움을 요청했어요."
+ "okay"->"${c.subjectName} 님이\n괜찮다고 답했어요" to "${c.subjectName} 님이 괜찮다고 답했지만 확인이 필요해요."
+ else->"${c.subjectName} 님이\n응답하지 않아요" to "${c.subjectName} 님이 응답하지 않아요."
+}
 @Composable private fun IncomingCall(c:WorkerCall,s:WorkerState,now:Long,actions:WorkerActions){
  val context=LocalContext.current
  val declined=c.declinedBy(s.uid)
+ val (head,spoken)=incomingHead(c)
  // 갈 수 없다고 알렸으면 알람을 멈춘다(U13).
- DisposableEffect(c.id,declined){if(!declined)SafetyAlarm.start(context,10_000,"${c.subjectName} 님이 응답하지 않아요. 내 안전을 먼저 확보하세요.");onDispose{SafetyAlarm.stop()}}
+ DisposableEffect(c.id,declined){if(!declined)SafetyAlarm.start(context,10_000,"$spoken 내 안전을 먼저 확보하세요.");onDispose{SafetyAlarm.stop()}}
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){SLPill(if(s.preview)"체험 호출" else "긴급 호출",danger=true);if(c.deadline>now)SLPill("${c.remainingSeconds(now)}초 안에 응답",amber=true)}
- ScreenHead("${c.subjectName} 님이\n응답하지 않아요")
+ ScreenHead(head)
  if(declined)SmallNote("갈 수 없다고 알렸어요. 위험해 보이면 119를 누르세요.")
  FlatBox{
   DetailPad("위치",c.zone+(c.accuracy?.let{" · 오차 약 ${it.toInt()}m"}?:""));HorizontalDivider(color=Line)
-  DetailPad("충격 감지",clockText(c.createdAt.takeIf{it>0}));HorizontalDivider(color=Line)
-  StepRow("기록"){SLPill("시스템이 추정",amber=true,estimate=true)}
+  // 본인이 직접 요청한 호출은 센서 추정이 아니다. 시스템 추정과 사람의 요청을 섞어 쓰지 않는다.
+  if(c.workerResponse=="help_needed"){DetailPad("도움 요청",clockText((c.respondedAt?:c.createdAt).takeIf{it>0}));HorizontalDivider(color=Line);StepRow("기록"){SLPill("본인이 요청")}}
+  else{DetailPad("충격 감지",clockText(c.createdAt.takeIf{it>0}));HorizontalDivider(color=Line);StepRow("기록"){SLPill("시스템이 추정",amber=true,estimate=true)}}
  }
  if(c.latitude==null&&!s.preview)SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
@@ -240,7 +248,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  ScreenHead("${c.subjectName} 님에게\n가는 중이에요")
  if((c.latitude!=null&&c.longitude!=null)||s.preview)IncidentDirections(c,s.preview,actions.locate,actions.map)
  else SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
- FlatCard(listOf("위치" to c.zone,"책임자" to if(s.preview)"체험 · 실제 전송 안 됨" else c.observationNotice?:"알림 전달 확인 중"))
+ FlatCard(listOf("위치" to c.zone,"책임자" to if(s.preview)"체험 · 실제 전송 안 됨" else c.observationNotice?:c.recipients.firstOrNull{it.role=="foreman"}?.let(::recipientStatus)?:"알림 전달 확인 중"))
  s.foremanPhone?.let{phone->SLButton("반장님께 전화",{actions.phone(phone)},secondary=true,icon="phone")}
 }
 @Composable private fun ArrivedAtCall(c:WorkerCall,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
@@ -319,6 +327,8 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 @Composable fun CheckoutSheet(s:WorkerState,now:Long,busy:Boolean,onCheckout:()->Unit){
  val shift=s.currentShift
  ScreenHead("오늘도\n수고했어요")
+ // 맡은 대응이 남아 있으면 퇴근 전에 알린다. 퇴근하면 서버가 대응자에서 빼고 다른 동료를 다시 부른다.
+ s.calls.firstOrNull{it.acceptedBy==s.uid&&it.status!="closed"&&!it.isSubject(s.uid)}?.let{c->SmallNote("${c.subjectName} 님 대응을 맡고 있어요. 퇴근하면 대응에서 빠지고 다른 동료를 다시 불러요.",amber=true)}
  if(shift!=null)SLCard(color=BrandSoft){
   Text("${if(s.staleShift(now))dayClockText(shift.start) else clockText(shift.start)} ~ ${clockText(now)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)

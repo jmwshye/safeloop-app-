@@ -34,12 +34,29 @@ class UxFixTest {
         assertTrue(lead(peer).contains("알림을 보냈어요"))
         assertTrue(lead(peer.copy(delivery = "queued")).contains("알리고 있어요"))
         assertTrue(lead().contains("알리고 있어요"))
+        // 지정 동료가 없으면 `안전 동료`라고 쓰지 않는다. 실제로 부른 사람만 쓴다.
+        val foreman = CallRecipient("f", "가짜 반장", "foreman", "sent")
+        val zone = CallRecipient("z", "가짜 주변", "zone", "sent")
+        assertTrue(lead(foreman, zone).startsWith("주변 동료와 반장님께 알림을 보냈어요"))
+        assertTrue(lead(foreman).startsWith("반장님께 알림을 보냈어요"))
+        assertTrue(lead(peer).startsWith("안전 동료에게 알림을 보냈어요"))
+        assertTrue(lead(peer, zone, foreman).startsWith("안전 동료, 주변 동료와 반장님께"))
+        assertTrue(lead().startsWith("안전 동료와 반장님께 알리고 있어요"))
         // 모든 문장에 119 안내가 있다.
         listOf(none, lead(peer), lead()).forEach { assertTrue(it, it.contains("119")) }
         // 반장 알림 상태도 발송 불가를 "발송 대기"로 쓰지 않는다.
         assertEquals("발송 불가", deliveryLabel("unavailable"))
         assertEquals("발송 대기", deliveryLabel("queued"))
         assertEquals("발송 대기", deliveryLabel(null))
+    }
+
+    @Test fun incomingCallSaysWhatTheWorkerDid() {
+        val call = WorkerCall("c", subject = "worker", subjectName = "가짜 작업자", stage = "peer")
+        // 직접 도움을 요청한 사람을 "응답하지 않아요"라고 부르지 않는다.
+        assertEquals("가짜 작업자 님이\n도움을 요청했어요", incomingHead(call.copy(workerResponse = "help_needed")).first)
+        assertEquals("가짜 작업자 님이\n괜찮다고 답했어요", incomingHead(call.copy(workerResponse = "okay")).first)
+        assertEquals("가짜 작업자 님이\n응답하지 않아요", incomingHead(call).first)
+        assertTrue(incomingHead(call.copy(workerResponse = "help_needed")).second.contains("도움을 요청했어요"))
     }
 
     @Test fun headlineAfterAcceptanceAndOwnAnswer() {

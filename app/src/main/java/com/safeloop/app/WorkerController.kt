@@ -617,17 +617,27 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   selfAlertText=call.id+title+body
   SelfAlert.show(app,call.id,siteId,uid,title,body,urgent=false)
  }
+ /** 다른 대응 화면을 보느라 열지 못한 호출. 그 화면을 닫거나 대응이 끝나면 아직 받을 수 있는 호출을 연다. */
+ private val deferredCalls=mutableSetOf<String>()
  /** 푸시가 오지 않아도 폴링으로 받은 새 호출을 울리고 3-4 화면을 연다(U3). 이미 알린 호출은 다시 울리지 않는다. */
  private fun alertNewCalls(siteId:String,uid:String){
   val incoming=callsToAlert(state.calls,uid)
   PeerAlert.clearAnswered(app,incoming.map{it.id}.toSet())
+  // 끝난 사건 화면을 보고 있으면 새 긴급 호출로 바꾼다. 진행 중인 대응 화면은 가로채지 않는다.
+  fun canOpen()=openCallId==null&&visibleCallId?.let{id->state.calls.firstOrNull{it.id==id}}.let{it==null||it.status=="closed"}
   incoming.forEach{call->
    if(!PeerAlert.firstTime(app,call.id))return@forEach
    repository.queueRequest("PUT","/incidents/${call.id}/receipt",mapOf("stage" to "received","occurredAt" to Instant.now().toString()))
    PeerAlert.show(app,siteId,call.id,uid)
-   if(visibleCallId==null)openCallId=call.id
+   if(canOpen())openCallId=call.id else if(openCallId!=call.id)deferredCalls+=call.id
   }
+  deferredCalls.retainAll(incoming.map{it.id}.toSet())
+  if(canOpen())incoming.firstOrNull{it.id in deferredCalls}?.let{deferredCalls-=it.id;openCallId=it.id}
+  // 내가 맡은 대응이 끝나 그 마무리 화면을 보고 있으면, 아직 나를 기다리는 다른 호출을 한 번 연다.
+  val finished=visibleCallId?.let{id->state.calls.firstOrNull{it.id==id}}?.takeIf{it.status=="closed"&&it.acceptedBy==uid}
+  if(finished!=null&&resumedAfter!=finished.id){resumedAfter=finished.id;if(canOpen())incoming.firstOrNull()?.let{openCallId=it.id}}
  }
+ private var resumedAfter:String?=null
  private fun mapWork(m:Map<String,Any?>)=WorkEntry(m.text("id"),m.text("workDate"),parseTime(m["checkedInAt"])?:0,parseTime(m["checkedOutAt"]),m.number("expectedWage")?.toInt()?:0,wageKnown=m["expectedWage"]!=null,zone=m.text("zone"),siteId=m.text("siteId"),occupation=m.text("occupation"))
  private fun mapRisk(m:Map<String,Any?>)=WorkerRisk(id=m.text("id"),title=m.text("title"),zone=m.text("zone"),note=m.text("note"),category=categoryLabel(m.text("category")),status=when(m.text("status")){"resolved"->"verified";"awaiting_recheck"->"resolved";else->"open"},photo=photoCache[m.nullText("beforePhotoId")],time=parseTime(m["createdAt"])?:0,anonymous=m["anonymous"]==true,beforePhotoId=m.nullText("beforePhotoId"),afterPhotoId=m.nullText("afterPhotoId"),afterPhoto=photoCache[m.nullText("afterPhotoId")],fixerName=m.nullText("fixerName"),verifierName=m.nullText("verifierName"),fixedAt=parseTime(m["fixedAt"]),verifiedAt=parseTime(m["verifiedAt"]),canRecheck=m["canRecheck"]==true)
  private fun mapEvent(m:Map<String,Any?>)=WorkerEvent(m.text("id"),eventTitle(m.text("type")),eventDetail(m.text("type"),m.obj("details")),parseTime(m["recordedAt"])?:0,m["source"]=="system",m["actorId"]==state.uid||m["subjectId"]==state.uid||(m["type"]=="risk.reported"&&m["actorId"]==null),m.text("siteId"))

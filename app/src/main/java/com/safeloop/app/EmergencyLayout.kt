@@ -60,12 +60,26 @@ fun callingHeadline(c: WorkerCall, preview: Boolean): Pair<String, String> {
     if (c.acceptedBy != null) return (if (c.arrivedAt != null) "동료가 도착했어요" else "동료가 오고 있어요") to
         "${responder?.let { "$it 님이" } ?: "동료가"} ${if (c.arrivedAt != null) "현장에 도착했어요" else "확인하러 오고 있어요"}. $dial"
     if (preview) return "동료를 부르고 있어요" to "안전 동료와 반장님께 알렸어요. $dial"
+    val who = callAudience(c.recipients)
     val reached = c.recipients.any { it.delivery == "sent" || it.receivedAt != null || it.openedAt != null || it.declinedAt != null }
     val undeliverable = c.recipients.isNotEmpty() && c.recipients.all { it.delivery in setOf("unavailable", "failed", "cancelled") }
     return "동료를 부르고 있어요" to when {
-        reached -> "안전 동료와 반장님께 알림을 보냈어요. $dial"
+        reached -> "$who 알림을 보냈어요. $dial"
         undeliverable -> "알림을 보내지 못했어요. 주변 동료나 반장님께 직접 연락하세요. $dial"
-        else -> "안전 동료와 반장님께 알리고 있어요. $dial"
+        else -> "$who 알리고 있어요. $dial"
+    }
+}
+
+/** 실제로 부른 사람만 쓴다. 지정 동료가 없는데 `안전 동료`라고 쓰지 않는다. 대상이 아직 없으면 예정된 순서대로 쓴다. */
+internal fun callAudience(recipients: List<CallRecipient>): String {
+    if (recipients.isEmpty()) return "안전 동료와 반장님께"
+    val roles = recipients.map { it.role }.toSet()
+    val peers = listOfNotNull("안전 동료".takeIf { "buddy" in roles }, "주변 동료".takeIf { roles.any { it != "buddy" && it != "foreman" } })
+    val foreman = "foreman" in roles
+    return when {
+        peers.isEmpty() -> "반장님께"
+        !foreman -> peers.joinToString("와 ") + "에게"
+        else -> peers.joinToString(", ") + "와 반장님께"
     }
 }
 
