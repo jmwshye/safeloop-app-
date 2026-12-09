@@ -1,0 +1,557 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { NestFactory } from '@nestjs/core';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { Pool } from 'pg';
+import {
+  estimateHeight,
+  heightAbove,
+  metersPerHpa,
+  phoneReadingProblem,
+} from '../dist/weather/height.js';
+import {
+  kstToMs,
+  msToKst,
+  nearestStations,
+  parseMinuteData,
+  parseStations,
+  qualityFilter,
+  trendHpaPerMin,
+} from '../dist/weather/kma-format.js';
+
+const MIN = 60_000;
+
+test('기상청 시각은 한국 시각(분 단위)으로 주고받는다', () => {
+  assert.equal(kstToMs('202612081200'), Date.parse('2026-12-08T03:00:00Z'));
+  assert.equal(msToKst(Date.parse('2026-12-08T03:00:59Z')), '202612081200');
+  assert.equal(kstToMs('2026-12-08'), null);
+});
+
+test('매분자료는 머리줄 이름으로 읽고, 없으면 명세 순서로 읽는다', () => {
+  const withHeader = [
+    '#START7777',
+    '# YYMMDDHHMI,STN,WD1,WS1,WDS,WSS,WD10,WS10,TA,RE,RN-15m,RN-60m,RN-12H,RN-DAY,HM,PA,PS,TD',
+    '202612081201,401,270.1,2.1,280.0,4.0,265.0,3.2,4.5,0,0,0,0,0,40.0,1011.3,1015.2,-8.1,=',
+    '202612081200,401,270.1,2.1,280.0,4.0,265.0,3.2,4.4,0,0,0,0,0,40.0,-99.9,1015.2,-8.1,=',
+    '#7777END',
+  ].join('\n');
+  const rows = parseMinuteData(withHeader);
+  assert.equal(rows.length, 2);
+  // 시각 순서로 정렬하고, 결측(-99.9)은 null로 둔다.
+  assert.equal(rows[0].pa, null);
+  assert.equal(rows[1].pa, 1011.3);
+  assert.equal(rows[1].ta, 4.5);
+  assert.equal(rows[1].ws10, 3.2);
+  // 머리줄 없는 고정폭(공백 구분)
+  const plain =
+    '202612081202   401  270.1  2.1  280.0  4.0  265.0  3.2  4.6  0  0  0  0  0  40.0  1011.2  1015.1  -8.0';
+  const [one] = parseMinuteData(plain);
+  assert.equal(one.stn, 401);
+  assert.equal(one.pa, 1011.2);
+});
+
+test('지점정보에서 좌표와 기압계 높이를 읽고 가까운 순서로 고른다', () => {
+  const text = [
+    '#  STN_ID  LON  LAT  STN_SP  HT  HT_PA  HT_TA  HT_WD  HT_RN  STN_AD  STN_KO',
+    '   401  127.01  37.51  0  30.0  31.0  1.5  10.0  0.5  0  가동',
+    '   402  127.00  37.50  0  20.0  -999  1.5  10.0  0.5  0  나동',
+    '   403  127.10  37.60  0  40.0  41.0  1.5  10.0  0.5  0  다동',
+  ].join('\n');
+  const stations = parseStations(text);
+  assert.deepEqual(
+    stations.map((s) => [s.stn, s.heightPa]),
+    [
+      [401, 31],
+      [402, null],
+      [403, 41],
+    ],
+  );
+  // 기압계 높이를 주는 지점을 먼저, 그 안에서 가까운 순서
+  const near = nearestStations({ latitude: 37.5, longitude: 127 }, stations, 3);
+  assert.deepEqual(
+    near.map((s) => s.stn),
+    [401, 403, 402],
+  );
+  assert.ok(near[0].distanceKm > 1 && near[0].distanceKm < 2);
+});
+
+test('품질 검사: 1분에 1hPa 넘게 튄 값과 결측을 뺀다', () => {
+  const at = (m) => Date.parse('2026-12-08T03:00:00Z') + m * MIN;
+  const rows = [1011.0, 1011.0, 1013.5, 1011.1, null, 1011.1].map((pa, i) => ({
+    at: at(i),
+    stn: 1,
+    pa,
+    ta: 5,
+    ws10: 1,
+  }));
+  assert.deepEqual(
+    qualityFilter(rows).map((r) => r.pa),
+    [1011.0, 1011.0, 1011.1, 1011.1],
+  );
+  const falling = Array.from({ length: 10 }, (_, i) => ({
+    at: at(i),
+    stn: 1,
+    pa: 1012 - 0.01 * i,
+    ta: 5,
+    ws10: 1,
+  }));
+  assert.ok(Math.abs(trendHpaPerMin(falling, at(9)) + 0.01) < 1e-9);
+  assert.equal(trendHpaPerMin(falling.slice(0, 3), at(2)), null);
+});
+
+test('높이: 보정값으로 폰 오차를 지우고 기상청 값으로 날씨 변화를 지운다', () => {
+  // 15℃ 지상 근처에서 1hPa ≈ 8.4m. 기온이 높으면 1hPa가 더 높다.
+  assert.ok(Math.abs(metersPerHpa(1013.25, 15) - 8.32) < 0.02);
+  assert.ok(metersPerHpa(1013.25, 30) > metersPerHpa(1013.25, -10));
+  assert.ok(Math.abs(heightAbove(1010, 1010, 15)) < 1e-9);
+  const t0 = Date.parse('2026-12-08T00:00:00Z');
+  const cal = {
+    phoneHpa: 1010.0,
+    referenceHpa: 1012.0,
+    at: t0,
+    referenceAt: t0,
+    atSite: true,
+  };
+  const ref = {
+    hpa: 1011.0,
+    taC: 15,
+    ws10: 2,
+    observedAt: t0 + 30 * MIN,
+    trend: 0,
+    distanceKm: 3,
+    refined: true,
+    fallback: false,
+  };
+  // 날씨로 기상청이 1hPa 내려갔고 폰은 그보다 3.6hPa 더 낮다 → 약 30m 위
+  const up = estimateHeight(cal, { hpa: 1005.4, at: t0 + 30 * MIN }, ref);
+  assert.ok(Math.abs(up.centerM - 30.15) < 0.1, String(up.centerM));
+  assert.equal(up.status, 'ok');
+  assert.ok(up.errorM > 1.5 && up.errorM < 2.5, String(up.errorM));
+  // 같은 높이에 있으면(폰도 날씨만큼 1hPa 내려감) 0m
+  const flat = estimateHeight(cal, { hpa: 1009.0, at: t0 + 30 * MIN }, ref);
+  assert.ok(Math.abs(flat.centerM) < 0.01);
+  // 시간이 지나면 폰 흐름·관측소 차이로 범위가 넓어진다. 12m를 넘으면 숫자를 말하지 않는다.
+  const late = estimateHeight(
+    cal,
+    { hpa: 1005.4, at: t0 + 12 * 3600_000 },
+    {
+      ...ref,
+      distanceKm: 20,
+    },
+  );
+  assert.equal(late.status, 'too_wide');
+  // 출근 위치 미확인·바람·늦은 기상청 값은 정확도 낮음으로 이유와 함께 남긴다.
+  const rough = estimateHeight(
+    { ...cal, atSite: false },
+    { hpa: 1005.4, at: t0 + 30 * MIN },
+    { ...ref, ws10: 9, observedAt: t0 + 15 * MIN, trend: 0.005 },
+  );
+  assert.equal(rough.status, 'low_accuracy');
+  assert.deepEqual(rough.reasons, [
+    'check_in_place_unverified',
+    'reference_late',
+    'windy',
+  ]);
+  assert.ok(rough.terms.wind > 1 && rough.terms.lag > 0.5);
+  // 기온을 모르면 고도 공식의 축척 오차(5%)를 더한다.
+  const noTa = estimateHeight(
+    cal,
+    { hpa: 1005.4, at: t0 + 30 * MIN },
+    {
+      ...ref,
+      taC: null,
+    },
+  );
+  assert.ok(noTa.terms.scale > 1.4);
+});
+
+test('폰 값이 흔들리거나 적으면 보정으로 쓰지 않는다', () => {
+  assert.equal(
+    phoneReadingProblem({ hpa: 1010, samples: 20, spreadHpa: 0.05 }),
+    null,
+  );
+  assert.equal(
+    phoneReadingProblem({ hpa: 1010, samples: 20, spreadHpa: 0.5 }),
+    'unstable',
+  );
+  assert.equal(
+    phoneReadingProblem({ hpa: 1010, samples: 2, spreadHpa: 0 }),
+    'too_few_samples',
+  );
+  assert.equal(
+    phoneReadingProblem({ hpa: 200, samples: 20, spreadHpa: 0 }),
+    'out_of_range',
+  );
+});
+
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+
+test(
+  '기상청 기준 높이 추정 PostgreSQL 통합 검사(가짜 기상청)',
+  {
+    skip: testDatabaseUrl ? false : 'TEST_DATABASE_URL 지정 시 실행',
+    timeout: 120_000,
+  },
+  async (t) => {
+    const { AppModule } = await import('../dist/app.module.js');
+    const { IncidentWorker } =
+      await import('../dist/incidents/incident.worker.js');
+    const { WeatherWorker } = await import('../dist/weather/weather.worker.js');
+    const { WeatherService } =
+      await import('../dist/weather/weather.service.js');
+    const dbName = decodeURIComponent(
+      new URL(testDatabaseUrl).pathname.slice(1),
+    );
+    assert.ok(dbName.endsWith('_test'), '이름이 _test로 끝나는 별도 DB만 사용');
+    const db = new Pool({
+      connectionString: testDatabaseUrl,
+      connectionTimeoutMillis: 5000,
+    });
+    const saved = Object.fromEntries(
+      [
+        'DATABASE_URL',
+        'KMA_PRESSURE_ENABLED',
+        'KMA_AUTH_KEY',
+        'KMA_BASE_URL',
+      ].map((k) => [k, process.env[k]]),
+    );
+
+    // 가짜 기상청. 받은 질의 이름을 모두 남겨 위치·기압이 나가지 않는지 본다.
+    const now = Date.now();
+    const minute = (ms) => Math.floor(ms / MIN) * MIN;
+    const series = new Map(); // stn -> Map(minuteMs -> pa)
+    const fill = (stn, from, to, pa) => {
+      const m = series.get(stn) ?? new Map();
+      for (let at = minute(from); at <= to; at += MIN) m.set(at, pa);
+      series.set(stn, m);
+    };
+    const asked = [];
+    const kma = createServer((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      asked.push([url.pathname, [...url.searchParams.keys()].sort().join(',')]);
+      if (url.searchParams.get('authKey') !== 'fake-test-key') {
+        res.writeHead(401).end();
+        return;
+      }
+      if (url.pathname.endsWith('/stn_inf.php')) {
+        res.end(
+          [
+            '#  STN_ID  LON  LAT  STN_SP  HT  HT_PA  HT_TA  HT_WD  HT_RN  STN_AD  STN_KO',
+            '   901  127.01  37.51  0  30.0  31.0  1.5  10.0  0.5  0  가지점',
+            '   902  127.00  37.50  0  20.0  -999  1.5  10.0  0.5  0  나지점',
+            '   903  127.10  37.60  0  40.0  41.0  1.5  10.0  0.5  0  다지점',
+          ].join('\n'),
+        );
+        return;
+      }
+      const stn = Number(url.searchParams.get('stn'));
+      const from = kstToMs(url.searchParams.get('tm1'));
+      const to = kstToMs(url.searchParams.get('tm2'));
+      const lines = [
+        '# YYMMDDHHMI,STN,WD1,WS1,WDS,WSS,WD10,WS10,TA,RE,RN-15m,RN-60m,RN-12H,RN-DAY,HM,PA,PS,TD',
+      ];
+      for (const [at, pa] of [...(series.get(stn) ?? new Map())].sort(
+        (a, b) => a[0] - b[0],
+      ))
+        if (at >= from && at <= to)
+          lines.push(
+            `${msToKst(at)},${stn},0,1,0,2,0,2.0,15.0,0,0,0,0,0,50,${pa},${pa + 4},0,=`,
+          );
+      res.end(lines.join('\n'));
+    });
+    await new Promise((r) => kma.listen(0, '127.0.0.1', r));
+
+    const ids = [];
+    const siteId = randomUUID();
+    let app;
+    t.after(async () => {
+      try {
+        await app?.close();
+        await db.query('DELETE FROM incidents WHERE site_id=$1', [siteId]);
+        await db.query('DELETE FROM attendances WHERE site_id=$1', [siteId]);
+        await db.query('DELETE FROM sites WHERE id=$1', [siteId]);
+        await db.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [ids]);
+      } finally {
+        await db.end();
+        kma.close();
+        for (const [k, v] of Object.entries(saved))
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+      }
+    });
+    await migrate(drizzle(db), {
+      migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
+    });
+    process.env.DATABASE_URL = testDatabaseUrl;
+    process.env.KMA_PRESSURE_ENABLED = 'true';
+    process.env.KMA_AUTH_KEY = 'fake-test-key';
+    process.env.KMA_BASE_URL = `http://127.0.0.1:${kma.address().port}`;
+    t.mock.method(IncidentWorker.prototype, 'onModuleInit', () => {});
+    t.mock.method(WeatherWorker.prototype, 'onModuleInit', () => {});
+    app = await NestFactory.create(AppModule, { logger: false });
+    await app.listen(0, '127.0.0.1');
+    const base = await app.getUrl();
+    const weather = app.get(WeatherService);
+
+    async function user(name) {
+      const id = randomUUID();
+      const token = randomBytes(32).toString('base64url');
+      ids.push(id);
+      await db.query(
+        'INSERT INTO users(id,name,email,password_hash) values ($1,$2,$3,$4)',
+        [id, name, id + '@example.com', 'unused'],
+      );
+      await db.query(
+        "INSERT INTO sessions(token_hash,user_id,expires_at) values ($1,$2,now()+interval '1 day')",
+        [createHash('sha256').update(token).digest('hex'), id],
+      );
+      return { id, token };
+    }
+    async function req(person, path, method = 'GET', body) {
+      const response = await fetch(base + path, {
+        method,
+        headers: {
+          Authorization: 'Bearer ' + person.token,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body && JSON.stringify(body),
+        signal: AbortSignal.timeout(15000),
+      });
+      return {
+        status: response.status,
+        data: await response.json().catch(() => null),
+      };
+    }
+    async function ok(person, path, method = 'GET', body) {
+      const { status, data } = await req(person, path, method, body);
+      assert.ok(
+        status >= 200 && status < 300,
+        `${method} ${path} ${status} ${JSON.stringify(data)}`,
+      );
+      return data;
+    }
+
+    const worker = await user('검사 작업자');
+    const foreman = await user('검사 반장');
+    const stranger = await user('다른 사람');
+    await db.query(
+      'insert into sites(id,name,code,foreman_user_id,latitude,longitude) values($1,$2,$3,$4,37.5,127.0)',
+      [siteId, '검사 현장', 'W' + siteId.slice(0, 7).toUpperCase(), foreman.id],
+    );
+    await db.query(
+      "insert into site_memberships(site_id,user_id,occupation,zone) values ($1,$2,'목공','A동 2층')",
+      [siteId, worker.id],
+    );
+    const workDate = new Date(now + 9 * 3600_000).toISOString().slice(0, 10);
+    const {
+      rows: [attendance],
+    } = await db.query(
+      "insert into attendances(user_id,site_id,work_date,checked_in_at,zone,location_status) values($1,$2,$3,$4,'A동 2층','inside') returning id",
+      [worker.id, siteId, workDate, new Date(now - 60 * MIN)],
+    );
+
+    // 관측소 901(가까움)과 903은 기압을 낸다. 902는 기압계 높이도 자료도 없다. 발표는 3분 늦다.
+    fill(901, now - 120 * MIN, now - 51 * MIN, 1012.0);
+    fill(901, now - 50 * MIN, now - 3 * MIN, 1011.0);
+    fill(903, now - 120 * MIN, now - 3 * MIN, 1010.5);
+    const calAt = minute(now - 55 * MIN) + 10_000;
+
+    // 출근 보정: 폰 1010.00, 기상청 1012.0 → 보정값 -2.0
+    const calibrated = await ok(
+      worker,
+      `/attendances/${attendance.id}/barometer`,
+      'PUT',
+      {
+        available: true,
+        hpa: 1010.0,
+        samples: 25,
+        spreadHpa: 0.04,
+        capturedAt: new Date(calAt).toISOString(),
+      },
+    );
+    assert.equal(calibrated.calibration.status, 'ok');
+    assert.equal(calibrated.calibration.offsetHpa, -2);
+    assert.equal(calibrated.calibration.station.stn, 901);
+    assert.equal(calibrated.calibration.atSite, true);
+    const stations = (
+      await db.query(
+        'select stations from site_weather_stations where site_id=$1',
+        [siteId],
+      )
+    ).rows[0].stations;
+    assert.deepEqual(
+      stations.map((s) => s.stn),
+      [901, 903],
+    );
+
+    // 흔들린 값과 기압계 없음은 그대로 남기되 보정으로 쓰지 않는다.
+    const shaky = await ok(
+      worker,
+      `/attendances/${attendance.id}/barometer`,
+      'PUT',
+      {
+        available: true,
+        hpa: 1010.2,
+        samples: 25,
+        spreadHpa: 0.6,
+        capturedAt: new Date(now - 54 * MIN).toISOString(),
+      },
+    );
+    assert.equal(shaky.calibration.status, 'rejected');
+    assert.equal(shaky.calibration.reason, 'unstable');
+    // 남의 출근에는 보낼 수 없다.
+    assert.equal(
+      (
+        await req(stranger, `/attendances/${attendance.id}/barometer`, 'PUT', {
+          available: false,
+        })
+      ).status,
+      404,
+    );
+
+    // 사고: 기상청 1011.0(날씨로 1hPa 내려감), 폰 1005.4 → 출근한 곳보다 약 30m 위
+    const incidentId = randomUUID();
+    await db.query(
+      "insert into incidents(id,worker_id,site_id,attendance_id,foreman_id,zone,source,status,created_at) values ($1,$2,$3,$4,$5,'A동 2층','abnormal_movement','awaiting_worker',$6)",
+      [
+        incidentId,
+        worker.id,
+        siteId,
+        attendance.id,
+        foreman.id,
+        new Date(now - MIN),
+      ],
+    );
+    assert.equal(
+      (
+        await req(stranger, `/incidents/${incidentId}/pressure`, 'PUT', {
+          hpa: 1005.4,
+          samples: 12,
+          spreadHpa: 0.05,
+          capturedAt: new Date(now - MIN).toISOString(),
+        })
+      ).status,
+      404,
+    );
+    const first = await ok(worker, `/incidents/${incidentId}/pressure`, 'PUT', {
+      hpa: 1005.4,
+      samples: 12,
+      spreadHpa: 0.05,
+      capturedAt: new Date(now - MIN).toISOString(),
+    });
+    assert.equal(first.height.basis, 'check_in');
+    assert.ok(
+      Math.abs(first.height.centerM - 30.15) < 0.15,
+      JSON.stringify(first.height),
+    );
+    // 사고 분의 값은 아직 발표 전 → 최근 값으로 먼저 내고 표시
+    assert.equal(first.height.refined, false);
+    assert.ok(first.height.reference.lagSeconds >= 60);
+    assert.equal(first.height.reference.stn, 901);
+    assert.ok(first.height.fromM < 30 && first.height.toM > 30);
+    assert.ok(['ok', 'low_accuracy'].includes(first.height.status));
+    // 다시 보내도 처음 값 유지
+    await ok(worker, `/incidents/${incidentId}/pressure`, 'PUT', {
+      hpa: 990,
+      samples: 12,
+      spreadHpa: 0.05,
+      capturedAt: new Date(now).toISOString(),
+    });
+    assert.equal(
+      (
+        await db.query(
+          'select hpa from incident_pressures where incident_id=$1',
+          [incidentId],
+        )
+      ).rows[0].hpa,
+      1005.4,
+    );
+
+    // 볼 수 있는 사람: 당사자·반장. 다른 사람은 404
+    await ok(foreman, `/incidents/${incidentId}/height`);
+    assert.equal(
+      (await req(stranger, `/incidents/${incidentId}/height`)).status,
+      404,
+    );
+
+    // 발표가 들어오면 정확한 분의 값으로 새 추정을 더한다(앞 추정은 남김).
+    fill(901, now - 3 * MIN, now + MIN, 1011.0);
+    weather.client.minuteCache.clear();
+    await weather.processPending();
+    const refined = (await ok(worker, `/incidents/${incidentId}/height`))
+      .height;
+    assert.equal(refined.refined, true);
+    assert.equal(refined.history.length, 1);
+    assert.equal(refined.history[0].refined, false);
+    assert.ok(Math.abs(refined.centerM - 30.15) < 0.15);
+
+    // 발표 대기 보정: 지금 분은 아직 없음 → 대기 → 발표 뒤 채움
+    const pendingAttendance = (
+      await db.query(
+        "insert into attendances(user_id,site_id,work_date,checked_in_at,zone,location_status) values($1,$2,$3,$4,'A동 2층','unverified') returning id",
+        [foreman.id, siteId, workDate, new Date(now - 5 * MIN)],
+      )
+    ).rows[0];
+    // 지금 분과 다음 분은 아직 발표 전으로 되돌린다.
+    series.get(901).delete(minute(now));
+    series.get(901).delete(minute(now + MIN));
+    weather.client.minuteCache.clear();
+    const waiting = await ok(
+      foreman,
+      `/attendances/${pendingAttendance.id}/barometer`,
+      'PUT',
+      {
+        available: true,
+        hpa: 1009.0,
+        samples: 10,
+        spreadHpa: 0.02,
+        capturedAt: new Date(now).toISOString(),
+      },
+    );
+    assert.equal(waiting.calibration.status, 'pending_reference');
+    assert.equal(waiting.calibration.atSite, false);
+    fill(901, now - 3 * MIN, now + MIN, 1011.0);
+    weather.client.minuteCache.clear();
+    await weather.processPending();
+    const filled = (
+      await db.query(
+        'select status, offset_hpa from barometer_calibrations where id=$1',
+        [waiting.calibration.id],
+      )
+    ).rows[0];
+    assert.equal(filled.status, 'ok');
+    assert.ok(Math.abs(filled.offset_hpa + 2) < 1e-9);
+
+    // 시험용 기준 기압 조회: 현장 구성원만
+    const from = new Date(now - 30 * MIN).toISOString();
+    const to = new Date(now).toISOString();
+    const series1 = await ok(
+      worker,
+      `/sites/${siteId}/weather/pressure?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    );
+    assert.equal(series1.station.stn, 901);
+    assert.ok(series1.readings.length >= 25);
+    assert.ok(series1.readings.every((r) => r.pa === 1011 && r.valid));
+    assert.equal(
+      (
+        await req(
+          stranger,
+          `/sites/${siteId}/weather/pressure?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        )
+      ).status,
+      403,
+    );
+
+    // 기상청으로는 관측소 번호·시각·형식·키만 나간다. 위치·기압은 보내지 않는다.
+    const allowed = new Set([
+      'authKey,disp,help,stn,tm1,tm2',
+      'authKey,help,inf',
+    ]);
+    for (const [, keys] of asked) assert.ok(allowed.has(keys), keys);
+  },
+);

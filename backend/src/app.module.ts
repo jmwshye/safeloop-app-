@@ -16,6 +16,7 @@ import { RecordsModule } from './records/records.module.js';
 import { IncidentModule } from './incidents/incident.module.js';
 import { RisksModule } from './risks/risks.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { WeatherModule } from './weather/weather.module.js';
 import { HealthController } from './health.controller.js';
 
 @Module({
@@ -28,6 +29,7 @@ import { HealthController } from './health.controller.js';
     IncidentModule,
     RisksModule,
     ReportsModule,
+    WeatherModule,
   ],
   controllers: [AppController, HealthController],
   providers: [
