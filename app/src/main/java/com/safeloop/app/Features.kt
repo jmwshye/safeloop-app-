@@ -15,4 +15,15 @@ object Features {
     const val SAFETY_TEMPERATURE = false
     /** 찾기용 사이렌·손전등. 꺼도 본인에게 들려주는 안내 음성은 남긴다. */
     const val FINDING_BEACON = false
+
+    /**
+     * 12/8 기상청 기준 높이 추정(시험 중). 출근 직후 몇 초 기압 중앙값과 사고 뒤 기압을 서버에 따로 보낸다.
+     * 출근·호출 요청과 따로 보내고 실패해도 무시한다. 호출 여부·대상을 바꾸지 않는다. 서버가 기상청 스위치를 꺼 두면 폰 값만 저장된다.
+     */
+    const val BAROMETER_RECORD = true
+    /**
+     * 기상청 기준 높이를 화면에 보이기. 시험으로 오차를 확인하고, 응답자 화면 문구("출근한 곳보다 약 …m 위")를 팀과 정하기 전까지 꺼 둔다.
+     * 켜기 전에는 높이를 화면에 보이지 않는다(docs/설계-층-추정.md 7장).
+     */
+    const val KMA_HEIGHT = false
 }

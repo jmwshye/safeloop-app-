@@ -20,6 +20,9 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.math.sqrt
 
+/** 사고 기압으로 쓰는 감지 직전 구간(ms). 충격을 지켜본 뒤라 폰이 멈춘 자리의 기압이다 */
+private const val IMPACT_PRESSURE_MS = 4_000L
+
 class SafetyService : Service(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -31,6 +34,7 @@ class SafetyService : Service(), SensorEventListener {
     private var settlingUntil = 0L
     private var lastSampleAt = 0L
     private var lastPeakLogAt = 0L
+    private var lastPressureLogAt = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private var monitorSession: String? = null
     private var monitorSite = ""
@@ -158,6 +162,7 @@ class SafetyService : Service(), SensorEventListener {
                 pressure.addLast(now to event.values[0])
                 while (pressure.isNotEmpty() && now - pressure.first().first > 20_000) pressure.removeFirst()
                 trace.add(at, SensorTrace.PRESSURE, event.values[0].toDouble())
+                if (BuildConfig.DEBUG && now - lastPressureLogAt >= PressureLog.INTERVAL_MS) { lastPressureLogAt = now; logPressure(now) }
                 return
             }
             Sensor.TYPE_PROXIMITY -> { trace.add(at, SensorTrace.PROXIMITY, event.values[0].toDouble()); return }
@@ -215,10 +220,12 @@ class SafetyService : Service(), SensorEventListener {
         val window = samples.map { (at, g) -> mapOf("offsetMs" to (at - now).toInt(), "accelerationG" to g.coerceIn(0.0, 1000.0)) }
         val peakG = detector.lastDetectedPeakG.coerceIn(0.0, 1000.0)
         notifySelf(null, "움직임 변화가 감지되었습니다. 지금 안전 상태를 확인해 주세요.", localId)
-        scope.launch { reportSignal(localId, detectedAt, peakG, window) }
+        // 충격 뒤 몇 초의 기압(경보가 울리는 자리의 높이). 기록·시험용이고 호출과 따로 보낸다.
+        val impactPressure = if (Features.BAROMETER_RECORD) Barometer.summarize(pressure.filter { now - it.first <= IMPACT_PRESSURE_MS }) else null
+        scope.launch { reportSignal(localId, detectedAt, peakG, window, impactPressure) }
     }
 
-    private suspend fun reportSignal(requestId: String, detectedAt: Instant, peakG: Double?, window: List<Map<String, Any>>) {
+    private suspend fun reportSignal(requestId: String, detectedAt: Instant, peakG: Double?, window: List<Map<String, Any>>, impactPressure: Barometer.Reading? = null) {
         val repo = Repository(this)
         val expected = repo.identity
         if (expected.sessionId != monitorSession || expected.siteId != monitorSite) return
@@ -235,7 +242,8 @@ class SafetyService : Service(), SensorEventListener {
         for (attempt in 0..1) {
             if (repo.sessionId != monitorSession || repo.siteId != monitorSite) return
             try {
-                if (repo.recoverSignal(requestId, expected) != null) return
+                val id = repo.recoverSignal(requestId, expected)
+                if (id != null) { impactPressure?.let { sendImpactPressure(id, it) }; return }
                 break
             }
             catch (error: ApiException) { if (!error.retryable) break }
@@ -251,6 +259,21 @@ class SafetyService : Service(), SensorEventListener {
         if (failed) {
             notifySelf(null, "서버 연결 실패 · 동료 호출 여부를 확인할 수 없습니다. 119 또는 반장에게 직접 연락하세요.", requestId)
         }
+    }
+
+    /** 사고 뒤 기압을 사건에 붙인다. 호출이 만들어진 뒤 따로 보내고, 실패해도 호출에는 영향이 없다. */
+    private fun sendImpactPressure(incidentId: String, reading: Barometer.Reading) {
+        scope.launch {
+            try { Repository(this@SafetyService).request("PUT", "/incidents/$incidentId/pressure", reading.body(Barometer.wallClock(reading.at))) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
+    /** 개발용 빌드의 기압 높이 시험 기록(PressureLog). 역할을 고른 폰에서만 남긴다. */
+    private fun logPressure(now: Long) {
+        if (PressureLog.role(this) == null) return
+        val reading = Barometer.summarize(pressure.filter { now - it.first <= PressureLog.WINDOW_MS }) ?: return
+        scope.launch { runCatching { PressureLog.record(this@SafetyService, "log", reading) } }
     }
 
     /**

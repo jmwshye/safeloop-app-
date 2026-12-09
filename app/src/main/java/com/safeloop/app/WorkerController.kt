@@ -130,7 +130,14 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  }
  fun checkIn(location:Map<String,Any?>?=null)=action {
   if(state.preview){update(state.attend().copy(prompts=if(Features.BREAK_CHECK_INS)scheduledPrompts(now) else emptyList()));event("출근 기록",state.zone)}
-  else{repository.request("POST","/attendances",mapOf("siteId" to repository.siteId,"location" to location));changed()}
+  else{
+   // 출근 버튼을 누른 순간부터 몇 초 기압을 읽는다(폰이 손에 있을 때). 출근 저장을 기다리게 하지 않는다.
+   val reading=if(Features.BAROMETER_RECORD)viewModelScope.async{runCatching{Barometer.read(app)}.getOrNull()} else null
+   val saved=try{repository.request("POST","/attendances",mapOf("siteId" to repository.siteId,"location" to location))}catch(e:Exception){reading?.cancel();throw e}
+   val attendanceId=(saved["attendance"] as? Map<*,*>)?.get("id") as? String
+   if(reading!=null){if(attendanceId!=null)viewModelScope.launch{sendBarometer(attendanceId,reading)} else reading.cancel()}
+   changed()
+  }
   // 출근하면 넘어짐 감지를 바로 켠다. 점검·동료 찍기를 건너뛰어도 감지 없이 일하지 않게. 끄는 것은 오늘 탭에서 할 수 있다.
   val watching=!state.preview&&state.currentShift!=null&&!state.monitoring&&runCatching{startMonitoring()}.isSuccess
   feedback=when{
@@ -139,6 +146,17 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    watching->"출근을 저장하고 움직임 감시를 켰어요. 폰은 몸에 지니고 일해 주세요."
    else->"출근을 저장했어요."
   }
+ }
+ /** 출근 보정 기압. 기압계가 없는 폰은 그 사실만 남긴다(기종별 비율). 실패해도 출근은 그대로라 알리지 않는다. */
+ private suspend fun sendBarometer(attendanceId:String,reading:Deferred<Barometer.Reading?>){
+  val r=reading.await()
+  if(r!=null)withContext(Dispatchers.IO){runCatching{PressureLog.record(app,"check_in",r)}}
+  val body=when{
+   r!=null->mapOf<String,Any?>("available" to true)+r.body(Barometer.wallClock(r.at))
+   !Barometer.available(app)->mapOf("available" to false)
+   else->return
+  }
+  try{repository.request("PUT","/attendances/$attendanceId/barometer",body)}catch(e:CancellationException){throw e}catch(_:Exception){}
  }
  fun checkOut(onSaved:()->Unit={})=action {
   if(state.preview){update(state.checkout());event("퇴근 기록","오늘 근무 마무리")}
