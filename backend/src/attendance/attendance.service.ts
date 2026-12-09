@@ -296,7 +296,7 @@ export class AttendanceService {
             ),
           );
         if (remaining && userId !== site.foremanUserId)
-          await autoPair(tx, remaining, site);
+          await autoPair(tx, remaining, site, true);
         await appendEvent(tx, {
           siteId: site.id,
           actorId: userId,

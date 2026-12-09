@@ -435,6 +435,16 @@ test(
         ).body.attendance;
         assert.equal(secondShift.locationStatus, 'inside');
         assert.equal(secondShift.buddyUserId, first.user.id);
+        // 짝이 반장에서 새로 출근한 동료로 바뀐 사람에게만 알린다. 막 출근한 사람은 화면에서 본다.
+        const buddyNotices = async (shiftId) =>
+          (
+            await db.query(
+              "SELECT count(*)::int AS n FROM site_notices WHERE kind='buddy_changed' AND entity_id=$1",
+              [shiftId],
+            )
+          ).rows[0].n;
+        assert.equal(await buddyNotices(firstShift.id), 1);
+        assert.equal(await buddyNotices(secondShift.id), 0);
         assert.equal(
           (await get('/attendances/today', first.token)).body.attendance
             .buddyUserId,
@@ -445,8 +455,23 @@ test(
         ).body;
         assert.equal(context.buddy.name, second.user.name);
         assert.equal(context.buddy.attendanceId, secondShift.id);
+        assert.equal(context.buddy.checkedOutAt, null);
         assert.equal(context.buddy.zone, profile.zone);
         assert.equal(context.buddy.callable, true);
+        // 짝이 먼저 퇴근했으면(반장이 먼저 퇴근한 경우처럼 짝이 바뀌지 않을 때) 퇴근 시각을 알린다.
+        await db.query(
+          'UPDATE attendances SET checked_out_at=now() WHERE id=$1',
+          [secondShift.id],
+        );
+        const leftBuddy = (
+          await get(`/attendances/${firstShift.id}/context`, first.token)
+        ).body.buddy;
+        assert.ok(leftBuddy.checkedOutAt);
+        assert.equal(leftBuddy.device, null);
+        await db.query(
+          'UPDATE attendances SET checked_out_at=NULL WHERE id=$1',
+          [secondShift.id],
+        );
         // 퇴근을 누르지 않은 채 출근 24시간이 지난 동료는 호출되지 않는다고 알린다.
         const moveCheckIn = (hours) =>
           db.query(
@@ -490,6 +515,12 @@ test(
           (await get(`/attendances/${secondShift.id}/context`, second.token))
             .body.buddy.device;
         assert.deepEqual(await peerDevice(), report.body.device);
+        // 30초마다 오던 휴대 상태가 2분 넘게 끊기면(앱이 강제로 꺼짐 등) 동료 화면에 '휴대 중'으로 두지 않는다.
+        await db.query(
+          "UPDATE shift_devices SET observed_at=now()-interval '3 minutes', received_at=now()-interval '3 minutes' WHERE attendance_id=$1",
+          [firstShift.id],
+        );
+        assert.equal((await peerDevice()).state, 'unverified');
         await db.query(
           "UPDATE shift_devices SET observed_at=now()-interval '6 minutes', received_at=now()-interval '6 minutes' WHERE attendance_id=$1",
           [firstShift.id],
@@ -698,33 +729,29 @@ test(
         );
         await put(risk, { task: 'ladder' }, first.token);
         await put(risk, { task: null }, first.token);
-        const highRiskPrompts = (
-          await get(`/attendances/${firstShift.id}/context`, first.token)
-        ).body.prompts;
-        assert.equal(
-          highRiskPrompts.filter((p) => p.kind === 'high_risk_start').length,
-          2,
-        );
-        assert.equal(
-          highRiskPrompts.filter((p) => p.kind === 'high_risk_end').length,
-          2,
-        );
-        // 시작 확인에 답하기 전에 고위험을 끝냈으면 시작 요청은 취소다. 끝 확인은 그대로 묻는다.
+        // 시작·끝 버튼을 직접 누른 사람에게 그 자리에서 "안전하신가요?"를 다시 묻지 않는다.
+        const contextPrompts = async () =>
+          (await get(`/attendances/${firstShift.id}/context`, first.token)).body
+            .prompts;
         assert.deepEqual(
-          highRiskPrompts
-            .filter((p) => p.kind === 'high_risk_start')
-            .map((p) => p.state),
-          ['cancelled', 'cancelled'],
+          (await contextPrompts()).filter((p) =>
+            p.kind.startsWith('high_risk'),
+          ),
+          [],
         );
-        assert.deepEqual(
-          highRiskPrompts
-            .filter((p) => p.kind === 'high_risk_end')
-            .map((p) => p.state),
-          ['pending', 'pending'],
-        );
-        const cancelledStart = highRiskPrompts.find(
+        // 예전에 만든 시작 확인은 답하기 전에 고위험을 끝냈으면 취소로 둔다.
+        const legacy = (
+          await db.query(
+            `INSERT INTO work_prompts(attendance_id,kind,due_at,expires_at) VALUES
+              ($1,'high_risk_start',now()-interval '2 minutes',now()+interval '13 minutes'),
+              ($1,'high_risk_end',now()-interval '1 minute',now()+interval '14 minutes') RETURNING id,kind`,
+            [firstShift.id],
+          )
+        ).rows;
+        const cancelledStart = (await contextPrompts()).find(
           (p) => p.kind === 'high_risk_start',
         );
+        assert.equal(cancelledStart.state, 'cancelled');
         assert.equal(
           (
             await put(
@@ -735,6 +762,9 @@ test(
           ).status,
           409,
         );
+        await db.query('DELETE FROM work_prompts WHERE id = ANY($1::uuid[])', [
+          legacy.map((p) => p.id),
+        ]);
         const assign = sitePath + '/buddy-assignment';
         assert.equal(
           (
@@ -761,6 +791,16 @@ test(
             .buddyUserId,
           northForeman.user.id,
         );
+        // 반장이 짝을 바꾸면 짝을 잃은 사람과 새 짝을 받은 사람 모두 알림을 받는다.
+        const buddyNotices = async (shiftId) =>
+          (
+            await db.query(
+              "SELECT count(*)::int AS n FROM site_notices WHERE kind='buddy_changed' AND entity_id=$1",
+              [shiftId],
+            )
+          ).rows[0].n;
+        assert.equal(await buddyNotices(secondShift.id), 1);
+        assert.equal(await buddyNotices(firstShift.id), 2);
       },
     );
 

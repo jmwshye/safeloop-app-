@@ -23,6 +23,7 @@ import {
   recordCorrections,
 } from '../database/record-schema.js';
 import { appendEvent, eventHash, siteAccess } from './records.js';
+import { enqueueNotice } from './notices.js';
 import { riskReports } from '../database/risk-schema.js';
 
 // The private owner link lives in the report, never in the shared timeline.
@@ -274,6 +275,14 @@ export class RecordsService {
         type: 'correction.' + status,
         source: 'human',
         details: { correctionId: id, note },
+      });
+      // 정정을 요청한 사람에게 결과가 나왔다고 알린다. 기록을 직접 열기 전에는 알 수 없었다.
+      await enqueueNotice(tx, {
+        siteId,
+        recipientId: item.requesterId,
+        kind: 'correction_reviewed',
+        entityId: id,
+        uniqueKey: `correction:${id}:${status}`,
       });
       return reviewedCorrection(updated, anonymous);
     });

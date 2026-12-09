@@ -222,7 +222,7 @@
 
 | 응답 필드 | 의미 |
 | --- | --- |
-| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID, `zone`은 근무 구역(미확인 시 `null`), `callable`은 지금 사건이 나면 이 동료에게 호출이 가는지. 현장 반장이거나, 이 현장에서 퇴근하지 않았고 출근 24시간이 지나지 않은 근무가 있으면 `true`(출근 전·퇴근·24시간 지난 근무는 `false`) |
+| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID(오늘 출근 전이면 `null`), `checkedOutAt`은 동료가 오늘 근무를 이미 퇴근했으면 그 시각(아니면 `null`. 반장이 먼저 퇴근해도 짝은 그대로라 앱이 서로 찍기 안내를 바꾸는 데 씀), `zone`은 근무 구역(미확인 시 `null`), `callable`은 지금 사건이 나면 이 동료에게 호출이 가는지. 현장 반장이거나, 이 현장에서 퇴근하지 않았고 출근 24시간이 지나지 않은 근무가 있으면 `true`(출근 전·퇴근·24시간 지난 근무는 `false`) |
 | `device` | 내 기기 휴대 상태 |
 | `peerChecks[]` | `checkerUserId`가 `attendanceId`의 작업자를 확인한 기록. 결과는 `outcome`, 사진은 `photoId`, 시각은 `checkedAt` |
 | `prompts[]` | 응답할 안전 확인 알림. `id`, `kind`, `state`, 시작 `dueAt`, 만료 `expiresAt` |
@@ -247,7 +247,7 @@
 **기기 휴대 상태 기록** · `PUT /attendances/{id}/device-status`
 
 - **요청** `state`는 `carried`(휴대) 또는 `not_carried`(미휴대). `observedAt`은 측정 시각.
-- **응답** `device.state`와 `device.lastSeenAt`. 5분간 새 신호가 없으면 `unverified`.
+- **응답** `device.state`와 `device.lastSeenAt`. 5분 안에 잰 값만 받는다. 앱은 30초마다 보내고, 2분간 새 신호가 없으면 `unverified`(동료 화면 '연결 미확인').
 
 **고위험 작업 시작·종료** · `PUT /attendances/{id}/high-risk`
 
@@ -260,7 +260,7 @@
 - **요청** 내 `prompts[]` 중 `state=pending`인 알림에 `{"response":"okay"}` 또는 `{"response":"help_needed"}`.
 - **응답** `prompt`. 도움 요청 후 진행 중 사건 조회
 - **15분 미응답** · `unverified`로 처리. 긴급 호출 없음
-- **알림 종류** `break_return`(휴식 복귀), `shift_change`(교대), `high_risk_start`·`high_risk_end`(고위험 작업 시작·종료).
+- **알림 종류** `break_return`(휴식 복귀), `shift_change`(교대). `high_risk_start`·`high_risk_end`는 예전 기록에만 있다. 고위험 작업 시작·끝 버튼은 본인이 누르므로 그 자리에서 다시 묻지 않는다.
 
 ## 긴급 호출·119
 
@@ -479,6 +479,8 @@
 | `incident_worker_safe`의 `responderId` | 그때 현장으로 가는 사람. 앱은 이 사람에게만 소리를 내고 나머지는 소리 없이 알림을 바꾼다. 가는 사람이 없으면 빠진다 |
 | `work_prompt` / `high_risk` / `high_risk_end` | 내 근무 확인 / 동료 고위험 작업 시작 / 종료 |
 | `safety_review` / `risk_action` | 반장 점검 요청 목록 / 위험 신고 상세 갱신 |
+| `buddy_changed` | 내 안전 동료가 바뀜(동료 출퇴근, 반장 지정). `entityId`는 내 근무 |
+| `correction_reviewed` | 내가 보낸 정정 요청이 수락·반려됨. `entityId`는 정정 요청 |
 
 ## 사진
 
