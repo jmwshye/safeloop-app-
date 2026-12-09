@@ -25,4 +25,11 @@ class PendingSignalTest {
         prefs.edit().putString("attendanceId", "shift-2").commit()
         assertNull(pendingSignalFor(prefs, "session-1", "site-1"))
     }
+
+    @Test fun serviceRetriesSoonThenEveryThirtySecondsForHalfAnHour() {
+        // WorkManager가 멈춘 망에서도 서비스가 직접 다시 보낸다. 처음엔 빨리, 그 뒤 30초마다.
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 30_000L, 30_000L), (0..4).map(SignalRetry::delayMs))
+        val tries = generateSequence(0) { it + 1 }.runningFold(0L) { sum, i -> sum + SignalRetry.delayMs(i) }.takeWhile { it < SignalRetry.WINDOW_MS }.count() - 1
+        assertTrue("30분 동안 50번 넘게 시도: $tries", tries > 50)
+    }
 }

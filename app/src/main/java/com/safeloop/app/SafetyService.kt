@@ -36,6 +36,8 @@ class SafetyService : Service(), SensorEventListener {
     private var monitorSession: String? = null
     private var monitorSite = ""
     private var monitorUid: String? = null
+    /** 서버에 닿지 못한 신호를 서비스가 직접 다시 보내는 작업. 하나만 돈다 */
+    private var signalRetry: Job? = null
     private val prefs by lazy { getSharedPreferences("safeloop", MODE_PRIVATE) }
     /** 감시 중 받은 가장 새 위치. 충격 신호에 넣는다. 다른 앱이 위치를 받지 않아도 사건 위치가 비지 않게 한다(U12). */
     @Volatile private var lastFix: Location? = null
@@ -105,6 +107,8 @@ class SafetyService : Service(), SensorEventListener {
         if (!preview) {
             if (shareLocation) watchLocation()
             scope.launch { heartbeat(shareLocation) }
+            // 서비스가 다시 켜졌을 때 이 근무의 못 보낸 신호가 남아 있으면 이어서 다시 보낸다.
+            pendingSignalFor(prefs, monitorSession, monitorSite)?.takeIf { it.isNotBlank() }?.let(::retrySignal)
         }
     }
 
@@ -258,7 +262,39 @@ class SafetyService : Service(), SensorEventListener {
         }
         if (failed) {
             notifySelf(null, "서버 연결 실패 · 동료 호출 여부를 확인할 수 없습니다. 119 또는 반장에게 직접 연락하세요.", requestId)
+            retrySignal(requestId)
         }
+    }
+
+    /**
+     * 서버에 닿지 못한 신호를 감시 서비스가 직접 계속 다시 보낸다(SignalRetry.WINDOW_MS 동안).
+     * WorkManager 재전송은 휴대폰이 인터넷을 '확인된' 망으로 볼 때만 돌아서, 로그인 화면이 있는 와이파이나 막힌 망에서는 멈출 수 있다.
+     * 같은 requestId와 몸체로 보내므로 WorkManager·앱의 '다시 시도'와 겹쳐도 사건은 하나다.
+     */
+    private fun retrySignal(requestId: String) {
+        if (signalRetry?.isActive == true) return
+        val expected = OfflineIdentity(monitorUid, monitorSession, monitorSite)
+        signalRetry = scope.launch {
+            val repo = Repository(this@SafetyService)
+            val until = SystemClock.elapsedRealtime() + SignalRetry.WINDOW_MS
+            var attempt = 0
+            while (SystemClock.elapsedRealtime() < until) {
+                delay(SignalRetry.delayMs(attempt++))
+                if (!signalUnresolved(requestId, expected, repo)) return@launch
+                try {
+                    val id = repo.recoverSignal(requestId, expected) ?: return@launch
+                    notifySelf(id, "늦었지만 신호가 서버에 전달됐어요. 앱에서 안전 상태를 확인해 주세요.", requestId)
+                    return@launch
+                } catch (e: CancellationException) { throw e }
+                catch (error: ApiException) { if (!error.retryable) return@launch }
+                catch (_: IOException) { }
+            }
+        }
+    }
+
+    private fun signalUnresolved(requestId: String, expected: OfflineIdentity, repo: Repository) = synchronized(Repository.signalLock) {
+        prefs.getString("localAlert", null) == requestId && prefs.getString("pendingSignal", null) != null &&
+            prefs.getString("localCallId", null) == null && expected.matches(repo.identity)
     }
 
     /** 개발용 빌드의 기압 높이 시험 기록(PressureLog). 역할을 고른 폰에서만 남긴다. */
@@ -289,6 +325,8 @@ class SafetyService : Service(), SensorEventListener {
                 catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (id != null) notifySelf(id, "앞 신호를 서버에 보냈어요. 앱에서 안전 상태를 확인해 주세요.", requestId)
         }
+        // 다시 보내기 작업이 이미 끝났으면(30분 지남) 새로 시작한다.
+        retrySignal(requestId)
     }
 
     /** 감지 시험 기록: 충격 10초 전부터 관찰이 끝난 지금까지. 파일 쓰기는 화면 스레드 밖에서 한다. */
@@ -334,6 +372,13 @@ class SafetyService : Service(), SensorEventListener {
 }
 
 /** 이 근무에서 아직 서버에 보내지 못한 충격 신호의 requestId. 없으면 null. 다른 로그인·현장·근무의 신호는 이 근무의 것이 아니다. */
+/** 서비스가 직접 신호를 다시 보내는 간격: 5·10·20초, 그 뒤로는 30초마다. 30분 동안 */
+internal object SignalRetry {
+    const val WINDOW_MS = 30 * 60_000L
+    private val STEPS = longArrayOf(5_000, 10_000, 20_000)
+    fun delayMs(attempt: Int): Long = STEPS.getOrElse(attempt) { 30_000L }
+}
+
 internal fun pendingSignalFor(prefs: SharedPreferences, session: String?, site: String): String? {
     val saved = prefs.getString("pendingSignal", null) ?: return null
     if (prefs.getString("signalSession", null) != session || prefs.getString("signalSite", null) != site ||
