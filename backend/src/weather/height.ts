@@ -15,7 +15,7 @@ const DEFAULT_TA_C = 15;
 
 /** 폰 기압을 몇 초 중앙값으로 읽었을 때의 순간 오차(m). 앱 FloorEstimate.SINGLE_SENSOR_M과 같은 값 */
 export const SENSOR_M = 0.5;
-/** 기상청 현지기압의 해상도(hPa). 0.1로 가정했다. 실제 응답으로 확인해야 한다 */
+/** 기상청 현지기압의 해상도(hPa). 12/9 실제 응답에서 0.1hPa 단위로 확인했다 */
 export const RESOLUTION_HPA = 0.1;
 /** 출근 뒤 폰 기압계가 흘러가는 양(m/시간). 체온·햇빛. 앱 FloorEstimate.DRIFT_M_PER_H와 같은 값 */
 export const DRIFT_M_PER_H = 0.5;

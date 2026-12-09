@@ -9,7 +9,21 @@ import {
 export type Fetcher = (
   url: string,
   init: { signal: AbortSignal },
-) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+) => Promise<{
+  ok: boolean;
+  status: number;
+  headers: { get(name: string): string | null };
+  arrayBuffer(): Promise<ArrayBuffer>;
+}>;
+
+/** 문자셋을 모르거나 읽을 수 없으면 UTF-8로 읽는다 */
+export function decode(body: ArrayBuffer, charset?: string) {
+  try {
+    return new TextDecoder(charset || 'utf-8').decode(body);
+  } catch {
+    return new TextDecoder('utf-8').decode(body);
+  }
+}
 
 /**
  * 기상청 API허브 호출. 서버에서만 부른다. 인증키는 서버 환경변수(KMA_AUTH_KEY)에만 두고 기록에 남기지 않는다.
@@ -42,7 +56,11 @@ export class KmaClient {
         });
         // 인증키가 든 주소는 오류에 담지 않는다.
         if (!res.ok) throw new Error(`KMA HTTP ${res.status}`);
-        return await res.text();
+        // 지점정보는 EUC-KR, 매분자료는 UTF-8로 온다(12/9 확인). 응답이 밝힌 문자셋으로 읽는다.
+        const charset = /charset=([\w-]+)/i.exec(
+          res.headers.get('content-type') ?? '',
+        )?.[1];
+        return decode(await res.arrayBuffer(), charset);
       } catch (error) {
         last = error;
         if (attempt < 2) await this.sleep(500 * 2 ** attempt);

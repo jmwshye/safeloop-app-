@@ -90,7 +90,7 @@ export class WeatherService {
           name: s.name,
           latitude: s.latitude,
           longitude: s.longitude,
-          heightPa: s.heightPa,
+          elevationM: s.elevationM,
           distanceKm: Math.round(s.distanceKm * 10) / 10,
         });
       } catch {

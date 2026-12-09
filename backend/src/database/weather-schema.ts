@@ -22,8 +22,8 @@ export type WeatherStation = {
   name: string;
   latitude: number;
   longitude: number;
-  /** 기압계 해발고도(m). 기상청이 주지 않으면 null */
-  heightPa: number | null;
+  /** 지점 해발고도(m, 지점정보 HT). 기압계 높이가 아니다. 모르면 null */
+  elevationM: number | null;
   distanceKm: number;
 };
 

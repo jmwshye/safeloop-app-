@@ -33,17 +33,23 @@ test('기상청 시각은 한국 시각(분 단위)으로 주고받는다', () =
 });
 
 test('매분자료는 머리줄 이름으로 읽고, 없으면 명세 순서로 읽는다', () => {
+  // 12/9 실제 응답(disp=1)과 같은 모양: 설명 줄, 두 줄 머리(STN 아래 ID), 쉼표, 줄 끝의 =
   const withHeader = [
     '#START7777',
-    '# YYMMDDHHMI,STN,WD1,WS1,WDS,WSS,WD10,WS10,TA,RE,RN-15m,RN-60m,RN-12H,RN-DAY,HM,PA,PS,TD',
-    '202612081201,401,270.1,2.1,280.0,4.0,265.0,3.2,4.5,0,0,0,0,0,40.0,1011.3,1015.2,-8.1,=',
-    '202612081200,401,270.1,2.1,280.0,4.0,265.0,3.2,4.4,0,0,0,0,0,40.0,-99.9,1015.2,-8.1,=',
+    '#  PA     : 1분 평균 현지기압 (hPa) ',
+    '#  *) -50 이하면 관측이 없거나, 에러처리된 것을 표시 ',
+    '# YYMMDDHHMI   STN    WD1    WS1    WDS    WSS   WD10   WS10     TA     RE RN-15m RN-60m RN-12H RN-DAY     HM     PA     PS     TD',
+    '#        KST    ID    deg    m/s    deg    m/s    deg    m/s      C      1     mm     mm     mm     mm      %    hPa    hPa     C',
+    '202612081201,401,270.1,2.1,280.0,4.0,265.0,3.2,4.5,-99.9,0.0,0.0,0.0,0.5,40.0,1011.3,1015.2,-8.1,=',
+    '202612081200,401,270.1,2.1,280.0,4.0,265.0,3.2,-99.9,-99.9,0.0,0.0,0.0,0.5,40.0,-99.9,1015.2,-8.1,=',
     '#7777END',
   ].join('\n');
   const rows = parseMinuteData(withHeader);
   assert.equal(rows.length, 2);
-  // 시각 순서로 정렬하고, 결측(-99.9)은 null로 둔다.
+  // 시각 순서로 정렬하고, 결측(-50 이하, 예: -99.9)은 null로 둔다.
+  assert.equal(rows[0].stn, 401);
   assert.equal(rows[0].pa, null);
+  assert.equal(rows[0].ta, null);
   assert.equal(rows[1].pa, 1011.3);
   assert.equal(rows[1].ta, 4.5);
   assert.equal(rows[1].ws10, 3.2);
@@ -55,27 +61,43 @@ test('매분자료는 머리줄 이름으로 읽고, 없으면 명세 순서로 
   assert.equal(one.pa, 1011.2);
 });
 
-test('지점정보에서 좌표와 기압계 높이를 읽고 가까운 순서로 고른다', () => {
+// 12/9 실제 지점정보 응답의 머리줄. 두 줄로 나뉜 이름(STN/ID, LAU/ID, STN/AD)을 글자 위치로 붙인다.
+const STATION_HEADER = [
+  '#START7777',
+  '#   STN_ID : 지점번호',
+  '#      LON : 경도(degree) / LAT : 위도(degree)',
+  '# STN           LON           LAT STN_SP          HT     HT_WD  LAU STN STN_KO               STN_EN               FCT_ID   LAW_ID    BASIN LAW_ADDR',
+  '#  ID         degee        degree --------         m         m   ID  AD -------------------- -------------------- -------- ---------- ---- ----------',
+];
+// 실제 응답처럼 고정폭으로 맞춘 가상 지점 줄
+const stationRow = (stn, lon, lat, ht, name) =>
+  `${String(stn).padStart(5)}  ${lon.toFixed(8)}   ${lat.toFixed(8)} 41211110 ${ht.toFixed(2).padStart(11)}     10.00 4111 109 ${name.padEnd(20)} ----                 11B10101 1111017800  101 가상시 가상동`;
+
+test('지점정보는 두 줄 머리를 붙여 읽고 가까운 순서로 고른다', () => {
   const text = [
-    '#  STN_ID  LON  LAT  STN_SP  HT  HT_PA  HT_TA  HT_WD  HT_RN  STN_AD  STN_KO',
-    '   401  127.01  37.51  0  30.0  31.0  1.5  10.0  0.5  0  가동',
-    '   402  127.00  37.50  0  20.0  -999  1.5  10.0  0.5  0  나동',
-    '   403  127.10  37.60  0  40.0  41.0  1.5  10.0  0.5  0  다동',
+    ...STATION_HEADER,
+    stationRow(401, 127.01, 37.51, 30.5, '가동'),
+    stationRow(402, 127.0, 37.6, 20.25, '나동'),
+    stationRow(403, 127.1, 37.6, 40, '다동'),
+    '#7777END',
   ].join('\n');
   const stations = parseStations(text);
   assert.deepEqual(
-    stations.map((s) => [s.stn, s.heightPa]),
+    stations.map((s) => [s.stn, s.name, s.elevationM]),
     [
-      [401, 31],
-      [402, null],
-      [403, 41],
+      [401, '가동', 30.5],
+      [402, '나동', 20.25],
+      [403, '다동', 40],
     ],
   );
-  // 기압계 높이를 주는 지점을 먼저, 그 안에서 가까운 순서
+  // 머리줄이 없으면 실제 응답의 열 순서로 읽는다.
+  const [bare] = parseStations(stationRow(401, 127.01, 37.51, 30.5, '가동'));
+  assert.equal(bare.name, '가동');
+  assert.equal(bare.elevationM, 30.5);
   const near = nearestStations({ latitude: 37.5, longitude: 127 }, stations, 3);
   assert.deepEqual(
     near.map((s) => s.stn),
-    [401, 403, 402],
+    [401, 402, 403],
   );
   assert.ok(near[0].distanceKm > 1 && near[0].distanceKm < 2);
 });
@@ -239,13 +261,30 @@ test(
         return;
       }
       if (url.pathname.endsWith('/stn_inf.php')) {
+        // 실제처럼 EUC-KR로 보낸다. 지점 이름: 가지점·나지점·다지점
+        const eucKr = {
+          901: [0xb0, 0xa1, 0xc1, 0xf6, 0xc1, 0xa1],
+          902: [0xb3, 0xaa, 0xc1, 0xf6, 0xc1, 0xa1],
+          903: [0xb4, 0xd9, 0xc1, 0xf6, 0xc1, 0xa1],
+        };
+        const rows = [
+          [901, 127.01, 37.51, 30],
+          [902, 127.0, 37.5, 20],
+          [903, 127.1, 37.6, 40],
+        ].flatMap(([stn, lon, lat, ht]) => {
+          const [before, after] = stationRow(stn, lon, lat, ht, '@').split('@');
+          return [
+            Buffer.from(before),
+            Buffer.from(eucKr[stn]),
+            Buffer.from(after.replace('가상시 가상동', 'X') + '\n'),
+          ];
+        });
+        res.writeHead(200, { 'content-type': 'text/plain;charset=EUC-KR' });
         res.end(
-          [
-            '#  STN_ID  LON  LAT  STN_SP  HT  HT_PA  HT_TA  HT_WD  HT_RN  STN_AD  STN_KO',
-            '   901  127.01  37.51  0  30.0  31.0  1.5  10.0  0.5  0  가지점',
-            '   902  127.00  37.50  0  20.0  -999  1.5  10.0  0.5  0  나지점',
-            '   903  127.10  37.60  0  40.0  41.0  1.5  10.0  0.5  0  다지점',
-          ].join('\n'),
+          Buffer.concat([
+            Buffer.from(STATION_HEADER.slice(3).join('\n') + '\n'),
+            ...rows,
+          ]),
         );
         return;
       }
@@ -253,7 +292,8 @@ test(
       const from = kstToMs(url.searchParams.get('tm1'));
       const to = kstToMs(url.searchParams.get('tm2'));
       const lines = [
-        '# YYMMDDHHMI,STN,WD1,WS1,WDS,WSS,WD10,WS10,TA,RE,RN-15m,RN-60m,RN-12H,RN-DAY,HM,PA,PS,TD',
+        '# YYMMDDHHMI   STN    WD1    WS1    WDS    WSS   WD10   WS10     TA     RE RN-15m RN-60m RN-12H RN-DAY     HM     PA     PS     TD',
+        '#        KST    ID    deg    m/s    deg    m/s    deg    m/s      C      1     mm     mm     mm     mm      %    hPa    hPa     C',
       ];
       for (const [at, pa] of [...(series.get(stn) ?? new Map())].sort(
         (a, b) => a[0] - b[0],
@@ -377,6 +417,8 @@ test(
     assert.equal(calibrated.calibration.status, 'ok');
     assert.equal(calibrated.calibration.offsetHpa, -2);
     assert.equal(calibrated.calibration.station.stn, 901);
+    // EUC-KR 지점 이름을 깨지지 않게 읽는다.
+    assert.equal(calibrated.calibration.station.name, '가지점');
     assert.equal(calibrated.calibration.atSite, true);
     const stations = (
       await db.query(
