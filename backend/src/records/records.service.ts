@@ -26,11 +26,15 @@ import { appendEvent, eventHash, siteAccess } from './records.js';
 import { riskReports } from '../database/risk-schema.js';
 
 // The private owner link lives in the report, never in the shared timeline.
+// 익명 신고자에게는 자기 신고 기록과 그 신고 기록을 고치는 정정만 보인다. 같은 위험의 조치 기록에
+// 다른 사람이 낸 정정(메모·반장 답)은 그 사람의 기록이라 신고자에게 보이지 않는다(8편).
 function personalEvent(userId: string) {
   return or(
     eq(auditEvents.actorId, userId),
     eq(auditEvents.subjectId, userId),
-    sql`((${auditEvents.type} = 'risk.reported' OR ${auditEvents.type} LIKE 'correction.%')
+    sql`((${auditEvents.type} = 'risk.reported'
+        OR (${auditEvents.type} LIKE 'correction.%' AND EXISTS (SELECT 1 FROM ${auditEvents} AS corrected
+          WHERE corrected.id = ${auditEvents.correctsId} AND corrected.type = 'risk.reported')))
       AND EXISTS (SELECT 1 FROM ${riskReports} WHERE ${riskReports.siteId} = ${auditEvents.siteId}
       AND ${riskReports.id} = ${auditEvents.entityId} AND ${riskReports.anonymous}
       AND ${riskReports.reporterId} = ${userId}))`,
