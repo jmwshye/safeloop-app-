@@ -20,9 +20,6 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.math.sqrt
 
-/** 사고 기압으로 쓰는 감지 직전 구간(ms). 충격을 지켜본 뒤라 폰이 멈춘 자리의 기압이다 */
-private const val IMPACT_PRESSURE_MS = 4_000L
-
 class SafetyService : Service(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -198,12 +195,17 @@ class SafetyService : Service(), SensorEventListener {
         if (!detected) return
         val detectedAt = Instant.now()
         val localId = UUID.randomUUID().toString()
+        // 충격 뒤 기압(경보가 울리는 자리의 높이). 충격 전 값은 넣지 않는다. 기록·시험용이고 호출과 따로 보낸다(Repository.sendSignalPressure).
+        // 감지는 충격 뒤 WATCH_MS가 지나야 끝나므로, 센서 시각의 차이로 충격 시각을 이 시계(elapsedRealtime)로 옮긴다.
+        val impactAt = now - (at - detector.lastImpactAt)
+        val impactPressure = if (Features.BAROMETER_RECORD) Barometer.afterImpact(pressure.toList(), impactAt) else null
         synchronized(Repository.signalLock) {
             val attendanceId = prefs.getString("attendanceId", null)
             pendingSignalFor(prefs, monitorSession, monitorSite)?.let { realert(it, detectedAt.toEpochMilli()); return }
             // v1 판정은 휴대폰에 저장하고, 확인 화면은 서버 등록 전에 열 수 있다.
             prefs.edit().putString("localAlert", localId).remove("localCallId").remove("pendingSignal").remove("signalFailed")
                 .remove("signalReply").remove("signalReplySent")
+                .putString("signalPressure", impactPressure?.let { org.json.JSONObject(it.body(Barometer.wallClock(it.at))).toString() })
                 .putLong("signalAt", detectedAt.toEpochMilli()).putString("signalSession", monitorSession)
                 .putString("signalSite", monitorSite).putString("signalAttendance", attendanceId)
                 .putString("lastAssessment", assessment?.toJson()?.put("alert", localId)?.toString()).apply()
@@ -220,12 +222,10 @@ class SafetyService : Service(), SensorEventListener {
         val window = samples.map { (at, g) -> mapOf("offsetMs" to (at - now).toInt(), "accelerationG" to g.coerceIn(0.0, 1000.0)) }
         val peakG = detector.lastDetectedPeakG.coerceIn(0.0, 1000.0)
         notifySelf(null, "움직임 변화가 감지되었습니다. 지금 안전 상태를 확인해 주세요.", localId)
-        // 충격 뒤 몇 초의 기압(경보가 울리는 자리의 높이). 기록·시험용이고 호출과 따로 보낸다.
-        val impactPressure = if (Features.BAROMETER_RECORD) Barometer.summarize(pressure.filter { now - it.first <= IMPACT_PRESSURE_MS }) else null
-        scope.launch { reportSignal(localId, detectedAt, peakG, window, impactPressure) }
+        scope.launch { reportSignal(localId, detectedAt, peakG, window) }
     }
 
-    private suspend fun reportSignal(requestId: String, detectedAt: Instant, peakG: Double?, window: List<Map<String, Any>>, impactPressure: Barometer.Reading? = null) {
+    private suspend fun reportSignal(requestId: String, detectedAt: Instant, peakG: Double?, window: List<Map<String, Any>>) {
         val repo = Repository(this)
         val expected = repo.identity
         if (expected.sessionId != monitorSession || expected.siteId != monitorSite) return
@@ -243,7 +243,7 @@ class SafetyService : Service(), SensorEventListener {
             if (repo.sessionId != monitorSession || repo.siteId != monitorSite) return
             try {
                 val id = repo.recoverSignal(requestId, expected)
-                if (id != null) { impactPressure?.let { sendImpactPressure(id, it) }; return }
+                if (id != null) return
                 break
             }
             catch (error: ApiException) { if (!error.retryable) break }
@@ -258,14 +258,6 @@ class SafetyService : Service(), SensorEventListener {
         }
         if (failed) {
             notifySelf(null, "서버 연결 실패 · 동료 호출 여부를 확인할 수 없습니다. 119 또는 반장에게 직접 연락하세요.", requestId)
-        }
-    }
-
-    /** 사고 뒤 기압을 사건에 붙인다. 호출이 만들어진 뒤 따로 보내고, 실패해도 호출에는 영향이 없다. */
-    private fun sendImpactPressure(incidentId: String, reading: Barometer.Reading) {
-        scope.launch {
-            try { Repository(this@SafetyService).request("PUT", "/incidents/$incidentId/pressure", reading.body(Barometer.wallClock(reading.at))) }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
 

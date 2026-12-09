@@ -47,6 +47,16 @@ object Barometer {
         return Reading(median, n, values.last() - values.first(), kept[n / 2].first)
     }
 
+    /**
+     * 사고 기압: 충격 시각(impactAt, elapsedRealtime ms)부터 IMPACT_SETTLE_MS 뒤의 표본만 쓴다.
+     * 충격 전(떨어지기 전 높이·떨어지는 중) 값이 섞이면 떨어진 높이만큼 흔들림이 커져 서버가 큰 추락일수록 '불안정'으로 본다.
+     */
+    fun afterImpact(samples: List<Pair<Long, Float>>, impactAt: Long): Reading? =
+        summarize(samples.filter { it.first >= impactAt + IMPACT_SETTLE_MS })
+
+    /** 충격 뒤 기압계가 자리 잡는 시간(ms). 센서 안쪽 거르기로 바로 새 값이 되지 않는다 */
+    const val IMPACT_SETTLE_MS = 500L
+
     fun available(context: Context) =
         (context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)?.getDefaultSensor(Sensor.TYPE_PRESSURE) != null
 

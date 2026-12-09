@@ -27,6 +27,16 @@ class BarometerTest {
         assertEquals(1000.0, r.hpa, 0.001)
     }
 
+    @Test fun impactReadingLeavesOutTheFall() {
+        // 6m 위(약 0.72hPa 낮음)에 있다가 5000ms에 떨어졌다. 감지는 8000ms. 충격 전 값이 섞이면 흔들림이 0.72hPa가 된다.
+        val samples = (0..40).map { it * 200L to if (it * 200L < 5000) 999.28f else 1000.0f }
+        val r = Barometer.afterImpact(samples, impactAt = 5000)!!
+        assertEquals(1000.0, r.hpa, 0.001)
+        assertEquals(0.0, r.spreadHpa, 0.001)
+        // 충격 뒤 자리 잡는 0.5초는 뺀다.
+        assertEquals(samples.count { it.first >= 5000 + Barometer.IMPACT_SETTLE_MS }, r.samples)
+    }
+
     @Test fun outOfRangeAndEmptyGiveNothing() {
         assertNull(Barometer.summarize(emptyList()))
         assertNull(Barometer.summarize(listOf(0L to 0f, 1L to Float.NaN, 2L to 2000f)))
