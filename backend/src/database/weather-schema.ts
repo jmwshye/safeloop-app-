@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -91,11 +92,15 @@ export const barometerCalibrations = pgTable(
 );
 
 /** 사고 폰이 충격 뒤 읽은 기압. 사건마다 한 번(다시 보내면 처음 값 유지) */
+/**
+ * 사고 뒤 폰 기압. 같은 읽은 값(capturedAt)을 다시 보내면 처음 값을 둔다.
+ * 응답 없음 사건에 새 충격이 오면 사건은 그대로 이어지므로, 새 충격의 기압은 줄을 덧붙이고 추정은 가장 늦은 값으로 한다.
+ */
 export const incidentPressures = pgTable(
   'incident_pressures',
   {
     incidentId: uuid('incident_id')
-      .primaryKey()
+      .notNull()
       .references(() => incidents.id, { onDelete: 'cascade' }),
     hpa: doublePrecision('hpa').notNull(),
     samples: integer('samples').notNull(),
@@ -103,7 +108,10 @@ export const incidentPressures = pgTable(
     capturedAt: time('captured_at').notNull(),
     createdAt: time('created_at').notNull(),
   },
-  (t) => [check('incident_pressures_hpa', sql`${t.hpa} BETWEEN 300 AND 1100`)],
+  (t) => [
+    primaryKey({ columns: [t.incidentId, t.capturedAt] }),
+    check('incident_pressures_hpa', sql`${t.hpa} BETWEEN 300 AND 1100`),
+  ],
 );
 
 export type HeightTerms = Record<string, number>;

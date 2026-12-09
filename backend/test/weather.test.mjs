@@ -308,13 +308,21 @@ test(
 
     const ids = [];
     const siteId = randomUUID();
+    // 좌표가 없는 현장(관측소를 고를 수 없음)
+    const bareSiteId = randomUUID();
+    const siteIds = [siteId, bareSiteId];
     let app;
     t.after(async () => {
       try {
         await app?.close();
-        await db.query('DELETE FROM incidents WHERE site_id=$1', [siteId]);
-        await db.query('DELETE FROM attendances WHERE site_id=$1', [siteId]);
-        await db.query('DELETE FROM sites WHERE id=$1', [siteId]);
+        await db.query('DELETE FROM incidents WHERE site_id=ANY($1::uuid[])', [
+          siteIds,
+        ]);
+        await db.query(
+          'DELETE FROM attendances WHERE site_id=ANY($1::uuid[])',
+          [siteIds],
+        );
+        await db.query('DELETE FROM sites WHERE id=ANY($1::uuid[])', [siteIds]);
         await db.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [ids]);
       } finally {
         await db.end();
@@ -568,6 +576,89 @@ test(
     ).rows[0];
     assert.equal(filled.status, 'ok');
     assert.ok(Math.abs(filled.offset_hpa + 2) < 1e-9);
+
+    // 응답 없음 사건에 새 충격이 오면 사건은 이어진다. 새 충격의 기압은 덧붙이고 추정은 가장 늦은 값으로 한다.
+    const repeatId = randomUUID();
+    await db.query(
+      "update incidents set status='closed', closed_at=now() where id=$1",
+      [incidentId],
+    );
+    await db.query(
+      "insert into incidents(id,worker_id,site_id,attendance_id,foreman_id,zone,source,status,created_at) values ($1,$2,$3,$4,$5,'A동 2층','abnormal_movement','awaiting_worker',$6)",
+      [
+        repeatId,
+        worker.id,
+        siteId,
+        attendance.id,
+        foreman.id,
+        new Date(now - 30 * MIN),
+      ],
+    );
+    // 처음 충격: 1008.0 → 출근한 곳(1009.0)보다 약 8.4m 위
+    const before = await ok(worker, `/incidents/${repeatId}/pressure`, 'PUT', {
+      hpa: 1008.0,
+      samples: 12,
+      spreadHpa: 0.05,
+      capturedAt: new Date(now - 30 * MIN).toISOString(),
+    });
+    assert.ok(
+      Math.abs(before.height.centerM - 8.36) < 0.15,
+      JSON.stringify(before.height),
+    );
+    // 새 충격: 1005.4 → 약 30m 위
+    const after = await ok(worker, `/incidents/${repeatId}/pressure`, 'PUT', {
+      hpa: 1005.4,
+      samples: 12,
+      spreadHpa: 0.05,
+      capturedAt: new Date(now - MIN).toISOString(),
+    });
+    assert.ok(
+      Math.abs(after.height.centerM - 30.15) < 0.15,
+      JSON.stringify(after.height),
+    );
+    assert.ok(
+      after.height.history.some((h) => Math.abs(h.centerM - 8.36) < 0.15),
+    );
+    assert.deepEqual(
+      (
+        await db.query(
+          'select hpa from incident_pressures where incident_id=$1 order by captured_at',
+          [repeatId],
+        )
+      ).rows.map((r) => r.hpa),
+      [1008, 1005.4],
+    );
+
+    // 현장 좌표가 없으면 관측소를 고를 수 없다. 기다려도 바뀌지 않으니 발표 대기가 아니라 기준 없음으로 둔다.
+    await db.query(
+      'insert into sites(id,name,code,foreman_user_id) values($1,$2,$3,$4)',
+      [
+        bareSiteId,
+        '좌표 없는 현장',
+        'W' + bareSiteId.slice(0, 7).toUpperCase(),
+        foreman.id,
+      ],
+    );
+    const bareAttendance = (
+      await db.query(
+        "insert into attendances(user_id,site_id,work_date,checked_in_at,zone,location_status) values($1,$2,$3,$4,'A동 2층','unverified') returning id",
+        [stranger.id, bareSiteId, workDate, new Date(now - 5 * MIN)],
+      )
+    ).rows[0];
+    const bare = await ok(
+      stranger,
+      `/attendances/${bareAttendance.id}/barometer`,
+      'PUT',
+      {
+        available: true,
+        hpa: 1009.0,
+        samples: 10,
+        spreadHpa: 0.02,
+        capturedAt: new Date(now).toISOString(),
+      },
+    );
+    assert.equal(bare.calibration.status, 'no_reference');
+    assert.equal(bare.calibration.reason, 'no_station');
 
     // 시험용 기준 기압 조회: 현장 구성원만
     const from = new Date(now - 30 * MIN).toISOString();

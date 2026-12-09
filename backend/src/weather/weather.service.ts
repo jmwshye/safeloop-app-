@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, gt, isNull, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNull, lt, lte, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database.service.js';
 import { attendances, sites } from '../database/schema.js';
 import { incidentRecipients, incidents } from '../database/incident-schema.js';
@@ -34,6 +34,8 @@ const MIN = 60_000;
 const DAY = 24 * 3600_000;
 /** 기상청 값이 이보다 오래되면 기준으로 쓰지 않는다 */
 const STALE_MS = 20 * MIN;
+/** 같은 사건에 이 안에서 다시 온 기압은 같은 충격을 다시 보낸 것으로 보고 처음 값을 둔다 */
+const RESEND_MS = 2 * MIN;
 
 type Calibration = typeof calibrations.$inferSelect;
 type Estimate = typeof heightEstimates.$inferSelect;
@@ -184,8 +186,18 @@ export class WeatherService {
         '기상청 관측소를 고르지 못했습니다. 다음에 다시 고릅니다.',
       );
     }
-    if (!stations.length)
-      return { ...phone, status: 'pending_reference', reason: 'no_station' };
+    if (!stations.length) {
+      // 현장 좌표가 없으면 기다려도 관측소를 고를 수 없다. 하루 동안 다시 보지 않게 바로 기준 없음으로 둔다.
+      const [site] = await this.db
+        .select({ latitude: sites.latitude, longitude: sites.longitude })
+        .from(sites)
+        .where(eq(sites.id, siteId));
+      const status =
+        site?.latitude == null || site.longitude == null
+          ? 'no_reference'
+          : 'pending_reference';
+      return { ...phone, status, reason: 'no_station' };
+    }
     const at = phone.capturedAt!.valueOf();
     for (const station of stations) {
       try {
@@ -223,17 +235,37 @@ export class WeatherService {
     const now = Date.now();
     const at = Date.parse(body.capturedAt);
     if (at > now + 2 * MIN || at < now - DAY) throw new BadRequestException();
-    await this.db
-      .insert(incidentPressures)
-      .values({
-        incidentId,
-        hpa: body.hpa,
-        samples: body.samples,
-        spreadHpa: body.spreadHpa,
-        capturedAt: new Date(Math.min(at, now)),
-        createdAt: new Date(now),
-      })
-      .onConflictDoNothing();
+    const capturedAt = new Date(Math.min(at, now));
+    // 같은 충격을 다시 보낸 것이면 처음 값을 둔다. 응답 없음 사건에 온 새 충격이면 줄을 덧붙인다.
+    const [resent] = await this.db
+      .select({ at: incidentPressures.capturedAt })
+      .from(incidentPressures)
+      .where(
+        and(
+          eq(incidentPressures.incidentId, incidentId),
+          gt(
+            incidentPressures.capturedAt,
+            new Date(capturedAt.valueOf() - RESEND_MS),
+          ),
+          lt(
+            incidentPressures.capturedAt,
+            new Date(capturedAt.valueOf() + RESEND_MS),
+          ),
+        ),
+      )
+      .limit(1);
+    if (!resent)
+      await this.db
+        .insert(incidentPressures)
+        .values({
+          incidentId,
+          hpa: body.hpa,
+          samples: body.samples,
+          spreadHpa: body.spreadHpa,
+          capturedAt,
+          createdAt: new Date(now),
+        })
+        .onConflictDoNothing();
     try {
       await this.estimate(incidentId);
     } catch {
@@ -308,7 +340,10 @@ export class WeatherService {
       .values({ ...values, incidentId, createdAt: new Date() });
   }
 
-  /** 사고 기압이 있으면 추정을 하나 더한다. 기상청 값이 늦으면 최근 값과 추세로 먼저 내고, 정확한 분의 값이 나오면 다시 더한다 */
+  /**
+   * 사고 기압이 있으면 추정을 하나 더한다. 기상청 값이 늦으면 최근 값과 추세로 먼저 내고, 정확한 분의 값이 나오면 다시 더한다.
+   * 기압이 여럿이면(응답 없음 뒤 새 충격) 가장 늦은 값으로 한다. 사건의 근무도 그때 지금 근무로 바뀐다.
+   */
   async estimate(incidentId: string) {
     const [row] = await this.db
       .select({ incident: incidents, pressure: incidentPressures })
@@ -317,7 +352,9 @@ export class WeatherService {
         incidentPressures,
         eq(incidentPressures.incidentId, incidents.id),
       )
-      .where(eq(incidents.id, incidentId));
+      .where(eq(incidents.id, incidentId))
+      .orderBy(desc(incidentPressures.capturedAt))
+      .limit(1);
     if (!row?.incident.attendanceId) {
       if (row)
         await this.append(incidentId, {
@@ -451,6 +488,8 @@ export class WeatherService {
           gt(calibrations.createdAt, since),
         ),
       )
+      // 풀리지 않는 오래된 것이 새 것을 막지 않게 새 것부터 본다.
+      .orderBy(desc(calibrations.createdAt))
       .limit(20);
     for (const cal of pending) {
       const done = await this.withReference(cal, cal.siteId);
@@ -483,6 +522,7 @@ export class WeatherService {
           lte(calibrations.createdAt, since),
         ),
       );
+    // 정확한 분의 값으로 낸 추정이 그 기압이 온 뒤에 없으면 다시 본다.
     const recent = await this.db
       .select({ id: incidentPressures.incidentId })
       .from(incidentPressures)
@@ -491,11 +531,14 @@ export class WeatherService {
         and(
           eq(heightEstimates.incidentId, incidentPressures.incidentId),
           eq(heightEstimates.refined, true),
+          gte(heightEstimates.createdAt, incidentPressures.createdAt),
         ),
       )
       .where(
         and(gt(incidentPressures.createdAt, since), isNull(heightEstimates.id)),
       )
+      .groupBy(incidentPressures.incidentId)
+      .orderBy(sql`max(${incidentPressures.createdAt}) desc`)
       .limit(20);
     for (const { id } of recent) await this.estimate(id);
   }
