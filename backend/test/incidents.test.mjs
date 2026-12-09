@@ -527,15 +527,12 @@ test(
           ).incident.status,
           'calling',
         );
-        assert.equal(
-          (await req(buddy, path('/accept'), 'PUT', {})).status,
-          409,
-        );
-        assert.equal(
-          (await ok(worker, path(''))).incident.recipients.length,
-          3,
-        );
-        await confirmAtSite(manager);
+        // 본인이 괜찮다고 해도 사람 확인은 남는다. 앞서 거절한 동료도 아직 아무도 수락하지 않았으면 갈 수 있다.
+        const late = (await ok(buddy, path('/accept'), 'PUT', {})).incident;
+        assert.equal(late.status, 'responding');
+        assert.equal(late.responderId, buddy.id);
+        assert.equal(late.recipients.length, 3);
+        await confirmAtSite(buddy);
       },
     );
     await t.test(
@@ -713,6 +710,205 @@ test(
         ) {
           await service.dispatchPending();
         }
+      },
+    );
+    await t.test(
+      '수락자 없음이면 반장에게 바로 따로 알리고, 1분마다 처음 부른 동료를 다시 울림(거절했어도). 누가 수락하면 멈춤',
+      async () => {
+        const mine = (type, who) =>
+          sent.filter(
+            (job) =>
+              job.payload.incidentId === caseId &&
+              job.payload.type === type &&
+              (!who || job.payload.recipientId === who.id),
+          ).length;
+        const reminded = async () =>
+          (
+            await ok(
+              manager,
+              '/sites/' + siteId + '/timeline?scope=site&limit=100',
+            )
+          ).events.filter(
+            (e) =>
+              e.entityId === caseId &&
+              e.type === 'incident.unanswered_reminded',
+          ).length;
+        const drain = async () => {
+          for (let i = 0; i < 5; i++) await service.dispatchPending();
+        };
+        caseId = (
+          await start({
+            siteId,
+            requestId: randomUUID(),
+            source: 'manual_help',
+          })
+        ).id;
+        clock += 30000;
+        await service.processDue();
+        assert.equal((await ok(worker, path(''))).incident.status, 'calling');
+        await drain();
+        assert.equal(mine('incident_alert', zone), 1);
+        // 같은 구역에 더 부를 사람이 없다. 본인이 아무것도 누르지 못해도 반장에게 바로 알린다.
+        clock += 30000;
+        await service.processDue();
+        assert.equal(
+          (await ok(worker, path(''))).incident.status,
+          'unanswered',
+        );
+        await drain();
+        assert.equal(mine('incident_unanswered', manager), 1);
+        assert.equal(mine('incident_unanswered'), 1);
+        // 30초 뒤에는 새 사람만 찾고 다시 울리지 않는다.
+        clock += 30000;
+        await service.processDue();
+        await drain();
+        assert.equal(await reminded(), 0);
+        assert.equal(mine('incident_alert', buddy), 1);
+        // 1분이 되면 처음 부른 동료는 같은 호출로, 반장은 "아무도 수락하지 않았어요"로 다시 울린다.
+        clock += 30000;
+        await service.processDue();
+        await drain();
+        assert.equal(await reminded(), 1);
+        assert.equal(mine('incident_alert', buddy), 2);
+        assert.equal(mine('incident_alert', zone), 2);
+        assert.equal(mine('incident_alert', manager), 1);
+        assert.equal(mine('incident_unanswered', manager), 2);
+        assert.equal(
+          (await ok(worker, path(''))).incident.status,
+          'unanswered',
+        );
+        // 거절한 사람도 1분 뒤에는 다시 울린다. 그사이 갈 수 있게 됐을 수 있다.
+        await ok(zone, path('/decline'), 'PUT', {});
+        clock += 30000;
+        await service.processDue();
+        clock += 30000;
+        await service.processDue();
+        await drain();
+        assert.equal(await reminded(), 2);
+        assert.equal(mine('incident_alert', buddy), 3);
+        assert.equal(mine('incident_alert', zone), 3);
+        assert.equal(mine('incident_unanswered', manager), 3);
+        // 고위험 작업 중인 사람은 지정 동료여도 처음 호출만 받는다. 반장에게는 계속 알린다.
+        await db.query(
+          "UPDATE attendances SET high_risk_task='비계', high_risk_started_at=$3 WHERE site_id=$1 AND user_id=$2",
+          [siteId, buddy.id, new Date(clock)],
+        );
+        clock += 30000;
+        await service.processDue();
+        clock += 30000;
+        await service.processDue();
+        await drain();
+        assert.equal(await reminded(), 3);
+        assert.equal(mine('incident_alert', buddy), 3);
+        assert.equal(mine('incident_alert', zone), 4);
+        assert.equal(mine('incident_unanswered', manager), 4);
+        await db.query(
+          'UPDATE attendances SET high_risk_task=NULL, high_risk_started_at=NULL WHERE site_id=$1 AND user_id=$2',
+          [siteId, buddy.id],
+        );
+        // 누가 수락하면 멈춘다. 이미 쌓인 반장 알림도 보내지 않는다.
+        clock += 30000;
+        await service.processDue();
+        clock += 30000;
+        await service.processDue();
+        await ok(buddy, path('/accept'), 'PUT', {});
+        await drain();
+        assert.equal(mine('incident_unanswered', manager), 4);
+        // 함께 불린 사람 가운데 거절하지 않은 사람(반장)에게만 누가 가는지 알린다. 수락한 사람·거절한 사람은 받지 않는다.
+        assert.equal(mine('incident_taken', manager), 1);
+        assert.equal(mine('incident_taken', zone), 0);
+        assert.equal(mine('incident_taken', buddy), 0);
+        assert.equal(
+          sent.find(
+            (job) =>
+              job.payload.incidentId === caseId &&
+              job.payload.type === 'incident_taken',
+          ).payload.responderId,
+          buddy.id,
+        );
+        const stopped = (await ok(manager, path(''))).incident.notices.find(
+          (n) => n.type === 'unanswered',
+        );
+        assert.equal(stopped.status, 'cancelled');
+        clock += 60000;
+        await service.processDue();
+        await drain();
+        assert.equal(await reminded(), 4);
+        assert.equal(mine('incident_alert', buddy), 3);
+        await ok(buddy, path('/arrival'), 'PUT', {});
+        // 본인이 괜찮다고 답하면 모두에게 알리되, 가는 사람이 누군지 담아 앱이 그 사람에게만 소리를 내게 한다.
+        await ok(worker, path('/worker-response'), 'PUT', {
+          requestId: randomUUID(),
+          response: 'okay',
+        });
+        await drain();
+        const safe = sent.filter(
+          (job) =>
+            job.payload.incidentId === caseId &&
+            job.payload.type === 'incident_worker_safe',
+        );
+        assert.deepEqual(
+          safe.map((job) => job.payload.recipientId).sort(),
+          [buddy.id, manager.id, zone.id].sort(),
+        );
+        assert.ok(safe.every((job) => job.payload.responderId === buddy.id));
+        await ok(buddy, path('/observation'), 'PUT', {
+          condition: 'appears_safe',
+        });
+        await ok(buddy, path('/resolution'), 'PUT', {
+          reason: 'no_help_needed',
+        });
+        await drain();
+      },
+    );
+    await t.test(
+      '거절한 사람도 아무도 수락하지 않은 동안은 나중에 수락할 수 있음(수락자 없음 알림을 받은 반장 포함). 다른 사람이 이미 수락했으면 막힘',
+      async () => {
+        const count = async (type) =>
+          (
+            await ok(
+              manager,
+              '/sites/' + siteId + '/timeline?scope=site&limit=100',
+            )
+          ).events.filter(
+            (e) => e.entityId === caseId && e.type === 'incident.' + type,
+          ).length;
+        caseId = (
+          await start({
+            siteId,
+            requestId: randomUUID(),
+            source: 'manual_help',
+            location: { latitude: 37, longitude: 127, accuracyMeters: 9 },
+          })
+        ).id;
+        await ok(buddy, path('/decline'), 'PUT', {});
+        await ok(zone, path('/decline'), 'PUT', {});
+        const stuck = (await ok(manager, path('/decline'), 'PUT', {})).incident;
+        assert.equal(stuck.status, 'unanswered');
+        for (let i = 0; i < 5; i++) await service.dispatchPending();
+        // 거절한 동료도 다시 수락할 수 있으니 어디로 가야 하는지 본다.
+        assert.ok((await ok(zone, path(''))).incident.location);
+        // 다시 거절해도 바뀌는 것이 없다.
+        await ok(manager, path('/decline'), 'PUT', {});
+        assert.equal(await count('declined'), 3);
+        // "아무도 수락하지 않았어요"를 받은 반장이 직접 확인하러 간다.
+        const going = (await ok(manager, path('/accept'), 'PUT', {})).incident;
+        assert.equal(going.status, 'responding');
+        assert.equal(going.responderId, manager.id);
+        const answer = going.recipients.find((r) => r.userId === manager.id);
+        assert.ok(answer.acceptedAt);
+        assert.equal(answer.declinedAt, null);
+        // 앞선 거절은 타임라인에 그대로 남는다.
+        assert.equal(await count('declined'), 3);
+        assert.equal(await count('accepted'), 1);
+        // 이미 누가 가고 있으면 다른 사람은 수락할 수 없고, 위치도 더 보지 않는다.
+        assert.equal(
+          (await req(buddy, path('/accept'), 'PUT', {})).status,
+          409,
+        );
+        assert.equal((await ok(zone, path(''))).incident.location, null);
+        await confirmAtSite(manager);
+        for (let i = 0; i < 5; i++) await service.dispatchPending();
       },
     );
     await t.test(
@@ -1348,6 +1544,74 @@ test(
         await ok(zone, path('/resolution'), 'PUT', {
           reason: 'no_help_needed',
         });
+      },
+    );
+    await t.test(
+      '30초 무응답이면 같은 구역 동료를 한꺼번에 부르고, 함께 부른 사람이 모두 거절해야 수락자 없음',
+      async () => {
+        // 다른 사건과 섞이지 않게 따로 떨어진 구역(B동)에서 본다.
+        const subject = await user('검사 B동 작업자'),
+          first = await user('검사 B동 동료1'),
+          second = await user('검사 B동 동료2'),
+          busy = await user('검사 B동 고위험');
+        for (const who of [subject, first, second, busy]) {
+          await db.query(
+            "insert into site_memberships(site_id,user_id,occupation,zone) values ($1,$2,'목공','B동')",
+            [siteId, who.id],
+          );
+          await db.query(
+            "insert into attendances(user_id,site_id,work_date,checked_in_at,zone) values($1,$2,'2026-10-30',$3,'B동')",
+            [who.id, siteId, new Date(clock)],
+          );
+        }
+        await db.query(
+          "UPDATE attendances SET high_risk_task='비계', high_risk_started_at=$3 WHERE site_id=$1 AND user_id=$2",
+          [siteId, busy.id, new Date(clock)],
+        );
+        caseId = (
+          await ok(subject, '/incidents', 'POST', {
+            siteId,
+            requestId: randomUUID(),
+            source: 'manual_help',
+          })
+        ).incident.id;
+        const people = async () =>
+          (await ok(subject, path(''))).incident.recipients
+            .map((r) => r.userId)
+            .sort();
+        assert.deepEqual(await people(), [manager.id]);
+        clock += 30000;
+        await service.processDue();
+        // 두 사람이 같은 때 함께 불린다. 고위험 작업 중인 사람은 부르지 않는다.
+        assert.deepEqual(
+          await people(),
+          [manager.id, first.id, second.id].sort(),
+        );
+        const logged = (
+          await db.query(
+            "select details from audit_events where entity_id=$1 and type='incident.zone_requested'",
+            [caseId],
+          )
+        ).rows;
+        assert.equal(logged.length, 1);
+        assert.deepEqual(
+          [...logged[0].details.recipientIds].sort(),
+          [first.id, second.id].sort(),
+        );
+        // 한 사람이 거절해도 함께 부른 사람이 남아 있으면 계속 기다린다.
+        assert.equal(
+          (await ok(first, path('/decline'), 'PUT', {})).incident.status,
+          'calling',
+        );
+        assert.equal(
+          (await ok(second, path('/decline'), 'PUT', {})).incident.status,
+          'unanswered',
+        );
+        await confirmAtSite(manager);
+        await db.query(
+          'UPDATE attendances SET checked_out_at=$2 WHERE site_id=$1 AND zone=$3',
+          [siteId, new Date(clock), 'B동'],
+        );
       },
     );
   },

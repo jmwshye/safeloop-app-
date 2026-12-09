@@ -150,6 +150,7 @@ const eventLabels: Record<string, string> = {
   'incident.responder_unavailable': '수락자 대응 불가 · 다른 동료 요청',
   'incident.response_delayed': '동료 수락 지연',
   'incident.no_responder': '수락자 없음',
+  'incident.unanswered_reminded': '수락자 없음 · 다시 알림',
   'incident.retry': '동료 다시 호출',
   'incident.arrived': '현장 도착',
   'incident.observation': '현장 상태 확인',
