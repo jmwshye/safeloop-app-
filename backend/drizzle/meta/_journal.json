@@ -50,6 +50,20 @@
       "when": 1796317200000,
       "tag": "0006_responder_location",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796725190400,
+      "tag": "0007_barometer_height",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796798730995,
+      "tag": "0008_incident_pressure_per_signal",
+      "breakpoints": true
     }
   ]
 }

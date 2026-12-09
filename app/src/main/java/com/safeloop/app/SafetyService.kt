@@ -31,6 +31,7 @@ class SafetyService : Service(), SensorEventListener {
     private var settlingUntil = 0L
     private var lastSampleAt = 0L
     private var lastPeakLogAt = 0L
+    private var lastPressureLogAt = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private var monitorSession: String? = null
     private var monitorSite = ""
@@ -158,6 +159,7 @@ class SafetyService : Service(), SensorEventListener {
                 pressure.addLast(now to event.values[0])
                 while (pressure.isNotEmpty() && now - pressure.first().first > 20_000) pressure.removeFirst()
                 trace.add(at, SensorTrace.PRESSURE, event.values[0].toDouble())
+                if (BuildConfig.DEBUG && now - lastPressureLogAt >= PressureLog.INTERVAL_MS) { lastPressureLogAt = now; logPressure(now) }
                 return
             }
             Sensor.TYPE_PROXIMITY -> { trace.add(at, SensorTrace.PROXIMITY, event.values[0].toDouble()); return }
@@ -193,12 +195,17 @@ class SafetyService : Service(), SensorEventListener {
         if (!detected) return
         val detectedAt = Instant.now()
         val localId = UUID.randomUUID().toString()
+        // 충격 뒤 기압(경보가 울리는 자리의 높이). 충격 전 값은 넣지 않는다. 기록·시험용이고 호출과 따로 보낸다(Repository.sendSignalPressure).
+        // 감지는 충격 뒤 WATCH_MS가 지나야 끝나므로, 센서 시각의 차이로 충격 시각을 이 시계(elapsedRealtime)로 옮긴다.
+        val impactAt = now - (at - detector.lastImpactAt)
+        val impactPressure = if (Features.BAROMETER_RECORD) Barometer.afterImpact(pressure.toList(), impactAt) else null
         synchronized(Repository.signalLock) {
             val attendanceId = prefs.getString("attendanceId", null)
             pendingSignalFor(prefs, monitorSession, monitorSite)?.let { realert(it, detectedAt.toEpochMilli()); return }
             // v1 판정은 휴대폰에 저장하고, 확인 화면은 서버 등록 전에 열 수 있다.
             prefs.edit().putString("localAlert", localId).remove("localCallId").remove("pendingSignal").remove("signalFailed")
                 .remove("signalReply").remove("signalReplySent")
+                .putString("signalPressure", impactPressure?.let { org.json.JSONObject(it.body(Barometer.wallClock(it.at))).toString() })
                 .putLong("signalAt", detectedAt.toEpochMilli()).putString("signalSession", monitorSession)
                 .putString("signalSite", monitorSite).putString("signalAttendance", attendanceId)
                 .putString("lastAssessment", assessment?.toJson()?.put("alert", localId)?.toString()).apply()
@@ -235,7 +242,8 @@ class SafetyService : Service(), SensorEventListener {
         for (attempt in 0..1) {
             if (repo.sessionId != monitorSession || repo.siteId != monitorSite) return
             try {
-                if (repo.recoverSignal(requestId, expected) != null) return
+                val id = repo.recoverSignal(requestId, expected)
+                if (id != null) return
                 break
             }
             catch (error: ApiException) { if (!error.retryable) break }
@@ -251,6 +259,13 @@ class SafetyService : Service(), SensorEventListener {
         if (failed) {
             notifySelf(null, "서버 연결 실패 · 동료 호출 여부를 확인할 수 없습니다. 119 또는 반장에게 직접 연락하세요.", requestId)
         }
+    }
+
+    /** 개발용 빌드의 기압 높이 시험 기록(PressureLog). 역할을 고른 폰에서만 남긴다. */
+    private fun logPressure(now: Long) {
+        if (PressureLog.role(this) == null) return
+        val reading = Barometer.summarize(pressure.filter { now - it.first <= PressureLog.WINDOW_MS }) ?: return
+        scope.launch { runCatching { PressureLog.record(this@SafetyService, "log", reading) } }
     }
 
     /**

@@ -612,6 +612,57 @@
 - `basis=latest_check_before_incident` · 완료 증빙 없음 → 사고 당시 동료와의 마지막 확인 상태 표시. `completedAt=null`
 - 사고 이후 확인은 제외. 부족한 증빙은 `dataGaps`에도 표시.
 
+## 기압 높이 추정 (기상청 기준, 시험 중)
+
+사고 폰이 **출근한 곳보다 얼마나 높은지**를 범위로 추정한다. 출근 때 폰 기압과 기상청 AWS 현지기압(`PA`)의 차이(보정값)를 남기고, 사고 때 같은 관측소의 기압으로 날씨 변화를 지운다. 설계와 오차 근거는 `docs/설계-층-추정.md` 7장.
+
+- **기능 스위치** · 서버 `KMA_PRESSURE_ENABLED=true`와 `KMA_AUTH_KEY`가 있어야 기상청을 부른다. 없으면 폰 값만 저장하고 추정은 `unavailable`
+- **기상청으로 나가는 값** · 관측소 번호와 시각뿐. 작업자 위치·기압은 보내지 않는다
+- **결과는 항상 시스템 추정** · 호출 여부·대상을 바꾸지 않는다. 앱 화면 표시는 앱 스위치(`Features.KMA_HEIGHT`)를 켜기 전까지 하지 않는다
+- 출근·사건 요청과 따로 보낸다. 이 요청이 실패해도 출근·호출은 그대로다
+
+**출근 보정** · `PUT /attendances/{id}/barometer`
+
+출근한 본인만. 출근 직후 폰을 손에 든 채 몇 초 읽은 기압의 중앙값.
+
+```json
+{ "available": true, "hpa": 1009.42, "samples": 25, "spreadHpa": 0.04, "capturedAt": "2026-12-08T00:01:05Z" }
+```
+
+기압계가 없으면 `{ "available": false }`. 같은 출근에 다시 보내면 새 보정 기록을 더한다(앞 기록은 고치지 않음). 사고 추정은 사고 전 가장 최근 `ok` 보정을 쓴다.
+
+- **응답** `calibration` · `status`(`ok` 기상청 값 확인 · `pending_reference` 기상청 발표 대기 · `no_reference` 스위치 꺼짐·키 없음·관측소 없음 · `rejected` 폰 값이 흔들림·범위 밖 · `no_barometer`), `offsetHpa`(폰 − 기상청), `station`(`stn`, `name`, `distanceKm`), `referenceAt`, `atSite`(출근 위치가 현장 안이었는지)
+
+**사고 기압** · `PUT /incidents/{id}/pressure`
+
+사건 당사자만. 충격 0.5초 뒤부터 감지 때까지 경보가 울리는 자리의 기압 중앙값. 충격 하나에 한 번 보낸다. 같은 사건에 2분 안에 다시 온 값은 같은 충격을 다시 보낸 것으로 보고 처음 값을 둔다. 응답 없음 사건에 새 충격이 와서 사건이 이어지면 새 충격의 값을 덧붙이고, 높이는 가장 늦은 값으로 새 추정을 더한다(앞 추정은 남김).
+
+```json
+{ "hpa": 1008.31, "samples": 12, "spreadHpa": 0.06, "capturedAt": "2026-12-08T03:12:44Z" }
+```
+
+- **응답** `height` · 아래 추정. 기상청 값이 아직 없으면 최근 값과 기압 변화 추세로 먼저 내고, 정확한 분의 값이 나오면 **새 추정을 더한다**
+
+**높이 추정** · `GET /incidents/{id}/height`
+
+사건을 볼 수 있는 사람(당사자, 호출 대상, 반장).
+
+| 필드 | 의미 |
+| --- | --- |
+| `status` | `ok` · `low_accuracy`(관측소가 멀거나 늦음·바람·출근 위치 미확인) · `too_wide`(범위 12m 초과, 숫자를 말하지 않음) · `unavailable` |
+| `basis` | `check_in` 출근한 곳 기준 |
+| `fromM` · `toM` · `centerM` · `errorM` | 출근한 곳보다 몇 m 위(음수면 아래). 화면은 1m 단위로 바깥쪽으로 맞춤 |
+| `terms` | 오차 항목별 m(`sensor`, `resolution`, `lag`, `spatial`, `drift`, `posture`, `wind`, `scale`) |
+| `reasons[]` | 정확도가 낮은 이유 |
+| `reference` | 관측소 `stn`·`name`·`distanceKm`, 사고 때 값 시각 `observedAt`, 지연 `lagSeconds`, `refined`(정확한 분의 값인지) |
+| `history[]` | 앞선 추정(고치지 않고 쌓음) |
+
+**기상청 기준 기압 조회(시험용)** · `GET /sites/{siteId}/weather/pressure?from=...&to=...`
+
+현장 구성원. 최대 24시간. 시험 모드 CSV와 분석에 쓴다.
+
+- **응답** `station`(없으면 `null`), `readings[]`(`observedAt`, `pa`, `ta`, `ws10`, `valid` 품질 검사 통과 여부)
+
 ## 공통 오류
 
 ```json

@@ -62,7 +62,7 @@ class Repository(context: Context) {
         WorkManager.getInstance(context).cancelAllWorkByTag(queueTag)
         prefs.edit().remove("nestSiteId").remove("localCallId").remove("localAlert").remove("ackAlert")
             .remove("attendanceId").remove("pendingSignal").remove("signalFailed").remove("signalSession").remove("signalSite").remove("signalAt")
-            .remove("signalReply").remove("signalReplySent").remove("highRiskTask").remove(PendingInput.DEVICE).remove(PendingInput.ANSWER)
+            .remove("signalReply").remove("signalReplySent").remove("signalPressure").remove("highRiskTask").remove(PendingInput.DEVICE).remove(PendingInput.ANSWER)
             .putBoolean("monitoring", false).commit()
         for (folder in listOf("nest-media", "verification")) java.io.File(context.cacheDir, folder).deleteRecursively()
         // 지금 하는 작업 말하기 녹음은 이 계정·현장의 것이므로 로그아웃·계정 만료 때 함께 지운다.
@@ -177,6 +177,7 @@ class Repository(context: Context) {
         if (!isCurrentSignal(requestId, expected)) return null
         prefs.getString("localCallId", null)?.let { id ->
             sendSignalReply(requestId, id, expected)
+            sendSignalPressure(requestId, id, expected)
             return id
         }
         val saved = prefs.getString("pendingSignal", null)?.let(::JSONObject) ?: return null
@@ -194,6 +195,7 @@ class Repository(context: Context) {
             }
         }
         sendSignalReply(requestId, id, expected)
+        sendSignalPressure(requestId, id, expected)
         return id
     }
 
@@ -236,6 +238,21 @@ class Repository(context: Context) {
         } catch (_: IOException) {
             // The same idempotent response is already queued for delivery.
         }
+    }
+
+    /**
+     * 사고 뒤 기압(SafetyService가 감지 때 저장한 몸체)을 사건에 붙인다. 기록·시험용이라 줄에 넣지 않고 한 번 보낸다.
+     * 사건이 어느 길(서비스·Worker·앱)로 만들어져도 여기를 지나므로 빠지지 않는다. 실패해도 호출에는 영향이 없다.
+     */
+    private suspend fun sendSignalPressure(signalId: String, callId: String, expected: OfflineIdentity) {
+        val body = synchronized(signalLock) {
+            if (!isCurrentSignal(signalId, expected)) return
+            prefs.getString("signalPressure", null)?.let { jsonMap(JSONObject(it)) } ?: return
+        }
+        try {
+            queuedRequest(expected, "PUT", "/incidents/$callId/pressure", body)
+            synchronized(signalLock) { if (isCurrentSignal(signalId, expected)) prefs.edit().remove("signalPressure").apply() }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
     }
 
     internal fun finishSignalReply(id: String, expected: OfflineIdentity, sent: Boolean) = synchronized(signalLock) {
