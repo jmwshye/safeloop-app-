@@ -1067,7 +1067,7 @@ test(
       },
     );
     await t.test(
-      '고위험 작업 중인 대체 동료 제외 후에도 반장·119 경로 유지',
+      '고위험 작업 중인 동료도 호출 구역에 들면 함께 울리고 반장·119 경로 유지',
       async () => {
         await db.query(
           "UPDATE attendances SET high_risk_task='비계', high_risk_started_at=$3 WHERE site_id=$1 AND user_id=$2",
@@ -1079,17 +1079,17 @@ test(
         clock += 30000;
         await service.processDue();
         const pending = (await ok(worker, path(''))).incident;
-        assert.equal(pending.status, 'unanswered');
+        // 고위험 작업 여부는 본인이 누른 버튼으로만 안다. 일단 울리고, 갈지는 본인이 정한다(12/10).
+        assert.equal(pending.status, 'calling');
         assert.ok(pending.recipients.some((r) => r.userId === manager.id));
-        assert.ok(!pending.recipients.some((r) => r.userId === zone.id));
-        assert.equal((await req(zone, path('/accept'), 'PUT', {})).status, 404);
+        assert.ok(pending.recipients.some((r) => r.userId === zone.id));
         const dial = (
           await ok(worker, path('/dial-intent'), 'PUT', {
             requestId: randomUUID(),
           })
         ).incident;
         assert.equal(dial.dialIntents.length, 1);
-        assert.equal(dial.status, 'unanswered');
+        assert.equal(dial.status, 'calling');
         await confirmAtSite(manager);
       },
     );
@@ -1701,10 +1701,10 @@ test(
         assert.deepEqual(await people(), [manager.id]);
         clock += 30000;
         await service.processDue();
-        // 두 사람이 같은 때 함께 불린다. 고위험 작업 중인 사람은 부르지 않는다.
+        // 세 사람이 같은 때 함께 불린다. 고위험 작업 중인 사람도 울린다(12/10).
         assert.deepEqual(
           await people(),
-          [manager.id, first.id, second.id].sort(),
+          [manager.id, first.id, second.id, busy.id].sort(),
         );
         const logged = (
           await db.query(
@@ -1715,7 +1715,7 @@ test(
         assert.equal(logged.length, 1);
         assert.deepEqual(
           [...logged[0].details.recipientIds].sort(),
-          [first.id, second.id].sort(),
+          [first.id, second.id, busy.id].sort(),
         );
         // 한 사람이 거절해도 함께 부른 사람이 남아 있으면 계속 기다린다.
         assert.equal(
@@ -1724,6 +1724,10 @@ test(
         );
         assert.equal(
           (await ok(second, path('/decline'), 'PUT', {})).incident.status,
+          'calling',
+        );
+        assert.equal(
+          (await ok(busy, path('/decline'), 'PUT', {})).incident.status,
           'unanswered',
         );
         await confirmAtSite(manager);
@@ -1798,14 +1802,20 @@ test(
           (await ok(subject, path(''))).incident.recipients
             .map((r) => r.userId)
             .sort();
-        // 처음에는 가장 가까운 한 명만 부른다.
+        // 처음에는 가장 가까운 한 명만 부른다. 더 가까워도 고위험 작업 중인 사람에게 혼자 맡기지 않는다.
         assert.deepEqual(await invited(), [nearest.id]);
         clock += 30000;
         await service.processDue();
-        // 같은 동은 멀어도, 다른 동은 100m 안이면 함께 부른다. 다른 동 300m·고위험 작업 중인 사람은 부르지 않는다.
+        // 같은 동은 멀어도, 다른 동은 100m 안이면 함께 부른다. 고위험 작업 중인 사람도 이때 울린다. 다른 동 300m는 부르지 않는다.
         assert.deepEqual(
           await invited(),
-          [nearest.id, manager.id, sameFar.id, otherNear.id].sort(),
+          [
+            nearest.id,
+            manager.id,
+            sameFar.id,
+            otherNear.id,
+            highRisk.id,
+          ].sort(),
         );
         const [logged] = (
           await db.query(
@@ -1815,7 +1825,7 @@ test(
         ).rows;
         assert.deepEqual(
           [...logged.details.recipientIds].sort(),
-          [sameFar.id, otherNear.id].sort(),
+          [sameFar.id, otherNear.id, highRisk.id].sort(),
         );
         assert.equal(logged.details.area, 'building');
         await confirmAtSite(sameFar);

@@ -429,12 +429,16 @@ export class IncidentService {
     if (c.location?.capturedAt) {
       const candidates = await this.availableCandidates(tx, c, now);
       // 첫 한 명은 같은 동 안에서만 고른다. 위치 오차로 옆 동 사람이 더 가까워 보일 수 있다.
-      const closest = closestCandidate(
-        c.location,
-        c.createdAt,
-        candidates.filter((r) => inBuilding(c, r)),
-        now,
-      );
+      // 고위험 작업 중이라고 직접 켠 사람은 혼자 30초를 맡기지 않게 뒤로 미룬다. 그 사람밖에 없으면 그 사람을 부른다.
+      // 고위험 여부는 본인이 누른 버튼으로만 안다(12/10). 호출을 넓힐 때는 이 사람들도 함께 울린다.
+      const building = candidates.filter((r) => inBuilding(c, r));
+      const closest =
+        closestCandidate(
+          c.location,
+          c.createdAt,
+          building.filter((r) => !r.highRiskTask),
+          now,
+        ) ?? closestCandidate(c.location, c.createdAt, building, now);
       if (closest) return this.requestClosest(tx, next, closest.userId, now);
     }
     if (
@@ -475,6 +479,7 @@ export class IncidentService {
         userId: attendances.userId,
         zone: attendances.zone,
         location: shiftDevices.location,
+        highRiskTask: attendances.highRiskTask,
       })
       .from(attendances)
       .innerJoin(
@@ -494,7 +499,6 @@ export class IncidentService {
       .where(
         and(
           eq(attendances.siteId, c.siteId),
-          isNull(attendances.highRiskTask),
           lte(attendances.checkedInAt, now),
           gt(attendances.checkedInAt, shiftStart(now)),
           isNull(attendances.checkedOutAt),
