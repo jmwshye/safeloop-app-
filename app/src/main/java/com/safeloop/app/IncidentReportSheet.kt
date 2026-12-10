@@ -30,7 +30,7 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     }
     val data = report
     if (data == null) {
-        if (failure == null) SmallNote("서버 원본을 불러오고 있어요.")
+        if (failure == null) SmallNote("원본 기록을 불러오고 있어요.")
         return
     }
     val incident = data["incident"] as? Map<*, *> ?: return
@@ -38,8 +38,8 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     DetailRow("현장", incident["siteName"]?.toString().orEmpty())
     DetailRow("발생 시각", incident["createdAt"]?.toString()?.let { java.time.Instant.parse(it).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) } ?: "미확인")
     val gaps = data["dataGaps"] as? List<*> ?: emptyList<Any>()
-    SmallNote("데이터 누락 · " + gaps.joinToString(" / ").ifEmpty { "없음" }, amber = gaps.isNotEmpty())
-    (incident["peakG"] as? Number)?.let { DetailRow("최대 충격 · 시스템 추정", "${it.toDouble()} G") }
+    if (gaps.isNotEmpty()) SmallNote("빠진 기록 · " + gaps.joinToString(" / "), amber = true)
+    (incident["peakG"] as? Number)?.let { DetailRow("최대 충격 · 시스템 추정", peakText(it.toDouble())) }
     val ppe = incident["ppeEvidence"] as? Map<*, *>
     for (check in (ppe?.get("checks") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()) {
         val from = (check["photographer"] as? Map<*, *>)?.get("name") ?: "촬영자 미확인"
@@ -58,7 +58,7 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     val events = (data["events"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
     for (event in events) {
         val time = parseTime(event["serverReceivedAt"]) ?: continue
-        EventRow(WorkerEvent(event["id"].toString(), eventTitle(event["type"].toString()), "서버 수신 기록", time, event["source"] == "system"), false)
+        EventRow(WorkerEvent(event["id"].toString(), reportEventTitle(event["type"].toString(), incident), "", time, event["source"] == "system"), false)
     }
     photo?.let { Text("현장 사진", fontWeight = FontWeight.Bold); PhotoPreview(it) }
     for (record in (data["corrections"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()) {
@@ -67,4 +67,12 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     DetailRow("원본 사건 ID", id)
     SmallNote(data["disclaimer"]?.toString().orEmpty())
     SLButton("PDF 만들기", { share("/sites/$site/reports/incidents/$id?format=pdf", "pdf") }, icon = "download")
+}
+
+/** 반장이 대응자 없이 닫은 사건의 종료 기록은 "대응 완료"가 아니라 "반장 확인 종료"로 쓴다. 수락한 사람이 없으면 현장에 간 사람도 없다. */
+internal fun reportEventTitle(type: String, incident: Map<*, *>): String {
+    val resolution = incident["resolution"]?.toString()
+    val withoutResponder = incident["status"] == "closed" && incident.containsKey("acceptedAt") && incident["acceptedAt"] == null &&
+        resolution != null && resolution != "worker_confirmed_okay"
+    return if (type == "incident.closed" && withoutResponder) "반장 확인 종료" else eventTitle(type)
 }

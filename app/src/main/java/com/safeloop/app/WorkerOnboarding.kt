@@ -56,12 +56,16 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     var name by rememberSaveable { mutableStateOf("") }
                     var email by rememberSaveable { mutableStateOf("") }
                     var password by remember { mutableStateOf("") }
+                    // 서버 주소 칸은 서버에 못 닿을 때만 보이지만, 상태는 조건 밖에서 만든다.
+                    // 조건 안의 rememberSaveable은 칸이 생기는 순간 화면을 꺼뜨렸다(U16).
+                    var server by rememberSaveable { mutableStateOf("") }
                     PageHeading(if (signup) "가입 1 / 4" else "로그인", if (signup) "계정을 만들어요" else "다시 만나서 반가워요", "내 근로 기록의 주인은 나예요. 기록은 이 계정에 남아요.")
+                    // 로그인이 만료돼 이 화면으로 왔으면 이유를 먼저 알린다(U4).
+                    if (!signup) controller.loginNotice?.let { SmallNote(it, amber = true) }
                     if (controller.serverDown) {
-                        SmallNote("지금은 서버에 연결할 수 없어요. 체험 모드로 이어서 볼 수 있어요. 기록은 이 폰에만 저장돼요.", amber = true)
+                        SmallNote("체험 모드로 이어서 볼 수 있어요. 기록은 이 폰에만 저장돼요.", amber = true)
                         SLButton("체험 모드로 계속", { controller.continueOffline(name) }, enabled = !busy, secondary = true)
                         if (BuildConfig.DEBUG) {
-                            var server by rememberSaveable { mutableStateOf("") }
                             SLField("서버 주소를 받았다면", server, { server = it }, "https://")
                             SLButton("서버 주소 저장", { controller.changeServer(server) }, enabled = !busy && server.isNotBlank(), secondary = true)
                         }
@@ -111,7 +115,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     Text("직종", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Muted)
                     PickRow(jobs, if (other) jobs.lastIndex else jobs.indexOf(job)) { other = it == jobs.lastIndex; job = if (other) "" else jobs[it] }
                     if (other) SLField("직종 직접 입력", job, { job = it })
-                    SLField("작업 구역", zone, { zone = it }, "예: 2층 슬래브")
+                    SLField("작업 구역", zone, { zone = it }, "예: 101동 1층")
                     SLField("하루 예상 일당 · 선택", wage, { wage = it.filter(Char::isDigit).take(8) }, "예: 230000")
                     NoteText("예상 일당은 내 기록용이에요. 실제 지급액과 다를 수 있어요.")
                     SLButton("저장", { controller.finishProfile(job, zone, wage.toIntOrNull()) },

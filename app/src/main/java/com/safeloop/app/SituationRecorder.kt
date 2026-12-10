@@ -38,6 +38,8 @@ object SituationRecorder {
     private var provider: ProcessCameraProvider? = null
     var active by mutableStateOf(false)
         private set
+    /** 녹화를 켜 두었지만 카메라 권한이 없어 건너뛴 호출. 말없이 건너뛰지 않고 3-3에 알린다(U30). */
+    var skipped by mutableStateOf<String?>(null)
     /** 영상을 저장하거나 지우면 바뀌어서 화면이 다시 읽게 한다. */
     var revision by mutableIntStateOf(0)
         private set
@@ -45,7 +47,8 @@ object SituationRecorder {
     private fun prefs(context: Context) = context.getSharedPreferences("safeloop", Context.MODE_PRIVATE)
     fun enabled(context: Context) = prefs(context).getBoolean("situationVideo", true)
     fun setEnabled(context: Context, value: Boolean) { prefs(context).edit().putBoolean("situationVideo", value).apply() }
-    fun file(context: Context, callId: String) = File(File(context.filesDir, "situation").apply { mkdirs() }, callId.filter { it.isLetterOrDigit() || it == '-' } + ".mp4")
+    fun cameraAllowed(context: Context) = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    fun file(context: Context, callId: String) = situationFile(context.filesDir, callId).also { it.parentFile?.mkdirs() }
 
     fun start(activity: ComponentActivity, callId: String, onFinished: (Int) -> Unit) {
         if (active) return
@@ -120,4 +123,17 @@ object SituationRecorder {
         }
         androidx.compose.material3.Switch(on, { on = it; SituationRecorder.setEnabled(context, it) })
     }
+    if (recordingPlan(on, SituationRecorder.cameraAllowed(context)) == RecordingPlan.NO_CAMERA)
+        SmallNote("카메라 권한이 없어 지금은 녹화하지 않아요. 휴대폰 설정에서 카메라를 허용하면 녹화해요.", amber = true)
 }
+
+enum class RecordingPlan { RECORD, NO_CAMERA, OFF }
+/** 도움 요청 때 녹화할지. 켜 두었는데 카메라 권한이 없으면 건너뛰되 알린다. 긴급 중에는 권한을 묻지 않는다(묻는 창이 119를 가린다). */
+fun recordingPlan(enabled: Boolean, cameraGranted: Boolean) = when {
+    !enabled -> RecordingPlan.OFF
+    !cameraGranted -> RecordingPlan.NO_CAMERA
+    else -> RecordingPlan.RECORD
+}
+
+/** 호출 하나의 상황 영상 파일. 이 폰에만 있다. */
+internal fun situationFile(filesDir: File, callId: String) = File(File(filesDir, "situation"), callId.filter { it.isLetterOrDigit() || it == '-' } + ".mp4")

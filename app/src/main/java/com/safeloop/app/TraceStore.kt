@@ -15,7 +15,7 @@ object TraceStore {
     private const val LABELS = "labels.csv"
     private val NAME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
 
-    data class Entry(val name: String, val detectedLive: Boolean, val kind: FallKind?, val situation: TraceSituation?, val position: TracePosition?)
+    data class Entry(val name: String, val detectedLive: Boolean, val kind: FallKind?, val situation: TraceSituation?, val position: TracePosition?, val savedAt: Long = 0)
 
     fun enabled(context: Context) = BuildConfig.DEBUG && prefs(context).getBoolean("traceRecording", false)
     fun setEnabled(context: Context, on: Boolean) { if (BuildConfig.DEBUG) prefs(context).edit().putBoolean("traceRecording", on).apply() }
@@ -23,8 +23,12 @@ object TraceStore {
     private fun prefs(context: Context) = context.getSharedPreferences("safeloop", Context.MODE_PRIVATE)
     private fun dir(context: Context) = File(context.filesDir, "traces").apply { mkdirs() }
 
+    /** 목록에 보일 저장 시각. 파일 이름이 아니라 저장한 순간을 한국 시각으로 보인다. 예전 이름이 UTC여도 맞게 보인다(U31). */
+    fun clock(savedAt: Long): String = java.time.Instant.ofEpochMilli(savedAt).atZone(koreaZone).format(DateTimeFormatter.ofPattern("MM/dd HH:mm:ss"))
+
     @Synchronized fun save(context: Context, text: String): String {
-        val name = "trace-${LocalDateTime.now().format(NAME)}.csv"
+        // 폰 기본 시간대(에뮬레이터는 UTC)가 아니라 한국 시각으로 이름을 짓는다(U31).
+        val name = "trace-${LocalDateTime.now(koreaZone).format(NAME)}.csv"
         File(dir(context), name).writeText(text)
         return name
     }
@@ -34,7 +38,7 @@ object TraceStore {
         return dir(context).listFiles { f -> f.name.startsWith("trace-") && f.name.endsWith(".csv") }.orEmpty().sortedByDescending { it.name }.map { file ->
             val meta = file.useLines { lines -> lines.takeWhile { it.startsWith("#") }.filter { it.contains('=') }.associate { it.removePrefix("# ").substringBefore('=') to it.substringAfter('=') } }
             val label = labels[file.name]
-            Entry(file.name, meta["detected"] == "true", meta["kind"]?.let { runCatching { FallKind.valueOf(it) }.getOrNull() }, label?.first, label?.second)
+            Entry(file.name, meta["detected"] == "true", meta["kind"]?.let { runCatching { FallKind.valueOf(it) }.getOrNull() }, label?.first, label?.second, file.lastModified())
         }
     }
 

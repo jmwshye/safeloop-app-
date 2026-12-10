@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectionTest {
+    @Test fun gridIsSkippedWhenThePointsAreFarApart() {
+        // 현장 안(반폭 100m, 판 반폭 150px): 50m 칸이 75px라 그린다.
+        assertTrue(gridVisible(50f, 150f / 100f))
+        // GPS가 엉뚱한 곳(반폭 4,400km)을 잡으면 200m 칸이 1픽셀도 안 돼 그리지 않는다. 그리면 화면이 멈췄다.
+        assertFalse(gridVisible(200f, 150f / 4_400_000f))
+    }
+
     @Test fun relativeWrapsAroundNorth() {
         assertEquals(20f, Direction.relative(10f, 350f), 0.01f)
         assertEquals(-20f, Direction.relative(350f, 10f), 0.01f)

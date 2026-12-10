@@ -57,7 +57,7 @@ private val RISK_WORDS = listOf(
     "넘어짐" to listOf("미끄", "넘어", "걸려", "통로", "적치", "기름", "물이 고"),
     "추락" to listOf("추락", "개구부", "난간", "비계", "사다리", "덮개", "발판", "떨어질"),
 )
-private val ZONE = Regex("지하\\s?\\d+\\s?층|\\d+\\s?층(?:\\s?[동서남북]측)?|옥상|계단|출입구|엘리베이터|[동서남북]측|주차장|현장 입구")
+private val ZONE = Regex("\\d+\\s?동(?:\\s?\\d+\\s?층)?(?:\\s?[동서남북]측)?|지하\\s?\\d+\\s?층|\\d+\\s?층(?:\\s?[동서남북]측)?|옥상|계단|출입구|엘리베이터|[동서남북]측|주차장|현장 입구")
 
 /** 말한 문장에서 위험 종류와 위치를 채운다. 못 찾으면 기타로 두고 사람이 고친다. */
 fun parseRiskSpeech(text: String): RiskSpeech {
@@ -75,6 +75,9 @@ fun altitudeDropMeters(samples: List<Pair<Long, Float>>, now: Long): Double? {
     return drop.takeIf { it.isFinite() && it >= 0.5 && it < 100 }?.let { Math.round(it * 10) / 10.0 }
 }
 
+/** 최대 충격. 센서 값을 소수 한 자리로만 보인다. 소수 15자리는 정밀해 보이지만 추정일 뿐이다(U25). */
+fun peakText(g: Double): String = "%.1fG".format(java.util.Locale.ROOT, g)
+
 /** 보고서에 적는 충격 설명. 센서가 없으면 추정이라는 말만 남긴다. v1 판정이 있으면 높이는 판정의 범위로만 보인다. */
-fun impactDetail(call: WorkerCall): String = listOfNotNull("시스템이 추정", call.assessment, call.peakG?.let { "최대 %.1fG".format(java.util.Locale.ROOT, it) },
+fun impactDetail(call: WorkerCall): String = listOfNotNull("시스템이 추정", call.assessment, call.peakG?.let { "최대 " + peakText(it) },
     call.dropMeters?.takeIf { call.assessment == null }?.let { "약 %.1fm 아래로 이동".format(java.util.Locale.ROOT, it) }).joinToString(" · ")

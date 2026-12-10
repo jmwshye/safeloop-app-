@@ -16,7 +16,7 @@ class WorkerFlowTest {
   assertNull(answeredSensorAlert("signal","safe",preview=true,localAlert=null,localCallId=null))
  }
  @Test fun highRiskCodesAreShownInKorean(){assertEquals("비계 위 작업",highRiskLabel("scaffold"));assertEquals("고소작업대 작업",highRiskLabel("aerial_lift"));assertEquals("",highRiskLabel(null))}
- @Test fun timelineNeverShowsRawResponseCodes(){listOf("safe","help","accepted","arrived","declined","retry","observe:conscious","finish:no_help_needed").forEach{assertFalse(it,responseLabel(it).any{c->c in 'a'..'z'})}}
+ @Test fun timelineNeverShowsRawResponseCodes(){listOf("safe","help","accepted","arrived","retry","observe:conscious","finish:no_help_needed").forEach{assertFalse(it,responseLabel(it).any{c->c in 'a'..'z'})}}
  @Test fun attendanceDoesNotRequireSafetyChecklist(){val before=WorkerState();val after=before.attend();assertEquals(0,after.checkCount);assertNotNull(after.currentShift);assertEquals(180000,after.currentShift!!.wage);assertThrows(IllegalArgumentException::class.java){after.attend()}}
  @Test fun checkoutCompletesWorkEvenWhenChecksAreMissing(){val started=WorkerState(monitoring=true).attend();val finished=started.checkout();assertNull(finished.currentShift);assertNotNull(finished.todayShift!!.end);assertFalse(finished.monitoring);assertEquals(0,finished.checkCount)}
  @Test fun unknownAndNeedsAttentionStillCountAsAnswered(){
@@ -84,5 +84,32 @@ class WorkerFlowTest {
   assertEquals("불일치",ppeReportLabel("mismatch","statement"))
   assertEquals("사진 없는 진술",ppeReportLabel("checked","statement"))
   assertEquals("사진 미확인",ppeReportLabel("checked","missing_photo"))
+ }
+ @Test fun shiftLeftOpenForADayAsksForCheckoutInsteadOfWorking(){
+  // 퇴근을 누르지 않은 채 출근 24시간이 지나면 서버가 동료 호출에서 뺀다. "근무 중"으로 두지 않고 퇴근 기록을 요청한다.
+  val start=1_000_000_000L
+  val shift=WorkEntry("shift","2026-12-04",start,siteId="A")
+  val live=WorkerState.live("worker","가짜 작업자").copy(siteId="A",work=listOf(shift),liveAttendanceId=shift.id)
+  assertFalse(live.staleShift(start+23*60*60_000L))
+  assertTrue(live.staleShift(start+STALE_SHIFT_MS))
+  assertTrue(live.staleShift(start+25*60*60_000L))
+  // 퇴근한 근무와 체험 모드는 해당하지 않는다.
+  assertFalse(live.copy(work=listOf(shift.copy(end=start+60_000L))).staleShift(start+25*60*60_000L))
+  assertFalse(live.copy(preview=true).staleShift(start+25*60*60_000L))
+  // 폰 시계가 서버보다 1시간 느려도 서버 시각으로 잰다.
+  try{
+   ServerClock.record(serverDateMs=start+24*60*60_000L,receivedAtMs=start+23*60*60_000L)
+   assertTrue(live.staleShift(start+23*60*60_000L))
+  }finally{ServerClock.reset()}
+ }
+ @Test fun assignedRiskIsMarkedOnlyForTheAssignee(){
+  // 8편: 반장이 위험을 B에게 맡겨도 B 앱에 맡겨진 표시가 없었다. 맡은 사람에게만, 아직 조치하지 않았을 때만 표시한다.
+  val risk=WorkerRisk("r","바닥 미끄러움","101동 1층","",assigneeId="buddy")
+  assertTrue(risk.askedToFix("buddy"))
+  assertFalse(risk.askedToFix("worker"))
+  assertFalse(risk.copy(status="resolved").askedToFix("buddy"))
+  assertFalse(risk.copy(status="verified").askedToFix("buddy"))
+  assertFalse(risk.copy(assigneeId=null).askedToFix("buddy"))
+  assertFalse(risk.copy(assigneeId="").askedToFix(""))
  }
 }

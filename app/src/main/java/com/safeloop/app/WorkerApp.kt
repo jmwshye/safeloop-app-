@@ -1,7 +1,11 @@
 package com.safeloop.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,8 +14,21 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -26,24 +43,36 @@ import androidx.compose.ui.window.DialogProperties
  val page=WorkerPage.valueOf(pageName)
  var recordTimeline by rememberSaveable{mutableStateOf(false)}
  var sheet by rememberSaveable{mutableStateOf<String?>(null)}
+ // 119 띠와 탭을 합친 높이. 일반 시트는 이 위까지만 덮는다(U15).
+ var dockHeight by remember{mutableIntStateOf(0)}
  var skippedShift by rememberSaveable{mutableStateOf<String?>(null)}
  val skippedTasks=state.todayShift?.id.let{it!=null&&it==skippedShift}
  val snackbar=remember{SnackbarHostState()}
+ // 시트 안내 문구는 같은 화면·긴급 단계 동안 붙들어 둔다(U2). 스낵바가 4초 뒤 지우며 버튼이 위로 밀리던 것을 막는다.
+ val sheetCall=sheet?.takeIf{it.startsWith("call:")}?.let{route->state.calls.firstOrNull{it.id==route.removePrefix("call:")}}?.takeIf{it.status!="closed"}
+ val sheetStage=sheetCall?.stageFor(state.uid)
+ val sheetKey=sheet?.let{sheetScrollKey(it,sheetStage)}
+ var sheetNote by remember{mutableStateOf<SheetNote?>(null)}
  fun navigate(destination:WorkerPage){if(destination==WorkerPage.RECORDS)recordTimeline=false;if(destination==WorkerPage.TODAY)controller.loadDay(todayKey());pageName=destination.name}
  fun open(route:String){when(route){
   "connect"->{sheet=null;controller.beginOnboarding(if(state.preview)"login" else "code")}
   "simulate-self"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_SELF)}
   "simulate-peer"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_PEER)}
   "simulate-checkin"->{navigate(WorkerPage.TODAY);controller.simulatePrompt()}
+  // 안전 동료가 바뀌었다는 알림은 오늘 탭을 연다. 정정 결과 알림은 기록 탭의 정정 요청 목록을 바로 연다.
+  // 기록 탭만 열면 근로 기록 달력이 떠서, 결과를 찾으려면 안전 타임라인 맨 아래까지 내려가야 했다.
+  "page:today"->{sheet=null;navigate(WorkerPage.TODAY)}
+  "page:corrections"->{navigate(WorkerPage.RECORDS);sheet="corrections"}
   else->{if(route.startsWith("call:"))controller.openCall(route.removePrefix("call:"));if(route=="peer")controller.loadPeerPhotos();sheet=route}
  }}
  LaunchedEffect(controller.requestedRoute){controller.requestedRoute?.let{open(it);controller.requestedRoute=null}}
- LaunchedEffect(controller.feedback){controller.feedback?.let{snackbar.showSnackbar(it);controller.feedback=null}}
+ LaunchedEffect(controller.feedback){controller.feedback?.let{if(sheetKey!=null)sheetNote=SheetNote(sheetKey,it);snackbar.showSnackbar(it);controller.feedback=null}}
+ LaunchedEffect(sheetKey){if(sheetNote?.key!=sheetKey)sheetNote=null}
  LaunchedEffect(controller.openCallId,state.calls){val id=controller.openCallId;val call=state.calls.firstOrNull{it.id==id};if(call!=null){navigate(WorkerPage.TODAY);if(call.stage!="self"||!call.isSubject(state.uid))sheet="call:$id";controller.openCallId=null}}
  // 15초 안에 응답하지 못했거나 도움을 요청하면 3-3 화면을 바로 띄운다.
  val ownCall=state.calls.firstOrNull{it.isSubject(state.uid)&&it.stage=="peer"&&it.status!="closed"}?.id
  val appContext=LocalContext.current
- LaunchedEffect(ownCall){if(ownCall!=null){open("call:$ownCall");if(state.calls.any{it.id==ownCall&&controller.now-it.deadline<60_000})SafetyAlarm.beacon(appContext,voice=if(SituationRecorder.active)SafetySpeech.RECORDING else SafetySpeech.CALLING)}else{if(SafetyAlarm.beaconOn)SafetyAlarm.stop();if(SituationRecorder.active)SituationRecorder.stop()}}
+ LaunchedEffect(ownCall){if(ownCall!=null){open("call:$ownCall");if(state.calls.any{it.id==ownCall&&it.workerResponse!="okay"&&controller.now-it.deadline<60_000})SafetyAlarm.beacon(appContext,voice=if(SituationRecorder.active)SafetySpeech.RECORDING else SafetySpeech.CALLING)}else{if(SafetyAlarm.beaconOn)SafetyAlarm.stop();if(SituationRecorder.active)SituationRecorder.stop()}}
  val onboarding=controller.onboarding
  if(onboarding!=null){WorkerOnboarding(onboarding,controller,actions);return}
  BackHandler(enabled=page!=WorkerPage.TODAY&&sheet==null){navigate(WorkerPage.TODAY)}
@@ -52,20 +81,23 @@ import androidx.compose.ui.window.DialogProperties
    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
     BrandMark();Text("안전고리",Modifier.weight(1f).hideWhenClipped(),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink,maxLines=1,softWrap=false)
     if(state.preview)SLPill("체험 모드",amber=true)
-    if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
+    if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.staleShift(controller.now))SLPill("퇴근 확인 필요",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
    }
   },bottomBar={Column {
-   if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate)
+   if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now,controller.savingCheckIn(controller.now))
+   Column(Modifier.onSizeChanged{dockHeight=it.height}){
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)
-   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
+   // 일반 시트가 열려 있어도 탭은 제자리에 보인다. 누르면 시트를 닫고 이동한다(U15).
+   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{sheet=null;navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
     SLIcon(destination.icon,tint=if(page==destination)Brand else Muted)
     Text(destination.label,fontSize=13.sp,fontWeight=if(page==destination)FontWeight.Bold else FontWeight.Medium,color=if(page==destination)Brand else Muted)
    }}}
+   }
   }}){padding->Column(Modifier.padding(padding)){
-   if(state.connectionProblem!=null){SmallNote("서버 연결 미확인 · ${state.connectionProblem}",amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
-   if(!state.preview&&controller.pendingWrites>0)SmallNote("서버 저장 대기 · ${controller.pendingWrites}건",amber=true)
+   if(state.connectionProblem!=null){SmallNote(state.connectionProblem,amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
+   if(!state.preview&&controller.pendingWrites>0)SmallNote("아직 못 보낸 기록 ${controller.pendingWrites}건 · 연결되면 보내요",amber=true)
    if(controller.busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Brand,trackColor=BrandSoft)
    key(page){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     when(page){
@@ -77,20 +109,18 @@ import androidx.compose.ui.window.DialogProperties
     }
    }}
   }}
- }}
  val activeSheet=sheet
- LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")}?.removePrefix("call:"))}
+ // 3-6 응답 확인(ack:)도 세부를 불러와야 "내 응답" 시각이 보인다.
+ LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")||it.startsWith("ack:")}?.substringAfter(":"),activeSheet?.startsWith("call:")==true)}
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
- val sheetCall=activeSheet?.takeIf{it.startsWith("call:")}?.let{route->state.calls.firstOrNull{it.id==route.removePrefix("call:")}}?.takeIf{it.status!="closed"}
- // 3-6은 119가 맨 위에 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
- val bigDial=sheetCall?.let{it.acceptedBy==state.uid&&it.arrivedAt!=null&&it.observation==null}==true
- if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",strip=!bigDial){
-  controller.feedback?.let{SmallNote(it,amber=true)}
+ // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
+ val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.takeIf{sheetStage==CallStage.INCOMING}?.let{call->{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
+ if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={scrolled->emergencyStripVisible(sheetStage,scrolled)},footer=sheetFooter){
   when {
    activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장됩니다." else "위치를 허용하지 않아도 출근은 저장됩니다. 위치 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
    activeSheet=="checkout"->CheckoutSheet(state,controller.now,controller.busy){controller.checkOut{sheet=null;navigate(WorkerPage.RECORDS);recordTimeline=true}}
    activeSheet=="checklist"->ChecklistSheet(state,controller.busy){values->controller.saveChecks(values);sheet=null}
-   activeSheet=="peer"->key(state.siteId,state.buddyAttendanceId){val target=state.buddyAttendanceId;PeerSheet(state,controller.busy,actions,controller::discardCapture,{sheet=null}){observed,photo->controller.checkPeer(target,observed,photo){sheet="peer"}}}
+   activeSheet=="peer"->key(state.siteId,state.buddyAttendanceId){val target=state.buddyAttendanceId;PeerSheet(state,controller.busy,actions,controller::discardCapture,{sheet=null}){observed,photo,saved->controller.checkPeer(target,observed,photo,saved)}}
    activeSheet=="profile"->EditProfileSheet(state){name,job,zone,wage->controller.saveWorkInfo(name,job,zone,wage);sheet=null}
    activeSheet=="connect"->LaunchedEffect(Unit){open("connect")}
    activeSheet=="site"->{SLPill(if(state.preview)"체험 현장" else "연결된 현장",amber=state.preview);Text(state.site,fontSize=23.sp,fontWeight=FontWeight.Bold,color=Ink);DetailRow("참여 코드",state.code);DetailRow("작업 구역",state.zone);DetailRow("안전 동료",state.buddyName);SmallNote(if(state.preview)"현재는 기능을 살펴보는 체험 모드예요. 실제 현장에 참여하려면 계정과 관리자 참여 코드를 연결해 주세요." else "이 현장의 근로·안전 기록을 앱과 관리자 대시보드에서 함께 확인합니다.");SLButton(if(state.preview)"실제 현장 연결하기" else "다른 현장 연결",{sheet="connect"},icon="link")}
@@ -116,19 +146,23 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="task-voices"->{LaunchedEffect(Unit){controller.loadTaskVoices()};TaskVoiceListSheet(controller.taskVoices,{controller.playableTaskVoice(it)}){controller.feedback=it}}
    activeSheet=="carried"->{SmallNote("기기를 몸에 휴대하지 않으면 움직임 감지가 불가능해요.",amber=true);SLButton(if(state.carried)"기기를 휴대하지 않아요" else "지금 몸에 휴대하고 있어요",{controller.setCarried(!state.carried);sheet=null},enabled=!controller.busy)}
    activeSheet.startsWith("prompt:")->PromptSheet(state.prompts.firstOrNull{it.id==activeSheet.removePrefix("prompt:")},controller.busy){answer->controller.answerPrompt(activeSheet.removePrefix("prompt:"),answer);sheet=null}
-   activeSheet=="notifications"->{Row(verticalAlignment=Alignment.CenterVertically){Text("긴급 안전 확인",Modifier.weight(1f));Switch(state.emergencyPush,{controller.notificationPreferences(it,state.sitePush)},enabled=!controller.busy)};Row(verticalAlignment=Alignment.CenterVertically){Text("현장 점검·조치 알림",Modifier.weight(1f));Switch(state.sitePush,{controller.notificationPreferences(state.emergencyPush,it)},enabled=!controller.busy)};VoiceSetting();SituationSetting();SLButton("휴대폰 알림 권한 설정",actions.notificationSettings,secondary=true)}
+   activeSheet=="notifications"->{NotificationSwitches(state.emergencyPush,state.sitePush,controller.busy,controller::notificationPreferences);VoiceSetting();SituationSetting();SLButton("휴대폰 알림 권한 설정",actions.notificationSettings,secondary=true)}
    activeSheet=="export"->ExportSheet(state,actions.export,actions.shareReport,controller::loadMoreIncidents){sheet="report:$it"}
-   activeSheet.startsWith("event:")->{val entry=state.events.firstOrNull{it.id==activeSheet.removePrefix("event:")};if(entry!=null){EventRow(entry,state.preview);DetailRow("원본 기록 ID",entry.id);if(entry.hash.isNotBlank())DetailRow("기록 연결값",entry.hash.take(12));DetailRow("서버 저장 시각",java.time.Instant.ofEpochMilli(entry.time).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));if(state.preview||entry.canCorrect){var note by remember(entry.id){mutableStateOf("")};SLField("정정할 내용",note,{note=it},singleLine=false);SLButton("원본을 보존하고 정정 요청",{controller.correctEvent(entry.id,note);sheet=null},enabled=!controller.busy&&note.isNotBlank())}}}
+   activeSheet.startsWith("event:")->{val entry=state.events.firstOrNull{it.id==activeSheet.removePrefix("event:")};if(entry!=null){EventRow(entry,state.preview);DetailRow("원본 기록 ID",entry.id);DetailRow("기록된 시각",java.time.Instant.ofEpochMilli(entry.time).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));val requested=state.correctionsByEvent[entry.id].orEmpty();if(requested.isNotEmpty()){Text("보낸 정정 요청",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);requested.forEach{SmallNote(it)}};if(state.preview||entry.canCorrect){var note by remember(entry.id){mutableStateOf("")};SLField(if(requested.isEmpty())"정정할 내용" else "더 정정할 내용",note,{note=it},singleLine=false);SLButton("원본을 보존하고 정정 요청",{controller.correctEvent(entry.id,note);sheet=null},enabled=!controller.busy&&note.isNotBlank())}}}
    activeSheet=="corrections"->{if(state.corrections.isEmpty())SmallNote("정정 요청이 없어요.");state.corrections.forEach{Text(it,color=Ink)}}
    activeSheet=="privacy"->PrivacySheet(state.preview)
    activeSheet=="temperature"->TemperatureSheet(safetyTemperature(state.work,state.events),state.preview)
    activeSheet=="guide"->GuideSheet()
    activeSheet=="traces"->TraceSheet{controller.feedback=it}
-   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록이 초기화됩니다. 실제 서버 기록에는 영향을 주지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();sheet=null})}
-   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 모드로 전환",{controller.usePreview();sheet=null})}
+   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워집니다. 실제 근무 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
+   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 지금까지의 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
+    // 이 폰에만 남은 사진·상황 영상을 지울지 본인이 정한다(U22). 현장 사진은 따로 보관 기간이 있어 세지 않는다.
+    val media=remember{controller.connectedMedia(actions.siteScan?.shots?.map{it.path}.orEmpty())}
+    DisconnectChoice(media,controller.busy,{controller.usePreviewDeleting(media);sheet=null}){controller.usePreview();sheet=null}}
   }
  }}
- state.selfCall?.let{call->SelfCheckDialog(call,controller.now,controller.incidentBusy(call.id),{controller.respond(call.id,"safe")},{controller.respond(call.id,"help");actions.record(call.id)},{controller.respondByVoice(call.id)},{actions.dialIncident(call.id)},state.preview)}
+ }}
+ state.selfCall?.let{call->SelfCheckDialog(call,controller.now,controller.incidentBusy(call.id),{controller.respond(call.id,"safe")},{controller.respond(call.id,"help");actions.record(call.id)},{controller.respondByVoice(call.id)},{actions.dialIncident(call.id)},state.preview,state.connectionProblem==null)}
 }
 
 private fun sheetTitle(route:String)=when{
@@ -143,17 +177,48 @@ private fun sheetTitle(route:String)=when{
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,strip:Boolean=true,content:@Composable ColumnScope.()->Unit){
+@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,dock:Int?=null,scrollKey:Any?=null,note:String?=null,guardShifts:Boolean=tape,strip:(scrolled:Boolean)->Boolean={true},footer:(@Composable ColumnScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
  val sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)
- ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,containerColor=Color.White,dragHandle=null){
-  Column(Modifier.fillMaxWidth().fillMaxHeight(.92f)){
+ // 긴급 시트는 버튼이 밀린 직후의 누름을 버린다(U2). 내용은 스크롤된 내용을, 아래 고정 버튼은 시트를 기준으로 잰다.
+ val guard=remember(guardShifts){if(guardShifts)ShiftGuard() else null}
+ val contentRegion=remember(guard){guard?.let(::ShiftRegion)}
+ val footerRegion=remember(guard){guard?.let(::ShiftRegion)}
+ // 화면이나 긴급 단계가 바뀌면 맨 위부터 보여 준다(앞 화면 스크롤을 이어받으면 3-6의 119가 가려진다).
+ val scroll=rememberSheetScroll(scrollKey)
+ val scrolled by remember(scroll){derivedStateOf{scroll.value>0}}
+ val body:@Composable (Modifier)->Unit={size->
+  Column(size.shiftFrame(guard).shiftRegion(footerRegion)){
    if(tape)TapeStrip()
    Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=6.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){Text(title,Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);IconButton(onDismiss){SLIcon("close",tint=Muted,description="닫기")}}
-   Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp),content=content)
-   if(strip)EmergencyStrip(onDial)
+   ProvideShiftRegion(contentRegion){Column(Modifier.weight(1f).verticalScroll(scroll).shiftRegion(contentRegion).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+    note?.let{SmallNote(it,amber=true)}
+    content()
+   }}
+   if(footer!=null)ProvideShiftRegion(footerRegion){HorizontalDivider(color=Line);Column(Modifier.fillMaxWidth().padding(start=20.dp,end=20.dp,top=10.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=footer)}
+   // 일반 시트는 화면의 119 띠가 그대로 보이므로 시트 안에 다시 그리지 않는다(U15).
+   if(dock==null&&strip(scrolled))EmergencyStrip(onDial)
+  }
+ }
+ // 긴급 시트(3-3~3-8)는 탭을 가리고 화면 전체를 쓴다. 일반 시트는 119 띠와 탭 위까지만 덮는다(U15).
+ if(dock!=null)DockedSheet(dock,onDismiss){body(Modifier.fillMaxSize())}
+ else ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,containerColor=Color.White,dragHandle=null){body(Modifier.fillMaxWidth().fillMaxHeight(.92f))}
+}
+
+/** 일반 시트(U15). 화면의 119 띠와 탭 위까지만 덮어, 띠와 탭이 제자리에서 그대로 눌린다. 빈 곳을 누르거나 뒤로 가면 닫는다. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun DockedSheet(dock:Int,onDismiss:()->Unit,content:@Composable ()->Unit){
+ BackHandler(onBack=onDismiss)
+ val bottom=with(LocalDensity.current){dock.toDp()}
+ val shown=remember{MutableTransitionState(false)}.apply{targetState=true}
+ Box(Modifier.fillMaxSize().padding(bottom=bottom).testTag(DOCKED_SHEET)){
+  Box(Modifier.matchParentSize().background(BottomSheetDefaults.ScrimColor).pointerInput(onDismiss){detectTapGestures{onDismiss()}})
+  AnimatedVisibility(shown,Modifier.fillMaxSize(),enter=slideInVertically{it}){
+   // 시트 빈 곳을 눌러도 뒤의 어두운 곳으로 넘기지 않는다.
+   Box(Modifier.fillMaxSize().padding(top=24.dp).clip(BottomSheetDefaults.ExpandedShape).background(Color.White).pointerInput(Unit){}){content()}
   }
  }
 }
+const val DOCKED_SHEET="docked-sheet"
 
 @Composable private fun EditProfileSheet(s:WorkerState,onSave:(String,String,String,Int?)->Unit){
  var name by remember{mutableStateOf(s.name)};var job by remember{mutableStateOf(s.job)};var zone by remember{mutableStateOf(s.zone)};var wage by remember{mutableStateOf(if(s.wageKnown)s.wage.toString()else "")}
@@ -164,26 +229,79 @@ private fun sheetTitle(route:String)=when{
 }
 
 // 3-1 본인 확인 15초. 탭을 숨기고 괜찮아요와 119만 크게 보여준다.
-@Composable private fun SelfCheckDialog(call:WorkerCall,now:Long,busy:Boolean,onSafe:()->Unit,onHelp:()->Unit,onVoiceSafe:()->Unit,onDial:()->Unit,preview:Boolean){val remaining=call.remainingSeconds(now);val bars=WindowInsets.safeDrawing.asPaddingValues();val context=LocalContext.current
+@Composable private fun SelfCheckDialog(call:WorkerCall,now:Long,busy:Boolean,onSafe:()->Unit,onHelp:()->Unit,onVoiceSafe:()->Unit,onDial:()->Unit,preview:Boolean,connected:Boolean){val remaining=call.remainingSeconds(now);val context=LocalContext.current
  // 마이크를 쓰면 처음부터 듣는다. 안내 음성이 나오는 중에 답해도 된다.
  val canListen=remember{VoiceListener.hasMicrophone(context)&&VoiceListener.available(context)};val askHelp by rememberUpdatedState(onHelp);val sayOkay by rememberUpdatedState(onVoiceSafe)
  DisposableEffect(call.id){var asked=false;SafetyAlarm.start(context,remaining*1000,SafetySpeech.SELF_CHECK,listening=canListen);val listener=VoiceListener(context,continuous=true,onPartial={},onHeard={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.HELP){asked=true;askHelp()}},onSettled={words->if(!asked&&spokenAnswer(words)==SpokenAnswer.OKAY){asked=true;sayOkay()}},onGap={SafetyAlarm.pulse(context)});if(canListen)listener.start();onDispose{listener.stop();SafetyAlarm.stop()}}
+ // 대화상자 창은 인셋을 받지 못하고, 상태 바 아래에서 화면 높이만큼 그려져 아래가 화면 밖으로 나간다(API 35 에뮬레이터).
+ // 그래서 앱 창의 안전 영역(상태 바·내비게이션 바 제외)을 화면 좌표로 구해 대화상자가 그 밖에 걸친 만큼 비운다.
+ val host=LocalView.current.rootView;val density=LocalDensity.current;val direction=LocalLayoutDirection.current
+ val safe=WindowInsets.safeDrawing;val safeTop=safe.getTop(density);val safeBottom=safe.getBottom(density)
+ val sides=with(density){PaddingValues(start=safe.getLeft(density,direction).toDp(),end=safe.getRight(density,direction).toDp())}
  Dialog(onDismissRequest={},properties=DialogProperties(dismissOnBackPress=false,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
-  Surface(Modifier.fillMaxSize(),color=Color.White){Column(Modifier.fillMaxSize().padding(bars)){
-   TapeStrip()
-   Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=20.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  var edges by remember{mutableStateOf(safeTop to safeBottom)}
+  Surface(Modifier.fillMaxSize().onGloballyPositioned{c->val origin=IntArray(2).also(host::getLocationOnScreen)[1];edges=dialogSafePadding(c.positionOnScreen().y.roundToInt(),c.size.height,origin+safeTop,origin+host.height-safeBottom)},color=Color.White){
+   SelfCheckContent(remaining,busy,canListen,preview,onSafe,onHelp,onDial,Modifier.padding(sides).padding(top=with(density){edges.first.toDp()},bottom=with(density){edges.second.toDp()}),connected=connected)
+  }
+ }
+}
+
+// 남은 시간이 0이 돼도 서버가 신호를 받았으면 동료 호출은 서버가 한다. 연결이 끊겼을 때만 연결을 확인하라고 한다.
+internal fun selfCheckNote(remaining:Long,preview:Boolean,connected:Boolean)=when{
+ remaining>0->"응답이 없으면 안전 동료와 반장님께 알림이 가요."
+ preview->"응답 시간이 지났어요. 체험이라 실제로 알리지 않아요."
+ connected->"동료와 반장님께 알리고 있어요."
+ else->"응답 시간이 지났어요. 동료에게 알림이 갔는지 알 수 없어요."
+}
+
+@Composable fun SelfCheckContent(remaining:Long,busy:Boolean,canListen:Boolean,preview:Boolean,onSafe:()->Unit,onHelp:()->Unit,onDial:()->Unit,modifier:Modifier=Modifier,connected:Boolean=true){
+ Column(modifier.fillMaxSize()){
+  TapeStrip()
+  BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
+   FitTimerColumn(constraints.maxHeight,Modifier.verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=SELF_TOP,bottom=SELF_BOTTOM)){
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("시스템이 추정",amber=true,estimate=true);if(preview)SLPill("체험 모드",amber=true)}
     Text("강한 충격이\n감지되었어요",fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Ink)
     Text("안전 상태를 확인해 주세요.",fontSize=16.sp,color=Muted)
-    Box(Modifier.size(160.dp).align(Alignment.CenterHorizontally),contentAlignment=Alignment.Center){CircularProgressIndicator(progress={(remaining/15f).coerceIn(0f,1f)},modifier=Modifier.fillMaxSize(),color=Danger,trackColor=DangerSoft,strokeWidth=12.dp);Column(horizontalAlignment=Alignment.CenterHorizontally){Text("$remaining",fontSize=64.sp,lineHeight=70.sp,fontWeight=FontWeight.Bold,color=Danger);Text("초 남음",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted,maxLines=1)}}
-    Text(if(remaining>0)"응답이 없으면 안전 동료와 반장님께 알림이 가요." else "응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요.",Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+    TimerRing(remaining,Modifier.layoutId(SELF_CHECK_TIMER).testTag(SELF_CHECK_TIMER))
+    Text(selfCheckNote(remaining,preview,connected),Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
     if(canListen)NoteText("말로도 답할 수 있어요. '괜찮아요' 또는 '도와줘'",center=true)
    }
-   Column(Modifier.padding(start=20.dp,end=20.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-    SLButton("괜찮아요",onSafe,enabled=!busy,icon="check",color=Ok,large=true)
-    SLButton("119 전화",onDial,icon="phone",color=Danger)
-    GhostButton("도움이 필요해요",onHelp,enabled=!busy)
-   }
+  }
+  Column(Modifier.padding(start=20.dp,end=20.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   SLButton("괜찮아요",onSafe,enabled=!busy,icon="check",color=Ok,large=true)
+   SLButton("119 전화",onDial,icon="phone",color=Danger)
+   GhostButton("도움이 필요해요",onHelp,enabled=!busy)
+  }
+ }
+}
+
+const val SELF_CHECK_TIMER="self-check-timer"
+private val SELF_TOP=20.dp
+private val SELF_BOTTOM=16.dp
+
+// 3-1: 타이머 위쪽 글자를 먼저 재고 남은 높이로 원형 타이머 크기를 정한다. 큰 글자·작은 화면에서 아래 버튼이 타이머를 덮지 않게.
+@Composable private fun FitTimerColumn(viewport:Int,modifier:Modifier,content:@Composable ()->Unit){
+ Layout(content,modifier){measurables,constraints->
+  val loose=constraints.copy(minWidth=0,minHeight=0,maxHeight=Constraints.Infinity)
+  val gap=12.dp.roundToPx()
+  val ringAt=measurables.indexOfFirst{it.layoutId==SELF_CHECK_TIMER}
+  val above=measurables.take(ringAt).map{it.measure(loose)}
+  val ring=timerRingSize(viewport-(SELF_TOP+SELF_BOTTOM).roundToPx(),above.sumOf{it.height}+gap*above.size,96.dp.roundToPx(),160.dp.roundToPx())
+  val timer=measurables[ringAt].measure(Constraints.fixed(ring,ring))
+  val rows=above+timer+measurables.drop(ringAt+1).map{it.measure(loose)}
+  val width=constraints.maxWidth
+  layout(width,rows.sumOf{it.height}+gap*(rows.size-1)){var y=0;rows.forEach{p->p.placeRelative(if(p===timer)(width-p.width)/2 else 0,y);y+=p.height+gap}}
+ }
+}
+
+// 숫자는 원 크기에 맞춘다. 글자 크기 설정을 그대로 따르면 큰 글자에서 숫자가 원 밖으로 넘친다.
+@Composable private fun TimerRing(remaining:Long,modifier:Modifier){
+ BoxWithConstraints(modifier,contentAlignment=Alignment.Center){
+  val d=maxWidth
+  CircularProgressIndicator(progress={(remaining/15f).coerceIn(0f,1f)},modifier=Modifier.fillMaxSize(),color=Danger,trackColor=DangerSoft,strokeWidth=d*.075f)
+  with(LocalDensity.current){Column(horizontalAlignment=Alignment.CenterHorizontally){
+   Text("$remaining",fontSize=(d*.4f).toSp(),lineHeight=(d*.44f).toSp(),fontWeight=FontWeight.Bold,color=Danger)
+   Text("초 남음",fontSize=maxOf(12.dp,d*.0875f).toSp(),fontWeight=FontWeight.Bold,color=Muted,maxLines=1)
   }}
  }
 }
