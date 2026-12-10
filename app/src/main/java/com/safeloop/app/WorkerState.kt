@@ -25,6 +25,8 @@ fun locationLabel(status:String)=when(status){"inside"->"현장 안";"outside"->
 fun todayKey(): String = LocalDate.now(koreaZone).toString()
 fun moneyText(value: Int): String = String.format(Locale.KOREA,"%,d",value)
 fun clockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("HH:mm").withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
+/** 오늘(한국 시각) 전에 시작했는지. 퇴근 화면이 전날 시작한 근무에 날짜를 붙인다. */
+fun startedBeforeToday(start: Long): Boolean = Instant.ofEpochMilli(start).atZone(koreaZone).toLocalDate().isBefore(LocalDate.now(koreaZone))
 fun dayClockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("M월 d일 HH:mm",Locale.KOREA).withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
 // 서버(PR #41)는 퇴근을 누르지 않은 채 출근 24시간이 지난 근무를 동료 호출·대응 대상에서 뺀다(backend/API.md `calling`).
 const val STALE_SHIFT_MS=24*60*60_000L

@@ -331,7 +331,7 @@ internal fun incomingHead(c:WorkerCall):Pair<String,String> = when(c.workerRespo
  // 맡은 대응이 남아 있으면 퇴근 전에 알린다. 퇴근하면 서버가 대응자에서 빼고 다른 동료를 다시 부른다.
  s.calls.firstOrNull{it.acceptedBy==s.uid&&it.status!="closed"&&!it.isSubject(s.uid)}?.let{c->SmallNote("${c.subjectName} 님 대응을 맡고 있어요. 퇴근하면 대응에서 빠지고 다른 동료를 다시 불러요.",amber=true)}
  if(shift!=null)SLCard(color=BrandSoft){
-  Text("${if(s.staleShift(now))dayClockText(shift.start) else clockText(shift.start)} ~ ${clockText(now)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
+  Text("${if(s.staleShift(now)||startedBeforeToday(shift.start))dayClockText(shift.start) else clockText(shift.start)} ~ ${clockText(now)}",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("예상 일당",fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
   Text("실제 지급액과 다를 수 있어요.",fontSize=14.sp,color=Muted)
