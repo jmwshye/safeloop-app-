@@ -64,6 +64,7 @@ export class PushSender implements BeforeApplicationShutdown {
           ...(data.incidentId && { incidentId: data.incidentId }),
           ...(data.siteId && { siteId: data.siteId }),
           ...(data.entityId && { entityId: data.entityId }),
+          ...(data.responderId && { responderId: data.responderId }),
         },
       });
     } catch {

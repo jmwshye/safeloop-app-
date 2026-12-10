@@ -13,32 +13,57 @@ import {
 import { IncidentService } from '../incidents/incident.service.js';
 import { candidateLocationMaxAgeMs } from '../incidents/candidate-selection.js';
 import { appendEvent, bindPhoto } from '../records/records.js';
-import { enqueueNotice } from '../records/notices.js';
+import { enqueueNotice, noticeBuddyChanged } from '../records/notices.js';
 import { denySite, requireSiteForeman } from '../sites/site-access.js';
 import type { DeviceInput, PeerInput } from './attendance.schemas.js';
-import { addPrompt, conflict, lockSite } from './shift-operations.js';
+import { conflict, lockSite } from './shift-operations.js';
 import { workDateAt } from './work-time.js';
 
+// 앱은 감시 중 30초마다 휴대 상태를 보낸다. 5분 안에 잰 값이면 받아 두지만,
+// 동료 화면에 '휴대 중'으로 보여 주는 것은 2분까지다(신호 4번을 놓친 셈).
+// 앱이 강제로 꺼져 감시가 멈췄는데 동료 화면에 5분 동안 '휴대 중'으로 남으면 지켜지고 있다고 믿게 된다.
 const freshnessMs = 5 * 60_000;
+const displayFreshnessMs = 2 * 60_000;
 function deviceStatus(row: typeof shiftDevices.$inferSelect | null, now: Date) {
   const fresh =
     row &&
     now.valueOf() -
       Math.min(row.observedAt.valueOf(), row.receivedAt.valueOf()) <
-      freshnessMs;
+      displayFreshnessMs;
   return {
     state: fresh ? row.state : 'unverified',
     lastSeenAt: row?.receivedAt ?? null,
   };
 }
 
+type WorkPrompt = typeof workPrompts.$inferSelect;
+
+/**
+ * 고위험 작업 시작 때 묻는 확인에 답하기 전에(만료 전에) 고위험을 끝냈으면 그 요청은 취소다.
+ * 지금은 시작·끝 때 묻지 않는다(12월 9일). 그 전에 만든 기록을 하루 내내 '안전 미확인'으로 남기지 않으려고 둔다.
+ * 이미 만료돼 '안전 미확인'이 된 뒤에 끝냈으면 그대로 둔다.
+ */
+function endedBeforeAnswer(p: WorkPrompt, siblings: WorkPrompt[]) {
+  return (
+    p.kind === 'high_risk_start' &&
+    siblings.some(
+      (q) =>
+        q.kind === 'high_risk_end' &&
+        q.dueAt > p.dueAt &&
+        q.dueAt < p.expiresAt,
+    )
+  );
+}
+
 function promptState(
-  p: typeof workPrompts.$inferSelect,
+  p: WorkPrompt,
   now: Date,
   end: Date | null,
+  siblings: WorkPrompt[],
 ) {
   if (p.response) return p.response;
   if (end && end < p.dueAt) return 'cancelled';
+  if (endedBeforeAnswer(p, siblings)) return 'cancelled';
   if (now >= p.expiresAt || end) return 'unverified';
   return now < p.dueAt ? 'scheduled' : 'pending';
 }
@@ -126,6 +151,9 @@ export class WorkflowService {
       userId: string;
       name: string;
       attendanceId: string | null;
+      // 짝이 오늘 근무를 이미 퇴근했으면 그 시각. 반장이 먼저 퇴근해도 짝은 바뀌지 않아(반장은 늘 부름),
+      // 앱이 "반장님과 서로 찍기"를 계속 안내하지 않게 알려 준다.
+      checkedOutAt: Date | null;
       zone: string | null;
       highRiskTask: string | null;
       device: ReturnType<typeof deviceStatus> | null;
@@ -157,6 +185,7 @@ export class WorkflowService {
         const { deviceRow, ended, ...identity } = row;
         buddy = {
           ...identity,
+          checkedOutAt: ended,
           highRiskTask: active && !ended ? identity.highRiskTask : null,
           device:
             active && !ended && row.attendanceId
@@ -194,7 +223,7 @@ export class WorkflowService {
       peerChecks: pairs,
       prompts: prompts.map((p) => ({
         ...p,
-        state: promptState(p, now, shift.checkedOutAt),
+        state: promptState(p, now, shift.checkedOutAt, prompts),
       })),
     };
   }
@@ -300,13 +329,8 @@ export class WorkflowService {
           source: 'human',
           details: { task },
         });
-        await addPrompt(
-          tx,
-          siteId,
-          record,
-          task ? 'high_risk_start' : 'high_risk_end',
-          now,
-        );
+        // 시작·끝 버튼은 본인이 폰으로 직접 누른다. 그 자리에서 "안전하신가요?"를 다시 묻지 않는다.
+        // 끝내자마자 다른 동료를 도우러 가면 답할 틈이 없어 하루 내내 '안전 미확인'으로 남았다.
         if (record.buddyUserId)
           await enqueueNotice(tx, {
             siteId,
@@ -344,7 +368,11 @@ export class WorkflowService {
       if (prompt.response === answer) return { prompt };
       const now = new Date();
       const siteId = ensureActive(shift);
-      if (promptState(prompt, now, shift.checkedOutAt) !== 'pending')
+      const siblings = await tx
+        .select()
+        .from(workPrompts)
+        .where(eq(workPrompts.attendanceId, shift.id));
+      if (promptState(prompt, now, shift.checkedOutAt, siblings) !== 'pending')
         conflict('CHECK_IN_NOT_PENDING', '지금 응답할 확인 요청이 없어요.');
       if (answer === 'help_needed')
         await this.incidents.open(tx, userId, {
@@ -401,6 +429,7 @@ export class WorkflowService {
         (buddy === site.foremanUserId || second?.buddyUserId === worker)
       )
         return { workerId: worker, buddyId: buddy };
+      const now = new Date();
       for (const rec of active) {
         if (
           rec.userId === worker ||
@@ -416,17 +445,23 @@ export class WorkflowService {
             .update(attendances)
             .set({ buddyUserId: site.foremanUserId })
             .where(eq(attendances.id, rec.id));
+          await noticeBuddyChanged(tx, siteId, rec, site.foremanUserId, now);
         }
       }
       await tx
         .update(attendances)
         .set({ buddyUserId: buddy })
         .where(eq(attendances.id, first.id));
-      if (second && buddy !== site.foremanUserId)
+      if (first.buddyUserId !== buddy)
+        await noticeBuddyChanged(tx, siteId, first, buddy, now);
+      if (second && buddy !== site.foremanUserId) {
         await tx
           .update(attendances)
           .set({ buddyUserId: worker })
           .where(eq(attendances.id, second.id));
+        if (second.buddyUserId !== worker)
+          await noticeBuddyChanged(tx, siteId, second, worker, now);
+      }
       await appendEvent(tx, {
         siteId,
         entityId: first.id,
@@ -492,9 +527,15 @@ export class WorkflowService {
         ),
       )
       .orderBy(desc(workPrompts.dueAt));
-    const latest = new Map<string, typeof workPrompts.$inferSelect>();
-    for (const row of prompts)
+    const latest = new Map<string, WorkPrompt>();
+    // 같은 근무의 요청끼리 묶는다. 고위험을 끝냈으면 답하지 않은 시작 요청은 취소로 본다.
+    const byShift = new Map<string, WorkPrompt[]>();
+    for (const row of prompts) {
       if (!latest.has(row.worker)) latest.set(row.worker, row.prompt);
+      const shiftPrompts = byShift.get(row.prompt.attendanceId) ?? [];
+      shiftPrompts.push(row.prompt);
+      byShift.set(row.prompt.attendanceId, shiftPrompts);
+    }
     const incoming = new Map(rows.map((row) => [row.userId, row.peer]));
     return {
       workers: rows.map(
@@ -534,7 +575,12 @@ export class WorkflowService {
                   ? 'photo_confirmed'
                   : 'statement_only',
             checkInStatus: prompt
-              ? promptState(prompt, now, shift?.checkedOutAt ?? null)
+              ? promptState(
+                  prompt,
+                  now,
+                  shift?.checkedOutAt ?? null,
+                  byShift.get(prompt.attendanceId) ?? [],
+                )
               : null,
           };
         },

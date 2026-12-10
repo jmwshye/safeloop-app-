@@ -7,8 +7,8 @@ import {
   eq,
   exists,
   gt,
+  gte,
   inArray,
-  isNotNull,
   isNull,
   lte,
   ne,
@@ -37,7 +37,7 @@ import { PushSender } from '../notifications/push-sender.js';
 import { appendEvent, bindPhoto, siteAccess } from '../records/records.js';
 import { IncidentError } from './incident.errors.js';
 import { closestCandidate } from './candidate-selection.js';
-import { sameBuilding } from './building.js';
+import { callAreaOf, inBuilding, inCallArea } from './call-area.js';
 import type {
   CreateIncidentInput,
   ResolutionInput,
@@ -50,6 +50,8 @@ type Recipient = typeof incidentRecipients.$inferSelect;
 type Push = typeof incidentPushes.$inferSelect;
 const selfWait = 15_000;
 const responderWait = 30_000;
+// 수락자 없음이 이어지면 이 간격으로 거절하지 않은 동료를 다시 울리고 반장에게 다시 알린다.
+const unansweredRepeat = 60_000;
 const verificationWait = 120_000;
 // 퇴근을 누르지 않은 근무는 출근 24시간 뒤부터 호출·대응 대상에서 뺀다.
 const shiftLimit = 24 * 60 * 60_000;
@@ -299,12 +301,12 @@ export class IncidentService {
       )
       .orderBy(asc(incidentPushes.requestedAt));
     const contact = recipients.find((r) => r.userId === viewer);
+    // 거절한 동료도 아무도 수락하지 않은 동안은 다시 수락할 수 있으므로 위치를 본다.
     const deciding =
       !report &&
       !c.closedAt &&
       contact &&
       contact.role !== 'foreman' &&
-      !contact.declinedAt &&
       !c.responderId &&
       (await this.contactEligible(tx, c, viewer, this.now()));
     const managing =
@@ -344,11 +346,13 @@ export class IncidentService {
     });
     if (
       type === 'worker_safe' ||
+      type === 'taken' ||
       type === 'verification_overdue' ||
-      type === 'observation'
+      type === 'observation' ||
+      type === 'unanswered'
     ) {
       const freshCycle =
-        type === 'worker_safe'
+        type === 'worker_safe' || type === 'taken'
           ? undefined
           : c.acceptedAt
             ? sql`${incidentPushes.requestedAt}<${c.acceptedAt}`
@@ -380,13 +384,14 @@ export class IncidentService {
     role: Recipient['role'],
     now: Date,
   ) {
-    if (userId === c.workerId) return;
+    if (userId === c.workerId) return false;
     const inserted = await tx
       .insert(incidentRecipients)
       .values({ incidentId: c.id, userId, role, requestedAt: now })
       .onConflictDoNothing()
       .returning({ id: incidentRecipients.id });
     if (inserted.length) await this.notify(tx, c, userId, 'alert', now);
+    return inserted.length > 0;
   }
   private async startCalls(tx: Tx, c: Call, now: Date) {
     const next = await this.change(tx, c, {
@@ -421,16 +426,16 @@ export class IncidentService {
             ne(incidentPushes.status, 'queued'),
           ),
         );
-    if (c.zone && c.location?.capturedAt) {
+    if (c.location?.capturedAt) {
       const candidates = await this.availableCandidates(tx, c, now);
+      // 첫 한 명은 같은 동 안에서만 고른다. 위치 오차로 옆 동 사람이 더 가까워 보일 수 있다.
       const closest = closestCandidate(
         c.location,
         c.createdAt,
-        candidates,
+        candidates.filter((r) => inBuilding(c, r)),
         now,
       );
-      if (closest)
-        return this.requestCandidate(tx, next, closest.userId, now, true);
+      if (closest) return this.requestClosest(tx, next, closest.userId, now);
     }
     if (
       c.buddyId &&
@@ -442,6 +447,7 @@ export class IncidentService {
     await this.log(tx, next, 'contacts_requested', null);
     return next;
   }
+  // 호출 구역(call-area.ts)에서 지금 부를 수 있는 사람. 고위험 작업 중인 사람과 다른 사건을 맡은 사람은 뺀다.
   private async availableCandidates(tx: Tx, c: Call, now: Date) {
     const alreadyInvited = tx
       .select({ id: incidentRecipients.id })
@@ -488,7 +494,6 @@ export class IncidentService {
       .where(
         and(
           eq(attendances.siteId, c.siteId),
-          isNotNull(attendances.zone),
           isNull(attendances.highRiskTask),
           lte(attendances.checkedInAt, now),
           gt(attendances.checkedInAt, shiftStart(now)),
@@ -500,50 +505,64 @@ export class IncidentService {
         ),
       )
       .orderBy(asc(attendances.checkedInAt), asc(attendances.id))
-      .then((rows) => rows.filter((r) => sameBuilding(r.zone, c.zone)));
+      .then((rows) => rows.filter((r) => inCallArea(c, r, now)));
   }
+  // 처음 부른 사람(가장 가까운 동료, 위치가 없으면 지정 동료·반장)이 30초 안에 수락하지 않거나 거절하면
+  // 반장·지정 동료와 호출 구역에서 지금 부를 수 있는 사람을 한꺼번에 부른다. 한 명씩 부르면 마지막 사람까지 몇 분이 걸린다.
+  // 그 뒤로는 새로 부를 수 있게 된 사람이 생길 때마다 부른다.
   private async nextCandidate(tx: Tx, c: Call, now: Date) {
-    await this.invite(tx, c, c.foremanId, 'foreman', now);
+    let added = await this.invite(tx, c, c.foremanId, 'foreman', now);
+    if (
+      c.buddyId &&
+      c.buddyId !== c.foremanId &&
+      (await this.onShift(tx, c, c.buddyId, now))
+    )
+      added = (await this.invite(tx, c, c.buddyId, 'buddy', now)) || added;
     const candidates = await this.availableCandidates(tx, c, now);
-    const closest = c.zone
-      ? closestCandidate(c.location, c.createdAt, candidates, now)
-      : undefined;
-    const candidate = closest ?? candidates[0];
-    if (!candidate) {
-      if (c.status !== 'unanswered')
-        await this.log(tx, c, 'no_responder', null);
+    if (!candidates.length) {
+      // 방금 반장·지정 동료를 처음 불렀으면 그 사람들을 30초 기다린다.
+      if (added)
+        return this.change(tx, c, {
+          status: 'calling',
+          nextCallAt: new Date(now.getTime() + responderWait),
+        });
+      const first = c.status !== 'unanswered';
+      if (first) await this.log(tx, c, 'no_responder', null);
       // 응답 없음에서도 새로 대응할 수 있게 된 사람을 30초마다 다시 찾는다.
-      return this.change(tx, c, {
+      const stuck = await this.change(tx, c, {
         status: 'unanswered',
         nextCallAt: new Date(now.getTime() + responderWait),
       });
+      // 본인이 쓰러져 있으면 "동료에게 다시 요청"을 누를 사람이 없다. 반장에게 바로 따로 알린다.
+      if (first && stuck.workerResponse !== 'okay')
+        await this.notify(tx, stuck, stuck.foremanId, 'unanswered', now);
+      return stuck;
     }
-    return this.requestCandidate(
-      tx,
-      c,
-      candidate.userId,
-      now,
-      Boolean(closest),
-    );
-  }
-  private async requestCandidate(
-    tx: Tx,
-    c: Call,
-    userId: string,
-    now: Date,
-    byDistance: boolean,
-  ) {
-    await this.invite(tx, c, userId, 'zone', now);
+    for (const { userId } of candidates)
+      await this.invite(tx, c, userId, 'zone', now);
+    // 한 번에 부른 사람들은 기록 하나로 남긴다. 사람마다 줄이 생기면 타임라인이 같은 줄로 덮인다.
     await this.log(tx, c, 'zone_requested', null, {
-      recipientId: userId,
-      ...(byDistance ? { selection: 'distance' } : {}),
+      recipientIds: candidates.map((r) => r.userId),
+      area: callAreaOf(c.zone),
     });
     return this.change(tx, c, {
       status: 'calling',
       nextCallAt: new Date(now.getTime() + responderWait),
     });
   }
-  // 응답 없음 사건을 바로 다시 부른다. 거절하지 않은 초대는 다시 알리고, 아직 부르지 않은 사람을 한 명 더 찾는다.
+  // 위치가 있으면 처음에는 호출 구역에서 사고 위치와 가장 가까운 한 명만 부른다.
+  private async requestClosest(tx: Tx, c: Call, userId: string, now: Date) {
+    await this.invite(tx, c, userId, 'zone', now);
+    await this.log(tx, c, 'zone_requested', null, {
+      recipientId: userId,
+      selection: 'distance',
+    });
+    return this.change(tx, c, {
+      status: 'calling',
+      nextCallAt: new Date(now.getTime() + responderWait),
+    });
+  }
+  // 응답 없음 사건을 바로 다시 부른다. 거절하지 않은 초대는 다시 알리고, 아직 부르지 않은 사람이 있으면 모두 부른다.
   // 거절한 사람은 다시 부르지 않는다.
   private async callAgain(tx: Tx, c: Call, now: Date) {
     const invited = await tx
@@ -592,6 +611,61 @@ export class IncidentService {
       }),
       found: true,
     };
+  }
+  // 수락자 없음이 1분 이어질 때마다 처음 부른 동료를 다시 울리고 반장에게 다시 알린다.
+  // 앞서 거절했어도 다시 울린다. 1분 사이에 갈 수 있게 됐을 수 있고, 아직 아무도 가지 않았다.
+  // 본인이 "동료에게 다시 요청"을 누르지 못해도 누가 수락하거나 사건이 끝날 때까지 멈추지 않는다.
+  // 반장은 같은 호출 알림 대신 "아무도 수락하지 않았어요"를 받는다. 상태는 응답 없음 그대로 둔다.
+  // 고위험 작업 중인 사람(지정 동료 포함)은 처음 호출만 받는다. 1분마다 울리면 높은 곳에서 폰을 보게 된다.
+  private async remindUnanswered(tx: Tx, c: Call, now: Date) {
+    const [last] = await tx
+      .select({ at: incidentPushes.requestedAt })
+      .from(incidentPushes)
+      .where(
+        and(
+          eq(incidentPushes.incidentId, c.id),
+          eq(incidentPushes.userId, c.foremanId),
+          eq(incidentPushes.type, 'unanswered'),
+        ),
+      );
+    if (last && now.getTime() - last.at.getTime() < unansweredRepeat) return;
+    const invited = await tx
+      .select({ userId: incidentRecipients.userId })
+      .from(incidentRecipients)
+      .where(
+        and(
+          eq(incidentRecipients.incidentId, c.id),
+          ne(incidentRecipients.userId, c.foremanId),
+        ),
+      );
+    const eligible = [];
+    for (const r of invited)
+      if (
+        (await this.contactEligible(tx, c, r.userId, now)) &&
+        (await this.onShift(tx, c, r.userId, now, true))
+      )
+        eligible.push(r.userId);
+    if (eligible.length)
+      await tx
+        .update(incidentPushes)
+        .set({
+          status: 'queued',
+          attempts: 0,
+          requestedAt: now,
+          nextAttemptAt: now,
+        })
+        .where(
+          and(
+            eq(incidentPushes.incidentId, c.id),
+            inArray(incidentPushes.userId, eligible),
+            eq(incidentPushes.type, 'alert'),
+            ne(incidentPushes.status, 'queued'),
+          ),
+        );
+    await this.notify(tx, c, c.foremanId, 'unanswered', now);
+    await this.log(tx, c, 'unanswered_reminded', null, {
+      recipients: eligible.length,
+    });
   }
   // 호출·대응 중 새 도움 요청·충격이 오면 거절하지 않은 호출 대상에게 다시 알린다.
   // 대응자가 정해졌으면 다른 동료 알림은 보낼 때 취소되므로 반장에게만 다시 알린다.
@@ -703,7 +777,10 @@ export class IncidentService {
         !(await this.onShift(tx, c, c.workerId, now))
       )
         return this.change(tx, c, { nextCallAt: null });
-      return this.nextCandidate(tx, c, now);
+      const next = await this.nextCandidate(tx, c, now);
+      if (next.status === 'unanswered')
+        await this.remindUnanswered(tx, next, now);
+      return next;
     }
     if (
       (c.status === 'responding' || c.status === 'arrived') &&
@@ -1160,7 +1237,9 @@ export class IncidentService {
         throw new IncidentError('INCIDENT_ACTION_FORBIDDEN');
       if ((accept && c.responderId === userId) || (!accept && r.declinedAt))
         return c;
-      if (!['calling', 'unanswered'].includes(c.status) || r.declinedAt)
+      // 거절했어도 아직 아무도 수락하지 않았으면 나중에 수락할 수 있다.
+      // 그 사이 사정이 바뀌어 갈 수 있게 된 사람(수락자 없음 알림을 받은 반장 등)을 막지 않는다.
+      if (!['calling', 'unanswered'].includes(c.status))
         throw new IncidentError('INCIDENT_STATE_CONFLICT');
       if (!accept) {
         await tx
@@ -1180,6 +1259,7 @@ export class IncidentService {
           );
         await this.log(tx, c, 'declined', userId);
         // An earlier recipient may decline after the next worker has already been invited.
+        // 같은 때 함께 부른 사람(같은 구역 동료들)이 아직 답하지 않았으면 그 사람들을 기다린다.
         const [waiting] = await tx
           .select({ id: incidentRecipients.id })
           .from(incidentRecipients)
@@ -1187,10 +1267,11 @@ export class IncidentService {
             and(
               eq(incidentRecipients.incidentId, id),
               ne(incidentRecipients.role, 'foreman'),
+              ne(incidentRecipients.userId, userId),
               isNull(incidentRecipients.declinedAt),
               r.role === 'foreman'
                 ? undefined
-                : gt(incidentRecipients.requestedAt, r.requestedAt),
+                : gte(incidentRecipients.requestedAt, r.requestedAt),
             ),
           )
           .limit(1);
@@ -1215,9 +1296,10 @@ export class IncidentService {
       if (busy) throw new IncidentError('INCIDENT_STATE_CONFLICT');
       if (!(await this.contactEligible(tx, c, userId, now)))
         throw new IncidentError('INCIDENT_STATE_CONFLICT');
+      // 앞선 거절은 타임라인(incident.declined)에 남는다. 초대 기록에는 지금의 답(수락)만 둔다.
       await tx
         .update(incidentRecipients)
-        .set({ acceptedAt: now })
+        .set({ acceptedAt: now, declinedAt: null })
         .where(eq(incidentRecipients.id, r.id));
       const updated = await this.change(tx, c, {
         status: 'responding',
@@ -1244,6 +1326,20 @@ export class IncidentService {
           Math.floor((now.getTime() - r.requestedAt.getTime()) / 1000),
         ),
       });
+      // 함께 불린 사람이 폰을 꺼내 앱을 열지 않아도 누가 가는지 알게 한다. 앱은 소리 없이 호출 알림을 바꾼다.
+      // 이미 거절한 사람에게는 보내지 않는다.
+      const others = await tx
+        .select({ userId: incidentRecipients.userId })
+        .from(incidentRecipients)
+        .where(
+          and(
+            eq(incidentRecipients.incidentId, id),
+            ne(incidentRecipients.userId, userId),
+            isNull(incidentRecipients.declinedAt),
+          ),
+        );
+      for (const other of others)
+        await this.notify(tx, updated, other.userId, 'taken', now);
       return updated;
     });
   }
@@ -1537,7 +1633,14 @@ export class IncidentService {
           : p.requestedAt.getTime() + 60_000 - now.getTime();
       if (p.type === 'verification_overdue' && (c.observedAt || c.closedAt))
         status = 'cancelled';
+      else if (
+        p.type === 'unanswered' &&
+        (c.status !== 'unanswered' || c.workerResponse === 'okay')
+      )
+        status = 'cancelled';
       else if (p.type === 'worker_safe' && c.workerResponse !== 'okay')
+        status = 'cancelled';
+      else if (p.type === 'taken' && (c.closedAt || !c.responderId))
         status = 'cancelled';
       else if (
         p.type === 'alert' &&
@@ -1568,6 +1671,9 @@ export class IncidentService {
                 siteId: c.siteId,
                 incidentId: c.id,
                 type: 'incident_' + p.type,
+                // 괜찮다는 소식은 가는 사람에게만 소리를 낸다. 나머지는 알림 글만 조용히 바뀐다.
+                ...((p.type === 'worker_safe' || p.type === 'taken') &&
+                  c.responderId && { responderId: c.responderId }),
               },
               ttl,
             )

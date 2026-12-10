@@ -223,7 +223,7 @@
 
 | 응답 필드 | 의미 |
 | --- | --- |
-| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID, `zone`은 근무 구역(미확인 시 `null`), `callable`은 지금 사건이 나면 이 동료에게 호출이 가는지. 현장 반장이거나, 이 현장에서 퇴근하지 않았고 출근 24시간이 지나지 않은 근무가 있으면 `true`(출근 전·퇴근·24시간 지난 근무는 `false`) |
+| `buddy` | 배정된 동료. `userId`는 사용자 ID, `attendanceId`는 동료 점검에 쓸 출근 ID(오늘 출근 전이면 `null`), `checkedOutAt`은 동료가 오늘 근무를 이미 퇴근했으면 그 시각(아니면 `null`. 반장이 먼저 퇴근해도 짝은 그대로라 앱이 서로 찍기 안내를 바꾸는 데 씀), `zone`은 근무 구역(미확인 시 `null`), `callable`은 지금 사건이 나면 이 동료에게 호출이 가는지. 현장 반장이거나, 이 현장에서 퇴근하지 않았고 출근 24시간이 지나지 않은 근무가 있으면 `true`(출근 전·퇴근·24시간 지난 근무는 `false`) |
 | `device` | 내 기기 휴대 상태 |
 | `peerChecks[]` | `checkerUserId`가 `attendanceId`의 작업자를 확인한 기록. 결과는 `outcome`, 사진은 `photoId`, 시각은 `checkedAt` |
 | `prompts[]` | 응답할 안전 확인 알림. `id`, `kind`, `state`, 시작 `dueAt`, 만료 `expiresAt` |
@@ -249,7 +249,7 @@
 
 - **요청** `state`는 `carried`(휴대) 또는 `not_carried`(미휴대). `observedAt`은 측정 시각.
 - **선택** `location`은 `latitude`, `longitude`, `accuracyMeters`, `capturedAt`. 근무 중 휴대 상태의 측정값만 최근 위치 한 건으로 덮어쓴다. 후보 좌표는 호출 시점 기준 최대 45초까지 거리 비교에 사용한다. 퇴근 시 기기 상태와 함께 삭제한다.
-- **응답** `device.state`와 `device.lastSeenAt`. 5분간 새 신호가 없으면 `unverified`.
+- **응답** `device.state`와 `device.lastSeenAt`. 5분 안에 잰 값만 받는다. 앱은 30초마다 보내고, 2분간 새 신호가 없으면 `unverified`(동료 화면 '연결 미확인').
 
 **고위험 작업 시작·종료** · `PUT /attendances/{id}/high-risk`
 
@@ -262,7 +262,7 @@
 - **요청** 내 `prompts[]` 중 `state=pending`인 알림에 `{"response":"okay"}` 또는 `{"response":"help_needed"}`.
 - **응답** `prompt`. 도움 요청 후 진행 중 사건 조회
 - **15분 미응답** · `unverified`로 처리. 긴급 호출 없음
-- **알림 종류** `break_return`(휴식 복귀), `shift_change`(교대), `high_risk_start`·`high_risk_end`(고위험 작업 시작·종료).
+- **알림 종류** `break_return`(휴식 복귀), `shift_change`(교대). `high_risk_start`·`high_risk_end`는 예전 기록에만 있다. 고위험 작업 시작·끝 버튼은 본인이 누르므로 그 자리에서 다시 묻지 않는다.
 
 ## 긴급 호출·119
 
@@ -303,8 +303,8 @@
 | `incident.status` | 의미 |
 | --- | --- |
 | `awaiting_worker` | `workerDueAt`까지 15초간 당사자 응답 대기. 직접 도움 요청은 이 단계를 건너뜀 |
-| `calling` | 같은 작업동(작업 구역 글자의 "…동"만 비교. "A동 2층"과 "a동 3층"은 같은 동)의 응답 가능한 후보 중 신고 위치에 수평 직선거리로 가장 가까운 동료에게 먼저 알림. 양쪽 반경이 각각 80m 이하이고, 신고 위치가 사건 기준 30초 이내, 후보 위치가 호출 기준 45초 이내일 때 거리 비교. 거리로 고르기 어려우면 기존 지정 동료·반장 호출과 같은 작업동 추가 호출 사용. 우선 호출에 응답이 없거나 거절하면 반장에게 알리고 다음 후보로 확대. 퇴근을 누르지 않은 채 출근 24시간이 지난 근무는 지정 동료·대체 동료·대응자로 보지 않음 |
-| `unanswered` | 수락자가 없고 지금 호출할 동료가 없음. 기존 초대는 수락 가능. 당사자가 근무 중이고 괜찮다고 답하지 않았으면 30초마다 새로 대응할 수 있게 된 동료를 찾아 호출하고 `calling`으로 돌아감. 이 상태의 `nextCallAt`은 `null` |
+| `calling` | 처음에는 같은 동(작업 구역에 "…동"이 없으면 현장 전체)에서 신고 위치와 수평 직선거리로 가장 가까운 동료 한 명에게 알림(양쪽 정확도 80m 이하, 신고 위치는 사건 기준 30초·후보 위치는 호출 기준 45초 이내). 거리로 고르기 어려우면 지정 동료와 반장 호출. 처음 부른 사람이 30초 안에 수락하지 않거나 거절하면 반장·지정 동료와 호출 구역에서 지금 부를 수 있는 동료를 한꺼번에 호출(고위험 작업·다른 사건 대응 중인 사람 제외). **호출 구역**: 사고 난 사람의 작업 구역에 "…동"이 있으면 같은 동이라고 적은 사람("A동 2층"과 "a동 3층"은 같은 동)과 적은 글자와 상관없이 신고 위치에서 100m 안에 있는 사람, "…동"이 없으면 현장 전체. 퇴근을 누르지 않은 채 출근 24시간이 지난 근무는 지정 동료·대체 동료·대응자로 보지 않음 |
+| `unanswered` | 수락자가 없고 지금 호출할 동료가 없음. 기존 초대는 수락 가능. 당사자가 근무 중이고 괜찮다고 답하지 않았으면 30초마다 새로 대응할 수 있게 된 동료를 찾아 호출하고 `calling`으로 돌아감. 1분마다 처음 부른 초대(거절한 사람 포함)에 같은 호출을 다시 보내고(고위험 작업 중인 사람은 지정 동료여도 제외) 반장에게 `incident_unanswered`를 보냄. 이 상태의 `nextCallAt`은 `null` |
 | `responding` · `arrived` | 수락자가 이동 중 · 현장 도착 |
 | `closed` | 사건 종료. `resolution`과 `closedAt`에 종료 사유와 시각 |
 
@@ -345,7 +345,7 @@
 
 **재호출** · `PUT /incidents/{id}/retry`
 
-`unanswered`일 때 당사자나 현장 반장이 `{}` 전송. 거절하지 않은 초대에 다시 알리고 아직 부르지 않은 동료를 한 명 더 호출. 거절한 사람은 다시 부르지 않음(새 도움 요청·충격은 거절한 사람도 다시 부름). `409 NO_RESPONDER_AVAILABLE`이면 직접 연락 안내.
+`unanswered`일 때 당사자나 현장 반장이 `{}` 전송. 거절하지 않은 초대에 다시 알리고 아직 부르지 않은 호출 구역 동료를 모두 호출. 거절한 사람은 다시 부르지 않음(새 도움 요청·충격은 거절한 사람도 다시 부름). `409 NO_RESPONDER_AVAILABLE`이면 직접 연락 안내.
 
 **119 전화 기록**
 
@@ -477,8 +477,12 @@
 | --- | --- |
 | `incident_alert` | 잠금 화면 알림 표시. 단말 수신·사용자 열람은 각각 서버에 기록. 같은 `eventId`는 기존 알림 갱신 |
 | `incident_observation`, `incident_worker_safe`, `incident_closed`, `incident_verification_overdue` | `incidentId`로 사건 상세 갱신 |
+| `incident_taken` | 함께 불린 사람에게 누가 수락했는지 알림. 앱은 아직 떠 있는 호출 알림만 소리 없이 바꾼다. `responderId` 포함 |
+| `incident_worker_safe`의 `responderId` | 그때 현장으로 가는 사람. 앱은 이 사람에게만 소리를 내고 나머지는 소리 없이 알림을 바꾼다. 가는 사람이 없으면 빠진다 |
 | `work_prompt` / `high_risk` / `high_risk_end` | 내 근무 확인 / 동료 고위험 작업 시작 / 종료 |
 | `safety_review` / `risk_action` | 반장 점검 요청 목록 / 위험 신고 상세 갱신 |
+| `buddy_changed` | 내 안전 동료가 바뀜(동료 출퇴근, 반장 지정). `entityId`는 내 근무 |
+| `correction_reviewed` | 내가 보낸 정정 요청이 수락·반려됨. `entityId`는 정정 요청 |
 
 ## 사진
 

@@ -5,6 +5,8 @@ export type PushData = {
   incidentId?: string;
   siteId?: string;
   entityId?: string;
+  /** 사건에서 지금 현장으로 가는 사람. 앱이 이 사람에게만 소리를 낸다. */
+  responderId?: string;
 };
 
 export type PushResult = {

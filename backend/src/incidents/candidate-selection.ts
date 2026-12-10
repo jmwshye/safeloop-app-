@@ -2,7 +2,7 @@ export const candidateLocationMaxAgeMs = 45_000;
 const maxIncidentLocationAgeMs = 30_000;
 const maxAccuracyMeters = 80;
 
-type Position = {
+export type Position = {
   latitude: number;
   longitude: number;
   accuracyMeters: number;
@@ -20,30 +20,46 @@ function usable(
   return age >= 0 && age <= maxAgeMs;
 }
 
-/** Candidates are already filtered to available workers in the incident's work building. */
+/**
+ * 사고 위치와 후보 최근 위치 사이의 수평 거리(m). 어느 쪽이든 오래됐거나 정확도가 낮으면 undefined.
+ * 사고 위치는 사건 기준 30초, 후보 위치는 지금 기준 45초 안의 값만 쓴다.
+ */
+export function distanceMeters(
+  origin: Position | null,
+  incidentAt: Date,
+  fix: Position | null,
+  now: Date,
+): number | undefined {
+  if (!usable(origin, incidentAt, maxIncidentLocationAgeMs)) return undefined;
+  if (!usable(fix, now, candidateLocationMaxAgeMs)) return undefined;
+  const rad = Math.PI / 180;
+  const a = origin.latitude * rad;
+  const b = fix.latitude * rad;
+  const h =
+    Math.sin((b - a) / 2) ** 2 +
+    Math.cos(a) *
+      Math.cos(b) *
+      Math.sin(((fix.longitude - origin.longitude) * rad) / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** Candidates are already filtered to available workers in the incident's call area. */
 export function closestCandidate<T extends { location: Position | null }>(
   origin: Position | null,
   incidentAt: Date,
   candidates: T[],
   now: Date,
 ): T | undefined {
-  if (!usable(origin, incidentAt, maxIncidentLocationAgeMs)) return undefined;
-  const rad = Math.PI / 180;
-  const originLat = origin.latitude * rad;
   let closest: T | undefined;
   let minimum = Infinity;
   for (const candidate of candidates) {
-    const fix = candidate.location;
-    if (!usable(fix, now, candidateLocationMaxAgeMs)) continue;
-    // The haversine term itself sorts in the same order as great-circle distance.
-    const latitude = fix.latitude * rad;
-    const longitudeDelta = (fix.longitude - origin.longitude) * rad;
-    const distance =
-      Math.sin((latitude - originLat) / 2) ** 2 +
-      Math.cos(originLat) *
-        Math.cos(latitude) *
-        Math.sin(longitudeDelta / 2) ** 2;
-    if (distance >= minimum) continue;
+    const distance = distanceMeters(
+      origin,
+      incidentAt,
+      candidate.location,
+      now,
+    );
+    if (distance === undefined || distance >= minimum) continue;
     minimum = distance;
     closest = candidate;
   }
