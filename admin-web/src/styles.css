@@ -74,6 +74,7 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.02em; }
 .source { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-radius: 10px; font-weight: 600; font-size: 13px; }
 .source.demo { background: #3a3220; color: #f6d77d; }
 .source.live { background: #1d3a2b; color: #8fd8ae; }
+.source-checks { margin-left: auto; background: #f6d77d; color: #3a3220; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 
 .main { min-width: 0; display: flex; flex-direction: column; }
 .demo-strip { background: var(--warn); color: var(--warn-ink); text-align: center; font-size: 12.5px; font-weight: 600; padding: 5px 12px; }
@@ -214,6 +215,7 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.02em; }
 .table-wrap { overflow-x: auto; container-type: inline-size; }
 .table { width: 100%; border-collapse: collapse; }
 .table th { text-align: left; font-size: 12px; font-weight: 650; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.table th.num { text-align: right; }
 .table td { padding: 11px 10px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
 .table tr:last-child td { border-bottom: 0; }
 .table.compact td { padding: 8px 10px; }
@@ -516,3 +518,4 @@ td.slow { background: var(--warn-soft); color: var(--warn-ink); font-weight: 600
 .floor-fields-title .muted { display: block; font-size: 12px; }
 .floor-fields .field { margin: 0; }
 .floor-fields input { width: 100%; }
+.warn-text { color: var(--warn-ink); }
