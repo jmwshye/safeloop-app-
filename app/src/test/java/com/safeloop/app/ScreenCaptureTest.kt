@@ -64,7 +64,7 @@ class ScreenCaptureTest {
     @Test fun today5HighRisk() = shot("2-1-high-risk") { HomePage(done.copy(highRiskTask = "scaffold", highRiskStartedAt = 1000)) }
     @Test fun today6NotCarried() = shot("2-1-not-carried") { HomePage(done.copy(carried = false, deviceState = "not_carried")) }
     @Test fun today7After() = shot("today-after") { HomePage(working.checkout().copy(events = events)) }
-    @Test fun checklist() = shot("1-3-checklist") { ChecklistSheet(working.copy(checks = listOf("확인", "모름", "")), false) {} }
+    @Test fun checklist() = shot("1-3-checklist") { val choice = rememberChecklist(listOf("확인", "모름", "")); ChecklistSheet(choice); ChecklistActions(choice, false) {} }
     @Test fun peerStart() = shot("1-4-peer") { PeerSheet(working, false, actions, {}, {}) { _, _, _ -> } }
     @Test fun peerMismatch() = shot("1-6-mismatch") { PeerSheet(working.copy(peerStatus = "mismatch"), false, actions, {}, {}) { _, _, _ -> } }
     @Test fun peerDone() = shot("1-7-done") { PeerSheet(done, false, actions, {}, {}) { _, _, _ -> } }

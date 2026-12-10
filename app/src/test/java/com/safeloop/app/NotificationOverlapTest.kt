@@ -187,6 +187,20 @@ class NotificationOverlapTest {
         assertEquals("작업자가 안전 확인에 응답했어요", manager.allNotifications.single().extras.getCharSequence("android.title").toString())
     }
 
+    /** 다른 동료가 수락하거나 끝난 호출 알림은 지우고, 아직 내 응답을 기다리는 호출 알림은 남긴다. */
+    @Test fun clearAnsweredRemovesOnlyFinishedCalls() {
+        AppVisibility.visible = false
+        PeerAlert.firstTime(context, "incident-1")
+        PeerAlert.firstTime(context, "incident-2")
+        PeerAlert.show(context, "site-1", "incident-1", "me", onScreen = true)
+        PeerAlert.show(context, "site-1", "incident-2", "me", onScreen = true)
+        PeerAlert.clearAnswered(context, setOf("incident-2"))
+        assertEquals(listOf("incident-2".hashCode()), context.getSystemService(NotificationManager::class.java).activeNotifications.map { it.id })
+        // 다시 불러도 남은 알림은 그대로다.
+        PeerAlert.clearAnswered(context, setOf("incident-2"))
+        assertEquals(1, context.getSystemService(NotificationManager::class.java).activeNotifications.size)
+    }
+
     /** 누가 수락하면 푸시가 오지 않는다. 폴링에서 더는 수락자 없음이 아니면 지운다. 다른 사건 알림은 그대로. */
     @Test fun noResponderNoticeClearsOnceSomeoneAccepts() {
         AppVisibility.visible = false

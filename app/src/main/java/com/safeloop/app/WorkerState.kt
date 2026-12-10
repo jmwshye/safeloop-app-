@@ -25,6 +25,19 @@ fun locationLabel(status:String)=when(status){"inside"->"현장 안";"outside"->
 fun todayKey(): String = LocalDate.now(koreaZone).toString()
 fun moneyText(value: Int): String = String.format(Locale.KOREA,"%,d",value)
 fun clockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("HH:mm").withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
+/** 알림 목록 시각. 오늘이면 "16:58", 어제면 "어제 16:58", 그 전이면 "12월 8일 16:58"(12/10). 날짜 없이 시각만 쓰면 어제 일이 오늘 일처럼 보인다. */
+fun whenText(value: Long, today: LocalDate = LocalDate.now(koreaZone)): String {
+    val at = Instant.ofEpochMilli(value).atZone(koreaZone)
+    val day = at.toLocalDate()
+    val clock = clockText(value)
+    return when (day) {
+        today -> clock
+        today.minusDays(1) -> "어제 $clock"
+        else -> "${day.monthValue}월 ${day.dayOfMonth}일 $clock"
+    }
+}
+/** 알림 목록에서 오늘 것인지 */
+fun isToday(value: Long, today: LocalDate = LocalDate.now(koreaZone)) = Instant.ofEpochMilli(value).atZone(koreaZone).toLocalDate() == today
 fun dayClockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("M월 d일 HH:mm",Locale.KOREA).withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
 // 서버(PR #41)는 퇴근을 누르지 않은 채 출근 24시간이 지난 근무를 동료 호출·대응 대상에서 뺀다(backend/API.md `calling`).
 const val STALE_SHIFT_MS=24*60*60_000L

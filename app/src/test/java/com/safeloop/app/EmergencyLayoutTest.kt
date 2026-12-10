@@ -68,14 +68,14 @@ class EmergencyLayoutTest {
 
     @Test fun emergencyStripNeverLeaves119Hidden() {
         // 3-4는 아래 고정 버튼에 119가 있어 띠가 없어도 된다.
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, scrolled = false))
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, scrolled = true))
-        // 3-6은 맨 위 119가 보일 때만 띠를 숨기고, 스크롤해 가려지면 띠를 다시 보인다.
-        assertFalse(emergencyStripVisible(CallStage.ARRIVED, scrolled = false))
-        assertTrue(emergencyStripVisible(CallStage.ARRIVED, scrolled = true))
-        CallStage.entries.filter { it != CallStage.INCOMING && it != CallStage.ARRIVED }
-            .forEach { assertTrue(it.name, emergencyStripVisible(it, scrolled = false)) }
-        assertTrue(emergencyStripVisible(null, scrolled = false))
+        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = false))
+        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = true))
+        // 다른 긴급 화면은 화면 안 큰 119가 보이는 동안만 띠를 숨기고, 가려지거나 없으면 띠를 보인다(12/10).
+        CallStage.entries.filter { it != CallStage.INCOMING }.forEach {
+            assertFalse(it.name, emergencyStripVisible(it, dialShown = true))
+            assertTrue(it.name, emergencyStripVisible(it, dialShown = false))
+        }
+        assertTrue(emergencyStripVisible(null, dialShown = false))
     }
 
     @Test fun nextStepOrScreenStartsFromTop() {

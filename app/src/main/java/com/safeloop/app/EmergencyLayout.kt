@@ -49,14 +49,32 @@ fun newCallMayReplace(visible: WorkerCall?, uid: String): Boolean = when (visibl
 fun WorkerCall.canAnswer(uid: String, preview: Boolean) =
     preview || recipients.any { it.id == uid }
 
-/** 서버 알림 상태(incident_pushes.status)를 화면 글자로. 발송 불가를 `발송 대기`로 쓰지 않는다(U14). */
+/**
+ * 서버 알림 상태(incident_pushes.status)를 화면 글자로. 알림이 가지 않은 것을 `보내는 중`으로 쓰지 않는다(U14).
+ * 다친 사람과 달려가는 동료가 보는 글자라 서버 말(발송 불가·실패)이 아니라 사람 말로 쓴다(12/10).
+ * 불가와 실패는 보는 사람에게 같은 뜻이라(알림이 안 갔다) 한 말로 쓴다.
+ */
 fun deliveryLabel(status: String?) = when (status) {
-    "sent" -> "발송 · 수신 미확인"
-    "unavailable" -> "발송 불가"
-    "failed" -> "발송 실패"
-    "cancelled" -> "발송 취소"
-    else -> "발송 대기"
+    "sent" -> "알림 보냄"
+    "unavailable", "failed" -> "알림 안 감"
+    "cancelled" -> "알림 취소"
+    else -> "보내는 중"
 }
+
+/**
+ * 3-3에서 다음에 일어날 일. 아무도 수락하지 않으면 서버가 nextCallAt(=deadline)에 다른 동료를 찾아 부른다.
+ * 처음 부른 사람에게 알림이 안 갔을 때 "아무도 안 온다"고 느끼지 않게 남은 시간을 보여 준다(12/10).
+ * 찾아도 부를 사람이 없을 수 있어 "부른다"고 약속하지 않고 "찾아서 부른다"고 쓴다.
+ */
+fun nextCallNote(c: WorkerCall, now: Long, preview: Boolean): String? = when {
+    preview || c.acceptedBy != null || c.serverStatus != "calling" -> null
+    c.deadline > now -> "수락이 없으면 ${c.remainingSeconds(now)}초 뒤 다른 동료도 찾아서 불러요."
+    else -> "다른 동료를 찾고 있어요."
+}
+
+/** 3-4 머리 오른쪽. 남은 시간이 0이 되어도 수락할 수 있으니 끝난 것처럼 보이게 두지 않는다(12/10). */
+fun incomingTimeLabel(c: WorkerCall, now: Long): String =
+    if (c.deadline > now) "${c.remainingSeconds(now)}초 안에 응답" else "아직 수락할 수 있어요"
 
 /**
  * 3-3 머리. 수락 뒤에는 `동료를 부르고 있어요`로 두지 않고(U29),
@@ -76,7 +94,7 @@ fun callingHeadline(c: WorkerCall, preview: Boolean): Pair<String, String> {
     val undeliverable = c.recipients.isNotEmpty() && c.recipients.all { it.delivery in setOf("unavailable", "failed", "cancelled") }
     return "동료를 부르고 있어요" to when {
         reached -> "$who 알림을 보냈어요. $dial"
-        undeliverable -> "알림을 보내지 못했어요. 주변 동료나 반장님께 직접 연락하세요. $dial"
+        undeliverable -> "$who 알림이 가지 않았어요. 가까이 있는 동료를 부르거나 반장님께 직접 연락하세요. $dial"
         else -> "$who 알리고 있어요. $dial"
     }
 }
@@ -124,12 +142,13 @@ fun incomingWording(c: WorkerCall): IncomingWording {
 /**
  * 시트 아래 119 띠를 보일지.
  * 3-4는 아래 고정 버튼에 119가 있어 띠를 숨긴다.
- * 3-6은 맨 위에 큰 119가 있어 띠를 숨기지만, 스크롤해 위 119가 가려지면 띠를 다시 보인다.
+ * 3-3·3-6·3-8은 화면 안에 큰 119가 있다. 그 버튼이 보이는 동안은 띠를 숨겨 119가 두 번 나오지 않게 하고,
+ * 스크롤해 가려지면 띠를 다시 보인다(12/10). 큰 119가 없는 화면(3-5 가는 중, 3-7 마무리, 종료)은 띠를 늘 보인다.
+ * dialShown을 알 수 없으면 false라 띠가 보인다. 119가 안 보이는 쪽으로는 틀리지 않는다.
  */
-fun emergencyStripVisible(stage: CallStage?, scrolled: Boolean): Boolean = when (stage) {
+fun emergencyStripVisible(stage: CallStage?, dialShown: Boolean): Boolean = when (stage) {
     CallStage.INCOMING -> false
-    CallStage.ARRIVED -> scrolled
-    else -> true
+    else -> !dialShown
 }
 
 /** 시트 화면이나 긴급 단계가 바뀌면 스크롤을 맨 위로 되돌린다. 앞 화면 스크롤을 이어받아 119가 가려지지 않게. */

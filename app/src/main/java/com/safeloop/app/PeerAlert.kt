@@ -45,7 +45,10 @@ object PeerAlert {
     /** 알린 호출이 더 이상 내 응답을 기다리지 않으면(다른 동료 수락·종료·거절) 알림을 지운다. 푸시가 없으면 종료 알림도 오지 않는다. */
     fun clearAnswered(context: Context, stillIncoming: Set<String>) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        staleAlerts(prefs(context).getString(SEEN, null), stillIncoming).forEach { nm.cancel(it.hashCode()) }
+        // 알린 기록(최근 30건)은 다시 울리지 않으려고 남긴다. 그 전부를 폴링마다 지우면 안드로이드가 지우기 요청을 버린다.
+        // 그러면 정작 지워야 할 알림이 남으므로, 지금 떠 있는 알림만 지운다.
+        val showing = runCatching { nm.activeNotifications.map { it.id }.toSet() }.getOrNull()
+        alertsToCancel(prefs(context).getString(SEEN, null), stillIncoming, showing).forEach { runCatching { nm.cancel(it) } }
     }
 
     /**
@@ -131,6 +134,10 @@ internal fun rememberAlerted(saved: String?, id: String, keep: Int = 30): String
 /** 알린 호출 가운데 이제 내 응답을 기다리지 않는 것. */
 internal fun staleAlerts(saved: String?, stillIncoming: Set<String>): List<String> =
     saved?.split(',')?.filter { it.isNotBlank() && it !in stillIncoming }.orEmpty()
+
+/** 지울 호출 알림 번호. 떠 있는 알림을 알 수 없으면(showing=null) 알린 호출 전부를 지운다. */
+internal fun alertsToCancel(saved: String?, stillIncoming: Set<String>, showing: Set<Int>?): List<Int> =
+    staleAlerts(saved, stillIncoming).map { it.hashCode() }.filter { showing == null || it in showing }
 
 /** 내가 초대받았고 아직 아무도 수락하지 않은 호출(3-4). 거절했거나 다른 동료가 수락하면 울리지 않는다. */
 internal fun callsToAlert(calls: List<WorkerCall>, uid: String): List<WorkerCall> =

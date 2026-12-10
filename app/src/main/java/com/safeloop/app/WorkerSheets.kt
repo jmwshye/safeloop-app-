@@ -8,6 +8,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -21,18 +23,27 @@ import androidx.compose.ui.unit.sp
 
 private val WarnInk=Color(0xFF5E3A00)
 
-// 1-3 작업 전 3가지
-@Composable fun ChecklistSheet(s:WorkerState,busy:Boolean,onSave:(List<String>)->Unit){var values by remember(s.checks){mutableStateOf(s.checks)}
+// 1-3 작업 전 3가지. 고른 값은 아래 고정 저장 버튼과 함께 쓰므로 WorkerApp에서 가진다.
+@Composable fun rememberChecklist(checks:List<String>)=remember(checks){mutableStateOf(checks)}
+@Composable fun ChecklistSheet(choice:MutableState<List<String>>){var values by choice
  ScreenHead("3가지만 확인해요")
+ // 고르기 전에 봐야 '모름'을 편하게 고른다(12/10). 다 고른 뒤 맨 아래에서 보면 늦다.
+ SmallNote("잘 모르면 '모름'을 고르세요. 반장님께 확인 요청이 가고, 불이익은 없어요.")
  listOf("1. 추락 위험 구역을 확인했어요","2. 바닥·개구부·안전난간 상태","3. 안전모·턱끈·안전대 착용").forEachIndexed{i,title->SLCard{
   Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
+  // 장갑 낀 손으로 누르므로 터치 기준(48)보다 크게 52로 둔다(12/10).
   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("확인","개선 필요","모름").forEach{v->val on=values[i]==v
-   Box(Modifier.weight(1f).height(46.dp).background(if(!on)NeutralFill else if(v=="확인")Ok else WarningYellow,RoundedCornerShape(12.dp)).clickable{values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=if(!on)Muted else if(v=="확인")Color.White else Ink)}
+   Box(Modifier.weight(1f).height(52.dp).background(if(!on)NeutralFill else if(v=="확인")Ok else WarningYellow,RoundedCornerShape(12.dp)).selectable(on,role=Role.RadioButton){values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=if(!on)Muted else if(v=="확인")Color.White else Ink,maxLines=1,softWrap=false)}
   }}
  }}
- SLCard(color=PaleAmber){Text("'모름'을 고르면 반장님께 확인 요청이 가요. 솔직하게 골라도 불이익이 없어요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
- SLButton("저장",{onSave(values)},enabled=!busy&&values.none{it.isBlank()})
 }
+/** 1-3 아래 고정. 세 개를 다 고르기 전에는 왜 못 누르는지 몇 개 남았는지로 알려 준다(12/10). */
+@Composable fun ChecklistActions(choice:MutableState<List<String>>,busy:Boolean,onSave:(List<String>)->Unit){
+ val done=checklistDone(choice.value)
+ SLButton(checklistSaveLabel(done),{onSave(choice.value)},enabled=!busy&&done==3)
+}
+internal fun checklistDone(values:List<String>)=values.count{it.isNotBlank()}
+internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선택함 · ${3-done}개 더 골라 주세요"
 
 // 1-4 안전 동료, 1-6 불일치, 1-7 교차 인증 완료. 촬영은 1-5 앱 카메라에서 한다.
 @Composable fun PeerSheet(s:WorkerState,busy:Boolean,actions:WorkerActions,discardPhoto:(String?)->Unit,onDone:()->Unit,onSave:(String,String?,()->Unit)->Unit){var observed by rememberSaveable{mutableStateOf("")};var photo by rememberSaveable{mutableStateOf<String?>(null)}
@@ -190,21 +201,25 @@ private val WrapUpSaver=listSaver<WrapUpChoice,String>({listOf(it.reason,it.phot
  ScreenHead(title,lead)
  if(c.responsePending)SmallNote(if(c.workerResponse=="okay")"연결되지 않아 '괜찮아요'를 아직 보내지 못했어요. 연결되면 바로 보내요." else "연결되지 않아 도움 요청을 아직 보내지 못했어요. 연결되면 바로 보내요. 급하면 119를 누르세요.",amber=true)
  FlatBox{
-  if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 동시 통보","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("같은 구역 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
+  if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 동시 통보","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("주변 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
   else if(c.recipients.isEmpty())StepRow("호출 대상을 확인하고 있어요"){SLPill("대기",neutral=true)}
   else c.recipients.forEachIndexed{i,recipient->if(i>0)HorizontalDivider(color=Line);CallRow(recipient.name,recipientRole(recipient.role),recipientStatus(recipient))}
  }
+ nextCallNote(c,now,s.preview)?.let{SmallNote(it)}
  SituationVideo(c.id)
  // 수락자 없음 안내는 머리 문장이 한다(9편).
  if(c.serverStatus=="unanswered")SLButton("동료에게 다시 요청",{onRespond("retry",null)},enabled=!busy,secondary=true)
- SLButton("119 전화",onDial,color=Danger,large=true,icon="phone")
+ SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,large=true,icon="phone")
  SLButton("괜찮아요, 제가 응답할게요",{onRespond("safe",null)},enabled=!busy,secondary=true)
  if(c.workerResponse=="okay")GhostButton("도움이 필요해요",{onRespond("help",null);onRecord()},enabled=!busy)
  s.foremanPhone?.let{phone->SLButton("반장님께 전화",{onPhone(phone)},secondary=true,icon="phone")}
  if(s.preview)GhostButton("체험: 호출 실패 화면 보기",onFailed)
 }
 @Composable private fun CallRow(name:String,role:String,status:String){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Column(Modifier.weight(1f)){Text(name,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(role,fontSize=14.sp,color=Muted)};SLPill(status,neutral=status!="수락")}}
-private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";else->"같은 구역 동료"}
+private fun recipientRole(role:String)=when(role){"buddy"->"안전 동료";"foreman"->"현장 책임자";else->"주변 동료"}
+internal fun closedResolutionLabel(resolution:String?)=when(resolution){"worker_confirmed_okay"->"본인이 괜찮다고 응답";"no_help_needed"->"도움 불필요 확인";"handoff_confirmed"->"구조대·반장에게 인계";"onsite_action_completed"->"현장 조치 완료";else->null}
+/** 끝난 호출에서 부른 사람마다 한 일. "발송 불가"처럼 알림 서버 상태는 작업자에게 쓰지 않는다. */
+internal fun closedRecipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람 · 응답 없음";else->"응답 없음"}
 private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 어려움";r.acceptedAt!=null->"수락";r.openedAt!=null->"열람";r.receivedAt!=null->"알림 도착";else->deliveryLabel(r.delivery)}
 
 @Composable private fun IncomingCall(c:WorkerCall,s:WorkerState,now:Long,actions:WorkerActions){
@@ -212,7 +227,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  // 본인이 도움을 요청했으면 제목·음성·기록 표시를 무응답과 다르게 쓴다(사람 확인과 시스템 추정 구분).
  val wording=incomingWording(c)
  DisposableEffect(c.id){SafetyAlarm.start(context,10_000,wording.voice);onDispose{SafetyAlarm.stop()}}
- Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){SLPill(if(s.preview)"체험 호출" else "긴급 호출",danger=true);if(c.deadline>now)SLPill("${c.remainingSeconds(now)}초 안에 응답",amber=true)}
+ Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){SLPill(if(s.preview)"체험 호출" else "긴급 호출",danger=true);val time=incomingTimeLabel(c,now);SLPill(time,amber=c.deadline>now,neutral=c.deadline<=now)}
  ScreenHead(wording.head)
  FlatBox{
   DetailPad("위치",c.zone+(c.accuracy?.let{" · 오차 약 ${it.toInt()}m"}?:""));HorizontalDivider(color=Line)
@@ -229,7 +244,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 // 갈 수 없다는 버튼은 두지 않는다. 고위험 작업 중에 폰을 꺼내 누르는 것 자체가 위험하다. 못 가면 누르지 않으면 되고, 아무도 수락하지 않으면 서버가 다른 동료와 반장을 부른다.
 @Composable fun IncomingCallActions(c:WorkerCall,s:WorkerState,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
  SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&c.canAnswer(s.uid,s.preview),large=true)
- SLButton("119 전화",onDial,color=Danger,icon="phone")
+ SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,icon="phone")
 }
 // 3-5 아래 고정. 방향 화면이 길어 작은 폰에서는 주 버튼이 화면 밖으로 밀렸다.
 @Composable fun GoingCallActions(busy:Boolean,onRespond:(String,String?)->Unit){
@@ -245,7 +260,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 }
 @Composable private fun ArrivedAtCall(c:WorkerCall,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
  var condition by rememberSaveable(c.id){mutableStateOf("")}
- SLButton("119 전화",onDial,color=Danger,large=true,icon="phone")
+ SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,large=true,icon="phone")
  ScreenHead("${c.subjectName} 님의\n상태를 확인해요")
  listOf("unconscious" to "의식이 없어요","immobile" to "움직일 수 없어요","conscious" to "의식은 있어요","appears_safe" to "괜찮아 보여요").forEach{(value,label)->RadioRow(label,condition==value){condition=value}}
  SLButton("반장님께 상태 알리기",{onRespond("observe:$condition",null)},enabled=!busy&&condition.isNotEmpty())
@@ -278,10 +293,15 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
   add("위치" to c.zone);add("발생 시각" to clockText(c.createdAt.takeIf{it>0}))
   if(byForeman)add("현장 대응" to "간 사람 없음")
   c.arrivedAt?.let{add("도착 시각" to clockText(it))}
-  add("마무리" to when(c.resolution){"worker_confirmed_okay"->"본인이 괜찮다고 응답";"no_help_needed"->"도움 불필요 확인";"handoff_confirmed"->"구조대·반장에게 인계";"onsite_action_completed"->"현장 조치 완료";else->"종료"})
+  // 끝난 것은 머리에 이미 쓰여 있다. 마무리 방법을 모르면 "종료"를 한 번 더 쓰지 않는다.
+  closedResolutionLabel(c.resolution)?.let{add("마무리" to it)}
   c.observation?.let{add("직접 확인한 상태" to observationLabel(it))}
  })
- c.recipients.forEach{DetailRow(it.name,recipientStatus(it))}
+ // 부른 사람도 카드에 묶는다. 끝난 뒤에는 알림 발송 상태가 아니라 그 사람이 한 일을 쓴다.
+ if(c.recipients.isNotEmpty()){
+  Text("부른 사람",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
+  FlatCard(c.recipients.map{it.name to closedRecipientStatus(it)})
+ }
  if(c.isSubject(s.uid))SituationVideo(c.id)
  if(c.photoId==null&&c.photo==null)SmallNote("현장 사진 없음 · 사진은 선택 항목") else c.photo?.let{PhotoPreview(it)}
  if(s.preview)NoteText("이 기기의 체험 기록이에요. 실제 사고나 신고를 입증하지 않아요.")
@@ -291,7 +311,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
 @Composable fun CallFailedSheet(foremanPhone:String?,busy:Boolean,onDial:()->Unit,onPhone:(String)->Unit,onRetry:()->Unit){
  ScreenHead("호출이 전달됐는지\n알 수 없어요")
  SLCard{Text("직접 연락해 주세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("1. 가까이 있다면 크게 불러요\n2. 반장님께 전화해요\n3. 위험하면 바로 119예요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
- SLButton("119 전화",onDial,color=Danger,large=true,icon="phone")
+ SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,large=true,icon="phone")
  foremanPhone?.let{phone->SLButton("반장님께 전화",{onPhone(phone)},secondary=true,icon="phone")}
  GhostButton("다시 시도",onRetry,enabled=!busy)
 }

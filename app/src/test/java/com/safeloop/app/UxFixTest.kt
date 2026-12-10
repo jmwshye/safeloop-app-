@@ -7,6 +7,17 @@ import org.junit.Test
 class UxFixTest {
     private val peer = CallRecipient("me", "가짜 동료", "buddy", "sent")
 
+    @Test fun closedCallShowsWhatPeopleDidNotPushState() {
+        // 끝난 호출에는 "발송 불가" 같은 알림 서버 상태를 쓰지 않는다.
+        assertEquals("응답 없음", closedRecipientStatus(CallRecipient("f", "반장", "foreman", "unavailable")))
+        assertEquals("열람 · 응답 없음", closedRecipientStatus(CallRecipient("b", "동료", "zone", "sent", receivedAt = 1, openedAt = 2)))
+        assertEquals("수락", closedRecipientStatus(CallRecipient("c", "동료", "zone", "sent", acceptedAt = 3)))
+        assertEquals("참여 어려움", closedRecipientStatus(CallRecipient("d", "동료", "zone", "sent", declinedAt = 3)))
+        // 마무리 방법을 모르면 "종료"를 한 번 더 쓰지 않는다.
+        assertNull(closedResolutionLabel(null))
+        assertEquals("현장 조치 완료", closedResolutionLabel("onsite_action_completed"))
+    }
+
     @Test fun invitedPeerCanStillAnswerWhileNobodyHasAccepted() {
         val call = WorkerCall("c", subject = "worker", stage = "peer", recipients = listOf(peer))
         assertTrue(call.canAnswer("me", preview = false))
@@ -25,7 +36,7 @@ class UxFixTest {
         // 모든 대상이 발송 불가면 "알렸어요"라고 쓰지 않는다(U14).
         val none = lead(peer.copy(delivery = "unavailable"), CallRecipient("f", "가짜 반장", "foreman", "unavailable"))
         assertFalse(none, none.contains("알렸어요"))
-        assertTrue(none, none.contains("보내지 못했어요"))
+        assertTrue(none, none.contains("알림이 가지 않았어요"))
         assertTrue(lead(peer).contains("알림을 보냈어요"))
         assertTrue(lead(peer.copy(delivery = "queued")).contains("알리고 있어요"))
         assertTrue(lead().contains("알리고 있어요"))
@@ -39,10 +50,29 @@ class UxFixTest {
         assertTrue(lead().startsWith("안전 동료와 반장님께 알리고 있어요"))
         // 모든 문장에 119 안내가 있다.
         listOf(none, lead(peer), lead()).forEach { assertTrue(it, it.contains("119")) }
-        // 반장 알림 상태도 발송 불가를 "발송 대기"로 쓰지 않는다.
-        assertEquals("발송 불가", deliveryLabel("unavailable"))
-        assertEquals("발송 대기", deliveryLabel("queued"))
-        assertEquals("발송 대기", deliveryLabel(null))
+        // 알림 상태는 서버 말이 아니라 사람 말로 쓰고, 안 간 알림을 "보내는 중"으로 쓰지 않는다(U14).
+        assertEquals("알림 안 감", deliveryLabel("unavailable"))
+        assertEquals("알림 안 감", deliveryLabel("failed"))
+        assertEquals("알림 보냄", deliveryLabel("sent"))
+        assertEquals("보내는 중", deliveryLabel("queued"))
+        assertEquals("보내는 중", deliveryLabel(null))
+        listOf("sent", "unavailable", "failed", "cancelled", null).forEach { assertFalse(deliveryLabel(it).contains("발송")) }
+    }
+
+    @Test fun callingShowsWhatHappensNext() {
+        val now = 1_000_000L
+        val calling = WorkerCall("c", subject = "worker", stage = "peer", serverStatus = "calling", deadline = now + 20_000)
+        // 아무도 수락하지 않았으면 남은 시간 뒤 다른 동료를 찾는다고 알린다. 찾아도 없을 수 있어 "찾아서"라고 쓴다.
+        assertEquals("수락이 없으면 20초 뒤 다른 동료도 찾아서 불러요.", nextCallNote(calling, now, preview = false))
+        assertEquals("다른 동료를 찾고 있어요.", nextCallNote(calling, now + 21_000, preview = false))
+        // 수락 뒤, 응답 없음, 본인 확인 중, 체험 모드에는 쓰지 않는다.
+        assertNull(nextCallNote(calling.copy(acceptedBy = "me"), now, preview = false))
+        assertNull(nextCallNote(calling.copy(serverStatus = "unanswered"), now, preview = false))
+        assertNull(nextCallNote(calling.copy(serverStatus = "awaiting_worker"), now, preview = false))
+        assertNull(nextCallNote(calling, now, preview = true))
+        // 3-4는 시간이 지나도 수락할 수 있으니 끝난 것처럼 쓰지 않는다.
+        assertEquals("20초 안에 응답", incomingTimeLabel(calling, now))
+        assertEquals("아직 수락할 수 있어요", incomingTimeLabel(calling, now + 21_000))
     }
 
     @Test fun headlineAfterAcceptanceAndOwnAnswer() {

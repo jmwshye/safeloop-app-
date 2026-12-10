@@ -66,4 +66,12 @@ class PeerAlertTest {
         assertEquals(listOf("a"), staleAlerts("a,b", setOf("b")))
         assertTrue(staleAlerts(null, emptySet()).isEmpty())
     }
+
+    @Test fun cancelsOnlyAlertsStillShowing() {
+        // 알린 a·b·c 가운데 c는 아직 기다리고, b 알림은 이미 지워졌다 → a만 지운다. 폴링마다 b를 또 지우지 않는다.
+        assertEquals(listOf("a".hashCode()), alertsToCancel("a,b,c", setOf("c"), setOf("a".hashCode(), "c".hashCode())))
+        assertTrue(alertsToCancel("a,b", emptySet(), emptySet()).isEmpty())
+        // 떠 있는 알림을 읽지 못하면 예전처럼 모두 지운다.
+        assertEquals(listOf("a".hashCode(), "b".hashCode()), alertsToCancel("a,b", emptySet(), null))
+    }
 }

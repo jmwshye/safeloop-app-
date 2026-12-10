@@ -22,12 +22,18 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -48,7 +54,14 @@ val PaleAmber=Color(0xFFFAF0DB)
 val Danger=Color(0xFFC0352B)
 val DangerSoft=Color(0xFFFAE9E6)
 
-@Composable fun WorkerTheme(content: @Composable () -> Unit){MaterialTheme(colorScheme=lightColorScheme(primary=Brand,onPrimary=Color.White,secondary=Brand,background=CanvasColor,surface=Color.White,onSurface=Ink,onBackground=Ink,outline=Line,error=Danger,primaryContainer=BrandSoft,onPrimaryContainer=Brand),content=content)}
+@Composable fun WorkerTheme(content: @Composable () -> Unit){MaterialTheme(colorScheme=lightColorScheme(primary=Brand,onPrimary=Color.White,secondary=Brand,background=CanvasColor,surface=Color.White,onSurface=Ink,onBackground=Ink,outline=Line,error=Danger,primaryContainer=BrandSoft,onPrimaryContainer=Brand)){ProvideTextStyle(KoreanText,content)}}
+
+/**
+ * 한글을 단어(띄어쓰기) 단위로 줄바꿈한다(12/10). 기본값은 글자마다 끊어 "지니/고", "예상 일/당"처럼 단어 중간이 잘린다.
+ * 폰 언어가 한국어가 아니어도 한글 규칙을 쓰게 글 언어를 ko로 둔다. Android 13(API 33)부터 적용되고 그 아래 폰은 지금과 같다.
+ * 한 단어가 한 줄보다 길면 Android가 그 단어 안에서 끊는다.
+ */
+internal val KoreanText=TextStyle(lineBreak=LineBreak(LineBreak.Strategy.HighQuality,LineBreak.Strictness.Strict,LineBreak.WordBreak.Phrase),localeList=LocaleList("ko-KR"))
 
 private val iconPaths=mapOf(
  "home" to "M3,10 L12,3 L21,10 M5,9 L5,21 L10,21 L10,14 L14,14 L14,21 L19,21 L19,9",
@@ -177,7 +190,19 @@ object PhotoLoading
 }}
 // 경고 테이프. 긴급 화면에만 쓴다.
 @Composable fun TapeStrip(){Canvas(Modifier.fillMaxWidth().height(16.dp)){drawRect(Color(0xFFFFC20E));val band=14.dp.toPx();var x=-size.height;while(x<size.width){drawPath(Path().apply{moveTo(x,size.height);lineTo(x+size.height,0f);lineTo(x+size.height+band,0f);lineTo(x+band,size.height);close()},Ink);x+=band*2}}}
-@Composable fun EmergencyStrip(onDial:()->Unit){Row(Modifier.fillMaxWidth().height(56.dp).background(Danger).clickable(onClick=onDial).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
- Text("긴급 상황에는",fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Color.White)
- Box(Modifier.background(Color.White,RoundedCornerShape(10.dp)).padding(horizontal=16.dp,vertical=9.dp)){Text("119 전화",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Danger)}
+// 119 띠. 화면 폭 전체라 장갑 낀 손으로도 누르기 쉽다. 12/10에 높이 56→48(터치 최소), 문구는 "119 전화"만 남겼다.
+const val EMERGENCY_STRIP="emergency-strip"
+@Composable fun EmergencyStrip(onDial:()->Unit){Row(Modifier.fillMaxWidth().height(48.dp).background(Danger).clickable(onClick=onDial).testTag(EMERGENCY_STRIP),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+ SLIcon("phone",Modifier.size(20.dp),tint=Color.White)
+ Spacer(Modifier.width(8.dp))
+ Text("119 전화",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Color.White,maxLines=1,softWrap=false)
 }}
+
+/** 긴급 시트 안 큰 119 버튼이 지금 화면에 보이는지. 보이면 시트 아래 띠를 숨겨 119가 두 번 나오지 않게 한다. */
+internal val LocalDialShown=compositionLocalOf<MutableState<Boolean>?>{null}
+/** 긴급 시트의 큰 119 버튼에 붙인다. 버튼이 대부분 보이면 띠를 숨기고, 스크롤로 가려지면 띠를 보인다. */
+@Composable fun Modifier.dialButton():Modifier{
+ val shown=LocalDialShown.current?:return this
+ DisposableEffect(shown){onDispose{shown.value=false}}
+ return onGloballyPositioned{c->val visible=c.boundsInWindow().height;shown.value=c.size.height>0&&visible>=c.size.height*0.6f}
+}
