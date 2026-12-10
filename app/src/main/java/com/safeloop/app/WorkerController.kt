@@ -590,8 +590,12 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
     ?:try{mapCall(repository.get("/incidents/$id").obj("incident"))}
     catch(e:CancellationException){throw e}catch(e:Exception){if(e is ApiException&&e.status==401)throw e; null}
   }
+  // 보고 있는 남의 사건이면 기상청 기압 높이를 받아 온다. 끝난 사건은 한 번만. 실패해도 호출 화면은 그대로다.
+  if(Features.KMA_HEIGHT)selected?.let{id->(active+listOfNotNull(openDetail)).firstOrNull{it.id==id}}?.takeIf{!it.isSubject(uid)&&(it.status!="closed"||it.id !in heightLines)}?.let{c->
+   try{heightLines[c.id]=kmaHeightLine(repository.get("/incidents/${c.id}/height").obj("height"))}catch(e:CancellationException){throw e}catch(e:Exception){if(e is ApiException&&e.status==401)throw e}
+  }
   if(version!=generation||siteId!=repository.siteId||selectedMonth!=recordsMonth||selectedDay!=timelineDay||revision!=incidentRevision)return@withLock
-  val allCalls=mergeIncidentResults(active,openDetail?.takeIf{selected==visibleCallId},summaryCalls)
+  val allCalls=mergeIncidentResults(active,openDetail?.takeIf{selected==visibleCallId},summaryCalls).map{c->heightLines[c.id]?.let{c.copy(heightLine=it)}?:c}
   val currentWork=if(today.isNotEmpty())listOf(mapWork(today).copy(site=site.text("name")))else emptyList()
   state=state.copy(name=signedInUser.name.ifBlank{state.name},siteId=siteId,site=site.text("name"),code=site.text("code"),job=site.text("occupation"),zone=site.text("zone"),wage=site.number("expectedWage")?.toInt()?:0,wageKnown=site["expectedWage"]!=null,
    work=(currentWork+work+state.work.filter{!it.day.startsWith(recordsMonth)}).distinctBy{it.id}.sortedByDescending{it.start},checks=listOf("fallHazard","floorAndGuardrail","protectiveEquipment").map{answerLabel(checks[it])},
@@ -619,6 +623,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  }
  /** 다른 대응 화면을 보느라 열지 못한 호출. 그 화면을 닫거나 대응이 끝나면 아직 받을 수 있는 호출을 연다. */
  private val deferredCalls=mutableSetOf<String>()
+ /** 사건별 기상청 기압 높이 한 줄. 값이 null이면 보일 높이가 없다. */
+ private val heightLines=mutableMapOf<String,String?>()
  /** 푸시가 오지 않아도 폴링으로 받은 새 호출을 울리고 3-4 화면을 연다(U3). 이미 알린 호출은 다시 울리지 않는다. */
  private fun alertNewCalls(siteId:String,uid:String){
   val incoming=callsToAlert(state.calls,uid)

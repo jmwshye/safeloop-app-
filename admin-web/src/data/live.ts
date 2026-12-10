@@ -221,6 +221,10 @@ export async function liveSnapshot(cfg: LiveConfig): Promise<SiteSnapshot> {
       const hit = closedCache.get(id);
       if (hit) return hit;
       const i = mapIncident((await call<Any>(cfg.baseUrl, `/incidents/${id}`, o)).incident);
+      // 기상청 기압 높이(시스템 추정). 없거나 실패해도 사건 화면은 그대로다.
+      i.height = await call<Any>(cfg.baseUrl, `/incidents/${id}/height`, o)
+        .then((r) => (r.height ? { status: String(r.height.status), centerM: r.height.centerM ?? null, errorM: r.height.errorM ?? null } : null))
+        .catch(() => null);
       if (i.status === 'closed') closedCache.set(id, i);
       return i;
     }),

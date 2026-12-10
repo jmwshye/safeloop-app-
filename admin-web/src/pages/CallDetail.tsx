@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { actionError, type Act } from '../data/actions';
 import { KIND_LABEL, OBS_LABEL } from '../data/demo';
 import { elapsed, gapSec, hhmm, hhmmss, RESOLUTION_LABEL, ROLE_LABEL, secText, STATUS_LABEL } from '../format';
+import { kmaHeightText } from '../kmaHeight';
 import type { Incident } from '../types';
 import { Badge, Basis, Card, Empty, Note, PageHead } from '../components/ui';
 
@@ -173,6 +174,7 @@ export function CallDetail({ i, now, onBack, act }: { i: Incident | undefined; n
         <Card title="센서 판정" sub="시스템 추정. 사람이 확인한 내용과 따로 둡니다.">
           <AssessmentBox i={i} />
           {i.peakG !== null && <p className="fine">최대 충격 {i.peakG.toFixed(1)}g</p>}
+          {kmaHeightText(i.height) && <p className="fine">사고 폰 높이: {kmaHeightText(i.height)} · 기상청 기압으로 본 범위</p>}
         </Card>
         <Card title="사람 확인" sub="당사자와 도착한 동료가 남긴 기록">
           <dl className="facts">

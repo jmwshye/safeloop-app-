@@ -56,6 +56,8 @@ data class WorkerCall(
  val acceptedBy:String?=null,val arrivedAt:Long?=null,val photo:String?=null,val resolution:String?=null,val overdue:Boolean=false,
  val serverStatus:String="",val observation:String?=null,val photoId:String?=null,val recipients:List<CallRecipient> = emptyList(),
  val detailLoaded:Boolean=true,val latitude:Double?=null,val longitude:Double?=null,val accuracy:Double?=null,val workerResponse:String?=null,val createdAt:Long=0,val respondedAt:Long?=null,val acceptedAt:Long?=null,val dialTimes:List<Long> = emptyList(),val observationNotice:String?=null,val peakG:Double?=null,val dropMeters:Double?=null,
+ /** 기상청 기압으로 본 사고 폰 높이 한 줄(시스템 추정). 찾아가는 동료에게만 받아 온다. */
+ val heightLine:String?=null,
  /** 충격 앞뒤 센서로 본 v1 판정(시스템 추정). 이 폰에서만 계산하고 아직 서버로 보내지 않는다. */
  val assessment:String?=null,
  /** 본인 응답을 이 폰에만 저장했고 아직 서버에 보내지 못했다(U6). */

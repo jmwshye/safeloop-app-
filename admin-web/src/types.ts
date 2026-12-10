@@ -36,6 +36,8 @@ export type Floor = number;
 
 /** 사고 폰이 보낸 기압. 서버 칸 없음(합의 전). 층은 범위로만 추정한다. */
 export type PressureReading = { nowHpa: number; baselineHpa: number; baselineAt: string };
+/** 서버가 기상청 기압으로 본 사고 폰 높이(시스템 추정). 기준은 출근한 곳. GET /incidents/{id}/height */
+export type KmaHeight = { status: string; centerM: number | null; errorM: number | null };
 
 export type PeerStatus = 'pending' | 'mismatch' | 'statement_only' | 'photo_confirmed';
 export type DeviceState = 'carried' | 'not_carried' | 'unverified';
@@ -124,6 +126,7 @@ export type Incident = {
   /** 도착한 동료가 마무리 때 고른 층(사람 확인). 서버 칸 없음(합의 전). */
   confirmedFloor?: Floor | null;
   pressure?: PressureReading | null;
+  height?: KmaHeight | null;
 };
 
 export type RiskStatus = 'open' | 'awaiting_recheck' | 'resolved';
