@@ -152,8 +152,11 @@ private fun DirectionBoard(callId: String, heading: Float?, here: Location, targ
         Canvas(Modifier.fillMaxSize()) {
             if (span <= 0f) return@Canvas
             // 격자는 부지 틀에 붙어 있다(틀 가운데 기준).
-            var g = center.x % (step * px); while (g < size.width) { drawLine(GridLine, Offset(g, 0f), Offset(g, size.height), 1f); g += step * px }
-            g = center.y % (step * px); while (g < size.height) { drawLine(GridLine, Offset(0f, g), Offset(size.width, g), 1f); g += step * px }
+            // 두 점이 아주 멀면(GPS가 엉뚱한 곳을 잡은 경우) 칸이 1픽셀보다 좁아져 선을 수만 개 그리다 화면이 멈췄다. 그때는 격자를 빼고 두 점만 그린다.
+            if (gridVisible(step, px)) {
+                var g = center.x % (step * px); while (g < size.width) { drawLine(GridLine, Offset(g, 0f), Offset(g, size.height), 1f); g += step * px }
+                g = center.y % (step * px); while (g < size.height) { drawLine(GridLine, Offset(0f, g), Offset(size.width, g), 1f); g += step * px }
+            }
             val target = Offset(center.x + targetE.toFloat() * px, center.y - targetN.toFloat() * px)
             val me = Offset(center.x + east * px, center.y - north * px)
             targetAccuracy?.let { drawCircle(Danger.copy(alpha = .10f), (it * px).coerceIn(14.dp.toPx(), size.minDimension / 2), target) }
@@ -174,7 +177,7 @@ private fun DirectionBoard(callId: String, heading: Float?, here: Location, targ
         Text("N ↑", Modifier.align(Alignment.TopEnd).padding(10.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Muted)
         }
         // 축척은 판 밖에 둔다. 판 안에 두면 점이 모서리에 올 때 가린다.
-        Row(Modifier.padding(top = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (gridVisible(step, px)) Row(Modifier.padding(top = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(with(density) { (step * px).toDp() }).height(2.dp).background(Muted))
             Text("  격자 한 칸 ${Direction.lengthText(step)}", fontSize = 12.sp, color = Muted)
         }
@@ -246,3 +249,6 @@ private fun rememberHeading(): State<Float?> {
     }
     return heading
 }
+
+/** 격자 칸이 4픽셀 이상일 때만 격자를 그린다. 더 좁으면 선이 너무 많아 화면이 멈춘다. */
+internal fun gridVisible(stepM: Float, pxPerM: Float): Boolean = stepM * pxPerM >= 4f

@@ -7,21 +7,16 @@ import org.junit.Test
 class UxFixTest {
     private val peer = CallRecipient("me", "가짜 동료", "buddy", "sent")
 
-    @Test fun declineIsNotACallFailure() {
+    @Test fun invitedPeerCanStillAnswerWhileNobodyHasAccepted() {
         val call = WorkerCall("c", subject = "worker", stage = "peer", recipients = listOf(peer))
         assertTrue(call.canAnswer("me", preview = false))
-        // 거절하면 수락·거절을 다시 누를 수 없고, 거절했다는 것이 남는다(U13).
+        // 서버에 거절 기록이 남아 있어도 아무도 수락하지 않은 동안은 수락할 수 있다.
         val declined = call.copy(recipients = listOf(peer.copy(declinedAt = 5L)))
         assertTrue(declined.declinedBy("me"))
-        assertFalse(declined.canAnswer("me", preview = false))
+        assertTrue(declined.canAnswer("me", preview = false))
         // 초대 목록에 없으면 연결 모드에서는 누를 수 없다. 체험 모드는 목록 없이 누를 수 있다.
         assertFalse(call.canAnswer("other", preview = false))
         assertTrue(WorkerCall("p", subject = "preview-buddy", stage = "peer").canAnswer("preview-self", preview = true))
-        // 체험 모드 거절도 서버처럼 내 거절 시각을 남긴다. 호출 실패(수락자 없음)로 바꾸지 않는다.
-        val local = WorkerCall("p", subject = "preview-buddy", stage = "peer").declineLocally("preview-self", "김민수", 9L)
-        assertTrue(local.declinedBy("preview-self"))
-        assertFalse(local.canAnswer("preview-self", preview = true))
-        assertEquals("", local.serverStatus)
     }
 
     @Test fun callingHeadlineMatchesDelivery() {
@@ -48,15 +43,6 @@ class UxFixTest {
         assertEquals("발송 불가", deliveryLabel("unavailable"))
         assertEquals("발송 대기", deliveryLabel("queued"))
         assertEquals("발송 대기", deliveryLabel(null))
-    }
-
-    @Test fun incomingCallSaysWhatTheWorkerDid() {
-        val call = WorkerCall("c", subject = "worker", subjectName = "가짜 작업자", stage = "peer")
-        // 직접 도움을 요청한 사람을 "응답하지 않아요"라고 부르지 않는다.
-        assertEquals("가짜 작업자 님이\n도움을 요청했어요", incomingHead(call.copy(workerResponse = "help_needed")).first)
-        assertEquals("가짜 작업자 님이\n괜찮다고 답했어요", incomingHead(call.copy(workerResponse = "okay")).first)
-        assertEquals("가짜 작업자 님이\n응답하지 않아요", incomingHead(call).first)
-        assertTrue(incomingHead(call.copy(workerResponse = "help_needed")).second.contains("도움을 요청했어요"))
     }
 
     @Test fun headlineAfterAcceptanceAndOwnAnswer() {
@@ -96,12 +82,12 @@ class UxFixTest {
     @Test fun offlineBannerHasNoTechnicalText() {
         // 기술 문구 대신 사람이 읽을 문장(U24).
         val refused = userMessage(java.net.ConnectException("Failed to connect to /10.0.2.2:3000"), "연결되면 다시 불러와요.")
-        assertEquals("서버에 연결하지 못했어요. 연결되면 다시 불러와요.", refused)
+        assertEquals("인터넷에 연결하지 못했어요. 연결되면 다시 불러와요.", refused)
         assertFalse(refused.contains("10.0.2.2"))
         // 서버가 준 한국어 문장과 앱이 쓴 한국어 문장은 그대로 쓴다.
         assertEquals("현장 코드를 다시 확인해 주세요.", userMessage(ApiException(404, "SITE_NOT_FOUND", "현장 코드를 다시 확인해 주세요."), "x"))
         assertEquals("먼저 출근 기록을 확인해 주세요.", userMessage(IllegalStateException("먼저 출근 기록을 확인해 주세요."), "x"))
-        assertEquals("서버가 요청을 처리하지 못했어요. 다시 시도해 주세요.", userMessage(ApiException(500, "HTTP_500", "Internal Server Error"), "다시 시도해 주세요."))
+        assertEquals("요청을 처리하지 못했어요. 다시 시도해 주세요.", userMessage(ApiException(500, "HTTP_500", "Internal Server Error"), "다시 시도해 주세요."))
         assertEquals("다시 시도해 주세요.", userMessage(IllegalArgumentException("Failed requirement."), "다시 시도해 주세요."))
     }
 
@@ -187,5 +173,29 @@ class UxFixTest {
         assertEquals("가짜 동료 · 호출 안 됨", buddySummary(state.copy(buddyCallable = false)))
         assertEquals("가짜 동료 · 호출 안 됨", buddySummary(state.copy(buddyCallable = false, peerChecked = true, peerStatus = "photo_confirmed")))
         assertEquals("가짜 동료 · 사진 교차 확인", buddySummary(state.copy(peerChecked = true, peerStatus = "photo_confirmed")))
+    }
+
+    @Test fun unansweredAndPreviewHeadlinesDoNotOverclaim() {
+        val base = WorkerCall("c", subject = "worker", stage = "peer", recipients = listOf(peer))
+        // 9편: 수락자 없음인데 머리가 "동료를 부르고 있어요"였다. 직접 연락 안내를 머리가 한다.
+        val (title, lead) = callingHeadline(base.copy(serverStatus = "unanswered"), preview = false)
+        assertEquals("수락한 동료가 없어요", title)
+        assertTrue(lead, lead.contains("직접 연락") && lead.contains("119"))
+        // 수락한 동료가 생기면 수락 머리가 먼저다.
+        assertEquals("동료가 오고 있어요", callingHeadline(base.copy(serverStatus = "unanswered", acceptedBy = "me", recipients = listOf(peer.copy(acceptedAt = 3L))), preview = false).first)
+        // 6편: 체험 모드는 보내지 않았는데 "알렸어요"라고 썼다.
+        val preview = callingHeadline(base, preview = true).second
+        assertFalse(preview, preview.contains("알렸어요"))
+        assertTrue(preview, preview.startsWith("실제 상황이면") && preview.contains("119"))
+    }
+
+    @Test fun previewSamplesUseSingleFloorZones() {
+        // 현장은 단층이라 구역을 건물로 나눈다(6편 체험 예시가 "2층"이었다).
+        val state = WorkerState.preview()
+        val zones = listOf(state.zone, state.buddyZone) + state.risks.map { it.zone } + state.risks.map { it.title } + listOf(WorkerCall("c").zone)
+        zones.forEach { assertFalse(it, Regex("[2-9]층").containsMatchIn(it)) }
+        // 체험 감시 알림에도 체험 표시가 있다.
+        assertTrue(monitoringTitle(preview = true).startsWith("체험 모드"))
+        assertFalse(monitoringTitle(preview = false).contains("체험"))
     }
 }

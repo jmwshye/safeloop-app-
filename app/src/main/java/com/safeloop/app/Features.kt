@@ -7,8 +7,10 @@ package com.safeloop.app
 object Features {
     /** 현장 3D·층 추정 탭. 층은 기압 상대 높이 범위로만 표시하기로 했다. */
     const val SITE_TAB = false
-    /** 말로 작업 남기기와 "고위험 작업 끝나셨나요?" 확인. */
+    /** 말로 작업 남기기. */
     const val TASK_VOICE = false
+    /** 고위험 작업 시작 60분 뒤 "끝나셨나요?" 확인. 12/9 묻지 않기로 정함: 기획서에 없고, 높은 곳에서 폰을 보게 만든다. 말로 작업 남기기를 다시 켜도 꺼 둔다. */
+    const val HIGH_RISK_END_CHECK = false
     /** 13:00·15:30 휴식 복귀 예약 체크인(체험 모드에서 기기가 만드는 것). 서버 쪽 예약은 서버 변경 메모에 적는다. */
     const val BREAK_CHECK_INS = false
     /** 나의 안전 온도·이력 카드. */

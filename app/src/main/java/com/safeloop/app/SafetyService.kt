@@ -58,12 +58,14 @@ class SafetyService : Service(), SensorEventListener {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("monitor", "안전 감시 상태", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel("alerts", "안전 확인 요청", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) })
+        // 감시가 다시 켜졌으니 "재부팅으로 감시가 꺼졌어요" 알림은 지운다(6편).
+        nm.cancel(MonitoringBoot.NOTIFICATION_ID)
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 2, Intent(this, SafetyService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
         val preview = prefs.getBoolean("previewMonitoring", false)
         val canShare = !preview && hasLocationPermission()
         val notification = NotificationCompat.Builder(this, "monitor").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("안전고리 · 움직임 감시 중")
+            .setContentTitle(monitoringTitle(prefs.getBoolean("previewMonitoring", false)))
             .setContentText(if (canShare) "동료 호출을 위해 근무 중 최근 위치를 사용해요." else "휴대폰을 몸에 휴대하세요.")
             .setOngoing(true).setContentIntent(open).addAction(0, "감시 종료", stop).build()
         // 위치 유형은 위치 권한이 있고 앱이 앞에 있을 때만 켤 수 있다. 시스템이 뒤에서 다시 켤 때 막히면 위치 없이 감시한다.
@@ -133,7 +135,7 @@ class SafetyService : Service(), SensorEventListener {
             if (repo.sessionId != monitorSession || repo.siteId != monitorSite) { stopSelf(); return }
             try {
                 val attendance = repo.get("/attendances/today?siteId=$monitorSite")["attendance"] as? Map<*, *>
-                if (attendance == null || attendance["checkedOutAt"] != null) { notifySelf(null, "출근 중인 기록이 없어 감시를 종료했어요."); stopSelf(); return }
+                if (attendance == null || attendance["checkedOutAt"] != null) { MonitoringBoot.notifyShiftEnded(this, attendance != null); stopSelf(); return }
                 val id = attendance["id"] as String
                 val observed = prefs.getString("deviceState", null)
                 if (id == prefs.getString("attendanceId", null) && observed in setOf("carried", "not_carried")) {
@@ -143,7 +145,8 @@ class SafetyService : Service(), SensorEventListener {
                     repo.request("PUT", "/attendances/$id/device-status", body)
                 }
             } catch (error: ApiException) {
-                if (error.status == 401 || error.status == 403 || error.code == "SHIFT_NOT_ACTIVE") { stopSelf(); return }
+                if (error.code == "SHIFT_NOT_ACTIVE") { MonitoringBoot.notifyShiftEnded(this, true); stopSelf(); return }
+                if (error.status == 401 || error.status == 403) { stopSelf(); return }
             } catch (_: IOException) { /* A missed heartbeat expires on the server; it is never replayed as a fresh reading. */ }
             delay(30_000)
         }
@@ -219,13 +222,14 @@ class SafetyService : Service(), SensorEventListener {
             prefs.edit().putLong("previewSignalAt", System.currentTimeMillis()).putString("previewSignalId", localId)
                 .putFloat("previewSignalPeak", detector.lastDetectedPeakG.toFloat()).putFloat("previewSignalDrop", altitudeDropMeters(pressure.toList(), now)?.toFloat() ?: 0f)
                 .putString("previewSignalAssessment", assessment?.detail).apply()
-            notifySelf(null, "움직임 변화가 감지되었습니다. 15초 안에 확인해 주세요. · 체험 모드", localId)
-            scope.launch { delay(15000); if (prefs.getString("ackAlert", null) != localId) { notifySelf(null, "체험: 동료 확인 대기 단계입니다. 실제 알림은 전송하지 않습니다.", localId); SafetyAlarm.beacon(this@SafetyService, voice = SafetySpeech.CALLING) } }
+            // 체험은 앱이 같은 화면을 바로 띄운다(previewSignalId).
+            notifySelf(null, "움직임 변화가 감지되었습니다. 15초 안에 확인해 주세요. · 체험 모드", localId, shownInApp = true)
+            scope.launch { delay(15000); if (prefs.getString("ackAlert", null) != localId) { notifySelf(null, "체험: 실제라면 지금 동료를 불러요.", localId, shownInApp = true); SafetyAlarm.beacon(this@SafetyService, voice = SafetySpeech.CALLING) } }
             return
         }
         val window = samples.map { (at, g) -> mapOf("offsetMs" to (at - now).toInt(), "accelerationG" to g.coerceIn(0.0, 1000.0)) }
         val peakG = detector.lastDetectedPeakG.coerceIn(0.0, 1000.0)
-        notifySelf(null, "움직임 변화가 감지되었습니다. 지금 안전 상태를 확인해 주세요.", localId)
+        notifySelf(null, "움직임 변화가 감지되었습니다. 괜찮으세요?", localId)
         scope.launch { reportSignal(localId, detectedAt, peakG, window) }
     }
 
@@ -257,11 +261,14 @@ class SafetyService : Service(), SensorEventListener {
         val failed = synchronized(Repository.signalLock) {
             val unresolved = prefs.getString("localAlert", null) == requestId &&
                 prefs.getString("pendingSignal", null) != null && prefs.getString("localCallId", null) == null && expected.matches(repo.identity)
-            if (unresolved) prefs.edit().putBoolean("signalFailed", true).apply()
+            // 이미 괜찮다고 답했으면 실패 화면(3-8)을 띄우지 않는다. 다시 보내기는 계속한다(답은 사건이 생기면 보낸다).
+            if (unresolved && prefs.getString("ackAlert", null) != requestId) prefs.edit().putBoolean("signalFailed", true).apply()
             unresolved
         }
         if (failed) {
-            notifySelf(null, "서버 연결 실패 · 동료 호출 여부를 확인할 수 없습니다. 119 또는 반장에게 직접 연락하세요.", requestId)
+            // 실패는 새 소식이라 울린다. 앱이 떠 있으면 앱이 연결 실패 화면(3-8)을 띄운다(signalFailed).
+            if (prefs.getString("ackAlert", null) != requestId)
+                notifySelf(null, "동료에게 알림이 가지 않았을 수 있어요. 119나 반장님께 직접 연락하세요.", requestId, shownInApp = true)
             retrySignal(requestId)
         }
     }
@@ -282,8 +289,8 @@ class SafetyService : Service(), SensorEventListener {
                 delay(SignalRetry.delayMs(attempt++))
                 if (!signalUnresolved(requestId, expected, repo)) return@launch
                 try {
-                    val id = repo.recoverSignal(requestId, expected) ?: return@launch
-                    notifySelf(id, "늦었지만 신호가 서버에 전달됐어요. 앱에서 안전 상태를 확인해 주세요.", requestId)
+                    // 닿으면 recoverSignal이 실패 알림을 지금 서버 상태 문구로 바꾼다(recoveredSignalNotice).
+                    repo.recoverSignal(requestId, expected)
                     return@launch
                 } catch (e: CancellationException) { throw e }
                 catch (error: ApiException) { if (!error.retryable) return@launch }
@@ -317,13 +324,13 @@ class SafetyService : Service(), SensorEventListener {
         edit.commit()
         // 이미 전송에 실패한 신호면 실패 화면(3-8)을 다시 띄운다. 값을 지웠다가 다시 켜야 앱이 바뀐 것을 안다.
         if (failed) prefs.edit().putBoolean("signalFailed", true).apply()
-        notifySelf(null, if (failed) "움직임 변화가 다시 감지되었습니다. 앞 신호도 아직 서버에 보내지 못했어요. 119 또는 반장에게 직접 연락하세요."
-            else "움직임 변화가 다시 감지되었습니다. 괜찮으세요? 서버 연결 중…", requestId)
+        notifySelf(null, if (failed) "움직임 변화가 다시 감지되었습니다. 아직 동료에게 알리지 못했어요. 119나 반장님께 직접 연락하세요."
+            else "움직임 변화가 다시 감지되었습니다. 괜찮으세요?", requestId, shownInApp = failed)
         if (requestId.isBlank()) return
+        // 보내기에 성공하면 recoverSignal이 알림을 서버 상태에 맞게 바꾼다(5편). 실패하면 위 알림을 그대로 둔다.
         scope.launch {
-            val id = try { Repository(this@SafetyService).recoverSignal(requestId, OfflineIdentity(monitorUid, monitorSession, monitorSite)) }
-                catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            if (id != null) notifySelf(id, "앞 신호를 서버에 보냈어요. 앱에서 안전 상태를 확인해 주세요.", requestId)
+            try { Repository(this@SafetyService).recoverSignal(requestId, OfflineIdentity(monitorUid, monitorSession, monitorSite)) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
         // 다시 보내기 작업이 이미 끝났으면(30분 지남) 새로 시작한다.
         retrySignal(requestId)
@@ -354,8 +361,8 @@ class SafetyService : Service(), SensorEventListener {
                 "accuracyMeters" to fix.first.accuracy.toDouble(), "capturedAt" to Instant.ofEpochMilli(ServerClock.toServer(fix.second)).toString())
         } catch (_: SecurityException) { null }
     }
-    private fun notifySelf(call: String?, body: String, localId: String? = null) =
-        SelfAlert.show(this, call, monitorSite, monitorUid, "안전 확인이 필요합니다", body, localId, urgent = true)
+    private fun notifySelf(call: String?, body: String, localId: String? = null, quiet: Boolean = false, shownInApp: Boolean = false) =
+        notifySelfAlert(this, monitorSite, monitorUid, call, body, localId, quiet, shownInApp)
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     /** 본인이 "괜찮아"라고 답하면 20초를 다 기다리지 않고 5초 뒤부터 다시 감지한다. 센서 값과 같은 화면 스레드에서 불린다. */
     private val safeAnswer = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "safeAnswerAt") detector.answeredSafe() }
@@ -379,6 +386,37 @@ internal object SignalRetry {
     fun delayMs(attempt: Int): Long = STEPS.getOrElse(attempt) { 30_000L }
 }
 
+/**
+ * 본인 충격 감지 알림(103). 감시 서비스와 신호 다시 보내기(SignalRecoveryWorker·다시 시도)가 같이 쓴다.
+ * quiet면 이미 떠 있는 알림을 소리·진동 없이 바꾼다.
+ * shownInApp이면 앱이 이 상태를 화면에 띄운다(본인 확인·동료 호출·연결 실패 화면). 앱이 떠 있으면 떠 있던 배너를 걷고
+ * 소리·배너 없이 목록에만 둔다. 배너가 같은 내용의 화면을 가렸다(9편 "수락한 동료가 없어요" 위 "앱에서 안전 상태를 확인해 주세요").
+ */
+internal fun notifySelfAlert(context: Context, site: String?, uid: String?, call: String?, body: String, localId: String?, quiet: Boolean = false, shownInApp: Boolean = false) {
+    val nm = context.getSystemService(NotificationManager::class.java)
+    val intent = Intent(context, MainActivity::class.java).putExtra("alert", true).putExtra("callId", call).putExtra("localAlert", localId).putExtra("siteId", site).putExtra("recipientId", uid)
+    val open = PendingIntent.getActivity(context, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val dial = PendingIntent.getActivity(context, 119, Intent(context, MainActivity::class.java).putExtra("dial119", true)
+        .putExtra("siteId", site).putExtra("recipientId", uid).putExtra("callId", call), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(context, "alerts").setSmallIcon(android.R.drawable.ic_dialog_alert)
+        .setContentTitle("안전 확인이 필요합니다").setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(open)
+        .addAction(0, "상태 확인", open).addAction(0, "119 전화 화면", dial).setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM)
+        .setOnlyAlertOnce(quiet).setAutoCancel(true)
+    if (alertsLoudly(AppVisibility.visible, shownInApp)) notification.setFullScreenIntent(open, true)
+    else { runCatching { nm.cancel(103) }; notification.setSilent(true) }
+    runCatching { nm.notify(103, notification.build()) }
+}
+
+/**
+ * 연결이 돌아와 앞 신호가 서버에 닿았을 때 본인 알림(103)에 쓸 문구(5편). "아직 보내지 못했어요"를 남겨 두지 않는다.
+ * 지금 알림의 신호가 아니거나, 이미 "괜찮아요"라고 답했거나, 사건이 이미 끝났으면 null(알림을 다시 띄우지 않는다).
+ */
+internal fun recoveredSignalNotice(requestId: String, localAlert: String?, ackAlert: String?, status: String?): String? = when {
+    localAlert != requestId || ackAlert == requestId || status == "closed" -> null
+    status == "awaiting_worker" -> "앱에서 안전 상태를 확인해 주세요."
+    else -> PEER_CALL_STARTED
+}
+
 internal fun pendingSignalFor(prefs: SharedPreferences, session: String?, site: String): String? {
     val saved = prefs.getString("pendingSignal", null) ?: return null
     if (prefs.getString("signalSession", null) != session || prefs.getString("signalSite", null) != site ||
@@ -393,3 +431,9 @@ internal fun locationProviders(sdk: Int): List<String> =
 /** 2분 안에 받은 위치 가운데 가장 새 것. 오래된 위치는 사건 위치로 쓰지 않는다. */
 internal fun freshestFix(fixes: List<Location>, nowNanos: Long, maxAgeNanos: Long = 120_000_000_000L): Location? =
     fixes.filter { nowNanos - it.elapsedRealtimeNanos in 0..maxAgeNanos }.maxByOrNull { it.elapsedRealtimeNanos }
+
+/** 감시 중 알림 제목. 체험 모드는 항상 표시한다(6편). */
+fun monitoringTitle(preview: Boolean) = if (preview) "체험 모드 · 움직임 감시 중" else "안전고리 · 움직임 감시 중"
+
+/** 서버가 동료 호출을 시작했을 때. 아무도 수락하지 않았거나 알림이 가지 않았을 수 있으므로 "현장 확인 중"이라고 쓰지 않는다(5편). */
+const val PEER_CALL_STARTED = "동료 호출이 시작됐어요. 앱에서 진행 상황을 확인해 주세요."
