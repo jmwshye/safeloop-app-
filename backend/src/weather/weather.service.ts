@@ -543,7 +543,13 @@ export class WeatherService {
       .groupBy(incidentPressures.incidentId)
       .orderBy(sql`max(${incidentPressures.createdAt}) desc`)
       .limit(20);
-    for (const { id } of recent) await this.estimate(id);
+    // 한 사건이 실패해도 나머지는 이번 주기에 본다.
+    for (const { id } of recent)
+      try {
+        await this.estimate(id);
+      } catch {
+        this.logger.warn('높이 추정을 다음 주기로 미룹니다.');
+      }
   }
 
   // ---- 시험용 기준 기압 ----
