@@ -1090,7 +1090,9 @@ test(
         ).incident;
         assert.equal(dial.dialIntents.length, 1);
         assert.equal(dial.status, 'calling');
-        await confirmAtSite(manager);
+        // 울린 사람은 위치를 보고 수락할 수 있다. 울리기만 하고 막으면 "요청 상태가 바뀌었어요"만 뜬다.
+        assert.ok((await ok(zone, path(''))).incident.location);
+        await confirmAtSite(zone);
       },
     );
     await t.test(

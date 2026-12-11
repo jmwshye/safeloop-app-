@@ -240,9 +240,10 @@ export class IncidentService {
       .where(and(eq(incidents.workerId, userId), isNull(incidents.closedAt)))
       .limit(1);
     if (ownIncident) return false;
+    // 고위험 작업 중인 사람도 불렸으면 받을 수 있다(12/10 호출 확대). 다시 울리지 않는 것은 remindUnanswered가 따로 본다.
     return userId === c.foremanId
       ? this.foreman(tx, c, userId)
-      : this.onShift(tx, c, userId, now, userId !== c.buddyId);
+      : this.onShift(tx, c, userId, now);
   }
   private async view(tx: Tx, c: Call, viewer: string, report = false) {
     const recipients = await tx
