@@ -24,6 +24,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -192,7 +194,8 @@ object PhotoLoading
 @Composable fun TapeStrip(){Canvas(Modifier.fillMaxWidth().height(16.dp)){drawRect(Color(0xFFFFC20E));val band=14.dp.toPx();var x=-size.height;while(x<size.width){drawPath(Path().apply{moveTo(x,size.height);lineTo(x+size.height,0f);lineTo(x+size.height+band,0f);lineTo(x+band,size.height);close()},Ink);x+=band*2}}}
 // 119 띠. 화면 폭 전체라 장갑 낀 손으로도 누르기 쉽다. 12/10에 높이 56→48(터치 최소), 문구는 "119 전화"만 남겼다.
 const val EMERGENCY_STRIP="emergency-strip"
-@Composable fun EmergencyStrip(onDial:()->Unit){Row(Modifier.fillMaxWidth().height(48.dp).background(Danger).clickable(onClick=onDial).testTag(EMERGENCY_STRIP),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+internal val EMERGENCY_STRIP_HEIGHT=48.dp
+@Composable fun EmergencyStrip(onDial:()->Unit){Row(Modifier.fillMaxWidth().height(EMERGENCY_STRIP_HEIGHT).background(Danger).clickable(onClick=onDial).testTag(EMERGENCY_STRIP),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
  SLIcon("phone",Modifier.size(20.dp),tint=Color.White)
  Spacer(Modifier.width(8.dp))
  Text("119 전화",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Color.White,maxLines=1,softWrap=false)
@@ -204,5 +207,17 @@ internal val LocalDialShown=compositionLocalOf<MutableState<Boolean>?>{null}
 @Composable fun Modifier.dialButton():Modifier{
  val shown=LocalDialShown.current?:return this
  DisposableEffect(shown){onDispose{shown.value=false}}
- return onGloballyPositioned{c->val visible=c.boundsInWindow().height;shown.value=c.size.height>0&&visible>=c.size.height*0.6f}
+ val bandPx=with(LocalDensity.current){EMERGENCY_STRIP_HEIGHT.toPx()}
+ return onGloballyPositioned{c->val b=c.boundsInWindow();val top=c.positionInWindow().y
+  shown.value=dialButtonMostlyVisible(c.size.height.toFloat(),b.top,b.bottom,top+c.size.height,bandPx,bandShowing=!shown.value)}
+}
+/**
+ * 큰 119 버튼이 60% 넘게 보이는지. 띠가 떠 있으면 띠가 스크롤 영역을 [bandPx]만큼 줄이므로,
+ * 아래가 잘린 버튼은 띠를 숨겼을 때 보일 높이로 판단한다. 그래야 띠가 버튼을 반쯤 덮은 채 남지 않는다.
+ */
+internal fun dialButtonMostlyVisible(height:Float,clippedTop:Float,clippedBottom:Float,fullBottom:Float,bandPx:Float,bandShowing:Boolean):Boolean{
+ if(height<=0f)return false
+ val cutAtBottom=clippedBottom>clippedTop&&clippedBottom<fullBottom-0.5f
+ val bottom=if(bandShowing&&cutAtBottom)minOf(fullBottom,clippedBottom+bandPx)else clippedBottom
+ return bottom-clippedTop>=height*0.6f
 }
