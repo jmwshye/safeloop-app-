@@ -68,6 +68,8 @@ export default function App() {
   };
 
   const active = s?.incidents.filter((i) => i.status !== 'closed') ?? [];
+  const noPush = !!s?.incidents.some((i) => i.recipients.some((r) => r.delivery === 'unavailable'));
+  const checks = source.kind === 'live' && s ? s.missing.length + (noPush ? 1 : 0) : 0;
   const openRisks = s?.risks.filter((r) => r.status === 'open').length ?? 0;
 
   const nav: { r: Route; label: string; icon: string; badge?: ReactNode; code: string }[] = [
@@ -167,6 +169,7 @@ export default function App() {
           <a href="#/connect" className={`source ${source.kind}`}>
             <Icon d={I.plug} />
             <span>{source.kind === 'demo' ? '시연 데이터' : '서버 연결됨'}</span>
+            {checks > 0 && <span className="source-checks">확인할 것 {checks}</span>}
           </a>
           <p>사람이 확인하기 전의 센서 결과는 사고로 확정하지 않아요.</p>
         </div>
@@ -193,7 +196,8 @@ export default function App() {
           </div>
         </header>
         <main className="content">
-          {source.kind === 'live' && s && s.missing.length > 0 && route.page !== 'connect' && (
+          {/* 서버 준비 상태는 데이터 연결 화면에 모은다. 다른 화면에서는 왼쪽 아래 연결 표시에 개수만 보인다. */}
+          {source.kind === 'live' && s && s.missing.length > 0 && route.page === 'connect' && (
             <details className="missing">
               <summary>서버에 아직 없는 것 {s.missing.length}가지 · 화면 숫자에 영향</summary>
               <ul>
@@ -203,7 +207,8 @@ export default function App() {
               </ul>
             </details>
           )}
-          {s?.incidents.some((i) => i.recipients.some((r) => r.delivery === 'unavailable')) && (
+          {/* 푸시를 못 보낸 것은 호출을 볼 때 알아야 한다. 호출 화면과 연결 화면에서 보인다. */}
+          {noPush && (route.page === 'calls' || route.page === 'call' || route.page === 'connect') && (
             <p className="note note-warn">서버에 푸시(FCM) 설정이 없어 호출 알림이 실제 폰으로 가지 않았어요. 기록만 남습니다.</p>
           )}
           {body}

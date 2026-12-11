@@ -28,13 +28,16 @@ object SafetyAlarm {
     private var vibrator: Vibrator? = null
     private val alarmSound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+    /** 지금 울리는 알람이 어느 호출 알림 것인지. 그 호출을 다른 사람이 맡았다는 소식이 오면 그 알람만 끈다. */
+    private var owner: String? = null
     /** 구조 신호가 울리는 중이면 true. 화면에서 끌 수 있어야 한다. */
     var beaconOn by mutableStateOf(false)
         private set
 
     /** 안내 음성을 먼저 읽고 알람을 울린다. 말소리를 들어야 할 때는 listening=true로 처음에 한 번만 진동한다. 진동음을 마이크가 말로 착각한다. */
-    @Synchronized fun start(context: Context, durationMs: Long = 15_000, voice: String? = null, listening: Boolean = false) {
+    @Synchronized fun start(context: Context, durationMs: Long = 15_000, voice: String? = null, listening: Boolean = false, owner: String? = null) {
         stop()
+        this.owner = owner
         val app = context.applicationContext
         if (listening) pulse(app, 700) else vibrate(app)
         if (listening) { if (voice != null) SafetySpeech.say(app, voice, .6f) }
@@ -78,7 +81,11 @@ object SafetyAlarm {
         device.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE), alarmSound)
     } }
 
+    /** owner가 켠 알람이 아직 울리면 끈다. 다른 알람(본인 충격 감지 등)은 그대로 둔다. */
+    @Synchronized fun stopFor(owner: String) { if (this.owner == owner) stop() }
+
     @Synchronized fun stop() {
+        owner = null
         handler.removeCallbacks(stopLater)
         ringLater?.let(handler::removeCallbacks)
         ringLater = null

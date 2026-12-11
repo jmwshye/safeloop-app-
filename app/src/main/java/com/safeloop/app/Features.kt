@@ -7,8 +7,10 @@ package com.safeloop.app
 object Features {
     /** 현장 3D·층 추정 탭. 층은 기압 상대 높이 범위로만 표시하기로 했다. */
     const val SITE_TAB = false
-    /** 말로 작업 남기기와 "고위험 작업 끝나셨나요?" 확인. */
+    /** 말로 작업 남기기. */
     const val TASK_VOICE = false
+    /** 고위험 작업 시작 60분 뒤 "끝나셨나요?" 확인. 12/9 묻지 않기로 정함: 기획서에 없고, 높은 곳에서 폰을 보게 만든다. 말로 작업 남기기를 다시 켜도 꺼 둔다. */
+    const val HIGH_RISK_END_CHECK = false
     /** 13:00·15:30 휴식 복귀 예약 체크인(체험 모드에서 기기가 만드는 것). 서버 쪽 예약은 서버 변경 메모에 적는다. */
     const val BREAK_CHECK_INS = false
     /** 나의 안전 온도·이력 카드. */
@@ -22,8 +24,9 @@ object Features {
      */
     const val BAROMETER_RECORD = true
     /**
-     * 기상청 기준 높이를 화면에 보이기. 시험으로 오차를 확인하고, 응답자 화면 문구("출근한 곳보다 약 …m 위")를 팀과 정하기 전까지 꺼 둔다.
-     * 켜기 전에는 높이를 화면에 보이지 않는다(docs/설계-층-추정.md 7장).
+     * 기상청 기준 높이를 찾아가는 동료 화면(3-4, 3-5)에 보이기. 12/10 켬: 사고 폰을 찾는 데 쓰는 정보라 시험 중이어도 범위와
+     * `시스템이 추정`으로 보인다. 숫자는 "출근한 곳보다 약 …m 위"이고 범위가 넓으면 말하지 않는다. 호출 여부·대상은 바꾸지 않는다.
+     * 실제 건물 시험 전이라 오차가 크면 끈다(docs/설계-층-추정.md 7장).
      */
-    const val KMA_HEIGHT = false
+    const val KMA_HEIGHT = true
 }

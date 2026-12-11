@@ -8,7 +8,9 @@ import type { Route } from '../App';
 
 export function Dashboard({ s, plan, now, go }: { s: SiteSnapshot; plan: SitePlan; now: number; go: (r: Route) => void }) {
   const active = s.incidents.filter((i) => i.status !== 'closed');
-  const today = s.incidents.filter((i) => i.source === 'abnormal_movement' && kstDate(i.detectedAt) === s.workDate);
+  // 충격 감지와 직접 도움 요청을 함께 센다. 호출 목록과 숫자가 같아야 한다.
+  const today = s.incidents.filter((i) => kstDate(i.detectedAt) === s.workDate);
+  const impacts = today.filter((i) => i.source === 'abnormal_movement').length;
   const working = s.workers.filter((w) => w.checkedInAt && !w.checkedOutAt).length;
   const rows = zoneBoard(plan, s.workers, s.incidents, s.risks, s.workDate);
   const openRisks = s.risks.filter((r) => r.status === 'open').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -50,10 +52,10 @@ export function Dashboard({ s, plan, now, go }: { s: SiteSnapshot; plan: SitePla
         />
         <Stat label="미조치 위험" value={c.openRisks} unit="건" foot={openRisks[0] ? `가장 오래된 것 ${elapsed(openRisks[0].createdAt, now)}` : '없음'} tone={c.openRisks ? 'warn' : 'neutral'} />
         <Stat
-          label="오늘 충격 감지"
+          label="오늘 안전 호출"
           value={today.length}
-          unit="건"
-          foot={active.length ? `${active.length}건 진행 중` : `호출까지 간 것 ${today.filter((i) => i.recipients.length).length}건`}
+          unit={`건 · 충격 감지 ${impacts} · 도움 요청 ${today.length - impacts}`}
+          foot={active.length ? `${active.length}건 진행 중` : `동료를 부른 것 ${today.filter((i) => i.recipients.length).length}건`}
           tone={active.length ? 'danger' : 'neutral'}
         />
       </div>

@@ -165,7 +165,7 @@ internal fun speechCandidates(results: Bundle?): List<String> {
             else -> permission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }, secondary = true, icon = "mic")
-    if (listening) NoteText(heard.ifBlank { "예: 2층 동측 개구부에 덮개가 없어요" })
+    if (listening) NoteText(heard.ifBlank { "예: 101동 1층 동측 개구부에 덮개가 없어요" })
 }
 
 /** 알림 설정의 음성 안내 켜기·끄기 */

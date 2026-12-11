@@ -30,7 +30,7 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     }
     val data = report
     if (data == null) {
-        if (failure == null) SmallNote("서버 원본을 불러오고 있어요.")
+        if (failure == null) SmallNote("원본 기록을 불러오고 있어요.")
         return
     }
     val incident = data["incident"] as? Map<*, *> ?: return
@@ -38,7 +38,7 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     DetailRow("현장", incident["siteName"]?.toString().orEmpty())
     DetailRow("발생 시각", incident["createdAt"]?.toString()?.let { java.time.Instant.parse(it).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) } ?: "미확인")
     val gaps = data["dataGaps"] as? List<*> ?: emptyList<Any>()
-    SmallNote("데이터 누락 · " + gaps.joinToString(" / ").ifEmpty { "없음" }, amber = gaps.isNotEmpty())
+    if (gaps.isNotEmpty()) SmallNote("빠진 기록 · " + gaps.joinToString(" / "), amber = true)
     (incident["peakG"] as? Number)?.let { DetailRow("최대 충격 · 시스템 추정", peakText(it.toDouble())) }
     val ppe = incident["ppeEvidence"] as? Map<*, *>
     for (check in (ppe?.get("checks") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()) {
@@ -58,7 +58,7 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     val events = (data["events"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
     for (event in events) {
         val time = parseTime(event["serverReceivedAt"]) ?: continue
-        EventRow(WorkerEvent(event["id"].toString(), reportEventTitle(event["type"].toString(), incident), "서버 수신 기록", time, event["source"] == "system"), false)
+        EventRow(WorkerEvent(event["id"].toString(), reportEventTitle(event["type"].toString(), incident), "", time, event["source"] == "system"), false)
     }
     photo?.let { Text("현장 사진", fontWeight = FontWeight.Bold); PhotoPreview(it) }
     for (record in (data["corrections"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()) {

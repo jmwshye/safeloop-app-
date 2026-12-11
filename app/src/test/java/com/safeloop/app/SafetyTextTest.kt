@@ -76,6 +76,9 @@ class SafetyTextTest {
         assertEquals("감전", parseRiskSpeech("지하 1층 전선 피복이 벗겨졌어요").category)
         assertEquals("지하 1층", parseRiskSpeech("지하 1층 전선 피복이 벗겨졌어요").zone)
         assertEquals("넘어짐", parseRiskSpeech("출입구 통로에 자재가 쌓였어요").category)
+        // 단층 현장은 건물로 구역을 나눈다. 건물 이름까지 구역으로 읽는다.
+        assertEquals("101동 1층 동측", parseRiskSpeech("101동 1층 동측 개구부에 덮개가 없어요").zone)
+        assertEquals("102동", parseRiskSpeech("102동 앞 통로에 자재가 쌓였어요").zone)
     }
     @Test fun unknownSpeechStaysOtherWithoutZone() {
         val other = parseRiskSpeech("이상한 냄새가 나요")

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { actionError, type Act } from '../data/actions';
 import { KIND_LABEL, OBS_LABEL } from '../data/demo';
 import { elapsed, gapSec, hhmm, hhmmss, RESOLUTION_LABEL, ROLE_LABEL, secText, STATUS_LABEL } from '../format';
+import { callSteps } from '../callSteps';
+import { heightContradictsFloor, kmaHeightText } from '../kmaHeight';
 import type { Incident } from '../types';
 import { Badge, Basis, Card, Empty, Note, PageHead } from '../components/ui';
 
@@ -12,23 +14,8 @@ export function statusTone(i: Incident) {
   return 'danger' as const;
 }
 
-/** 감지부터 종료까지 단계. 아직 오지 않은 단계는 비워 둔다. */
-function steps(i: Incident) {
-  const accepted = i.recipients.find((r) => r.acceptedAt)?.acceptedAt ?? null;
-  const called = i.recipients[0]?.requestedAt ?? null;
-  return [
-    { key: 'detect', label: i.source === 'manual_help' ? '도움 요청' : '충격 감지', at: i.detectedAt, basis: i.source === 'manual_help' ? 'person' : 'system' },
-    { key: 'self', label: '본인 확인 15초', at: i.workerRespondedAt ?? (called ? i.workerDueAt : null), note: i.workerResponse === 'okay' ? '“괜찮아요”' : i.workerResponse === 'help_needed' ? '“도와주세요”' : called ? '응답 없음' : '' },
-    { key: 'call', label: '동료·반장 호출', at: called },
-    { key: 'accept', label: '수락', at: accepted },
-    { key: 'arrive', label: '현장 도착', at: i.arrivedAt },
-    { key: 'observe', label: '상태 확인', at: i.observedAt, note: i.observation ? OBS_LABEL[i.observation] : '' },
-    { key: 'close', label: '종료', at: i.closedAt, note: i.resolution ? RESOLUTION_LABEL[i.resolution] : '' },
-  ] as { key: string; label: string; at: string | null; note?: string; basis?: string }[];
-}
-
 export function CallSteps({ i, now }: { i: Incident; now: number }) {
-  const list = steps(i);
+  const list = callSteps(i);
   const current = list.findIndex((s) => !s.at);
   // 본인 응답으로 끝난 호출은 호출 단계가 없다
   const skipped = i.status === 'closed' && i.resolution === 'false_alarm';
@@ -37,7 +24,7 @@ export function CallSteps({ i, now }: { i: Incident; now: number }) {
       {list.map((s, k) => {
         const done = !!s.at;
         const live = !done && k === current && i.status !== 'closed';
-        const skip = skipped && !done && k > 1;
+        const skip = skipped && !done && s.key !== 'detect' && s.key !== 'self';
         return (
           <li key={s.key} className={`step${done ? ' done' : ''}${live ? ' live' : ''}${skip ? ' skip' : ''}`}>
             <span className="dot" />
@@ -173,6 +160,8 @@ export function CallDetail({ i, now, onBack, act }: { i: Incident | undefined; n
         <Card title="센서 판정" sub="시스템 추정. 사람이 확인한 내용과 따로 둡니다.">
           <AssessmentBox i={i} />
           {i.peakG !== null && <p className="fine">최대 충격 {i.peakG.toFixed(1)}g</p>}
+          {kmaHeightText(i.height) && <p className="fine">사고 폰 높이: {kmaHeightText(i.height)} · 기상청 기압으로 본 범위</p>}
+          {heightContradictsFloor(i.height, i.zone) && <p className="fine warn-text">구역 층과 맞지 않아요. 날씨 변화나 기압계 오차일 수 있어 찾아가는 동료 앱에는 숫자 대신 '확인 필요'로 보여요.</p>}
         </Card>
         <Card title="사람 확인" sub="당사자와 도착한 동료가 남긴 기록">
           <dl className="facts">

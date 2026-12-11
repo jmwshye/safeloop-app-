@@ -18,16 +18,64 @@ class EmergencyLayoutTest {
         assertEquals(CallStage.CLOSED, observed.verify("me", null).stageFor("me"))
     }
 
+    @Test fun incomingCallDoesNotCallHelpRequestNoResponse() {
+        // 4편: 본인이 도움을 요청했는데 동료 화면·음성이 "응답하지 않아요"로 나왔다.
+        val base = WorkerCall("c", subject = "worker", subjectName = "시험 작업자A", stage = "peer")
+        val help = incomingWording(base.copy(workerResponse = "help_needed"))
+        assertEquals("시험 작업자A 님이\n도움을 요청했어요", help.head)
+        assertTrue(help.voice.startsWith("시험 작업자A 님이 도움을 요청했어요."))
+        assertEquals("본인이 도움 요청", help.record)
+        assertTrue(help.confirmed)
+        val okay = incomingWording(base.copy(workerResponse = "okay"))
+        assertEquals("시험 작업자A 님이\n괜찮다고 응답했어요", okay.head)
+        assertTrue(okay.confirmed)
+        listOf(help, okay).forEach { assertFalse(it.head.contains("응답하지 않아요")); assertFalse(it.voice.contains("응답하지 않아요")) }
+        // 답이 없을 때만 무응답 문구와 시스템 추정.
+        val silent = incomingWording(base)
+        assertEquals("시험 작업자A 님이\n응답하지 않아요", silent.head)
+        assertEquals("시스템이 추정", silent.record)
+        assertFalse(silent.confirmed)
+        // 어느 경우든 내 안전을 먼저 확보하라는 안내는 남는다.
+        listOf(help, okay, silent).forEach { assertTrue(it.voice.endsWith("내 안전을 먼저 확보하세요.")) }
+    }
+
+    @Test fun directHelpRequestIsNotShownAsImpact() {
+        // 직접 도움 요청으로 시작된 호출의 동료 화면에 "충격 감지 17:21"이 나왔다. 사람의 요청을 센서 감지처럼 보였다.
+        val impact = WorkerCall("c", subject = "worker", stage = "peer", workerResponse = "help_needed")
+        assertEquals("충격 감지", callStartLabel(impact))
+        assertEquals("도움 요청", callStartLabel(impact.copy(manual = true)))
+        // 충격으로 시작한 뒤 본인이 도움을 요청해도 시작은 충격 감지다.
+        assertEquals("충격 감지", callStartLabel(impact.copy(workerResponse = null)))
+        assertEquals("충격 감지", callStartLabel(null))
+    }
+
+    @Test fun newCallReplacesOnlyFinishedSheets() {
+        // 3편: 앞 사건의 "안전 확인 완료" 시트가 열려 있어 새 호출 화면이 저절로 열리지 않았다.
+        val me = "buddy"
+        val invite = CallRecipient(me, "시험 동료B", "buddy", "sent")
+        val call = WorkerCall("old", subject = "worker", subjectName = "시험 작업자A", stage = "peer", recipients = listOf(invite))
+        // 열린 호출 시트가 없거나, 끝났거나, 다른 동료가 맡았거나, 내가 거절했으면 새 호출이 앞에 온다.
+        assertTrue(newCallMayReplace(null, me))
+        assertTrue(newCallMayReplace(call.copy(status = "closed"), me))
+        assertTrue(newCallMayReplace(call.copy(status = "accepted", acceptedBy = "crew"), me))
+        assertTrue(newCallMayReplace(call.copy(recipients = listOf(invite.copy(declinedAt = 1L))), me))
+        // 아직 답하지 않은 호출, 내가 대응 중인 사건, 내 사건은 밀어내지 않는다.
+        assertFalse(newCallMayReplace(call, me))
+        assertFalse(newCallMayReplace(call.copy(status = "accepted", acceptedBy = me), me))
+        assertFalse(newCallMayReplace(call.copy(status = "accepted", acceptedBy = me, arrivedAt = 1L), me))
+        assertFalse(newCallMayReplace(call.copy(subject = me), me))
+    }
+
     @Test fun emergencyStripNeverLeaves119Hidden() {
         // 3-4는 아래 고정 버튼에 119가 있어 띠가 없어도 된다.
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, scrolled = false))
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, scrolled = true))
-        // 3-6은 맨 위 119가 보일 때만 띠를 숨기고, 스크롤해 가려지면 띠를 다시 보인다.
-        assertFalse(emergencyStripVisible(CallStage.ARRIVED, scrolled = false))
-        assertTrue(emergencyStripVisible(CallStage.ARRIVED, scrolled = true))
-        CallStage.entries.filter { it != CallStage.INCOMING && it != CallStage.ARRIVED }
-            .forEach { assertTrue(it.name, emergencyStripVisible(it, scrolled = false)) }
-        assertTrue(emergencyStripVisible(null, scrolled = false))
+        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = false))
+        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = true))
+        // 다른 긴급 화면은 화면 안 큰 119가 보이는 동안만 띠를 숨기고, 가려지거나 없으면 띠를 보인다(12/10).
+        CallStage.entries.filter { it != CallStage.INCOMING }.forEach {
+            assertFalse(it.name, emergencyStripVisible(it, dialShown = true))
+            assertTrue(it.name, emergencyStripVisible(it, dialShown = false))
+        }
+        assertTrue(emergencyStripVisible(null, dialShown = false))
     }
 
     @Test fun nextStepOrScreenStartsFromTop() {

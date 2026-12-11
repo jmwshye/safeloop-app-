@@ -60,6 +60,10 @@ import androidx.compose.ui.window.DialogProperties
   "simulate-self"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_SELF)}
   "simulate-peer"->{navigate(WorkerPage.TODAY);actions.notifications(NotificationAction.DEMO_PEER)}
   "simulate-checkin"->{navigate(WorkerPage.TODAY);controller.simulatePrompt()}
+  // 안전 동료가 바뀌었다는 알림은 오늘 탭을 연다. 정정 결과 알림은 기록 탭의 정정 요청 목록을 바로 연다.
+  // 기록 탭만 열면 근로 기록 달력이 떠서, 결과를 찾으려면 안전 타임라인 맨 아래까지 내려가야 했다.
+  "page:today"->{sheet=null;navigate(WorkerPage.TODAY)}
+  "page:corrections"->{navigate(WorkerPage.RECORDS);sheet="corrections"}
   else->{if(route.startsWith("call:"))controller.openCall(route.removePrefix("call:"));if(route=="peer")controller.loadPeerPhotos();sheet=route}
  }}
  LaunchedEffect(controller.requestedRoute){controller.requestedRoute?.let{open(it);controller.requestedRoute=null}}
@@ -86,7 +90,7 @@ import androidx.compose.ui.window.DialogProperties
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
    }
   },bottomBar={Column {
-   if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now)
+   if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now,controller.savingCheckIn(controller.now),actions.monitor)
    Column(Modifier.onSizeChanged{dockHeight=it.height}){
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)
@@ -97,8 +101,8 @@ import androidx.compose.ui.window.DialogProperties
    }}}
    }
   }}){padding->Column(Modifier.padding(padding)){
-   if(state.connectionProblem!=null){SmallNote("서버 연결 미확인 · ${state.connectionProblem}",amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
-   if(!state.preview&&controller.pendingWrites>0)SmallNote("서버 저장 대기 · ${controller.pendingWrites}건",amber=true)
+   if(state.connectionProblem!=null){SmallNote(state.connectionProblem,amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
+   if(!state.preview&&controller.pendingWrites>0)SmallNote("아직 못 보낸 기록 ${controller.pendingWrites}건 · 연결되면 보내요",amber=true)
    if(controller.busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Brand,trackColor=BrandSoft)
    key(page){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     when(page){
@@ -111,10 +115,13 @@ import androidx.compose.ui.window.DialogProperties
    }}
   }}
  val activeSheet=sheet
- LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")}?.removePrefix("call:"))}
+ // 3-6 응답 확인(ack:)도 세부를 불러와야 "내 응답" 시각이 보인다.
+ LaunchedEffect(activeSheet){controller.trackCall(activeSheet?.takeIf{it.startsWith("call:")||it.startsWith("ack:")}?.substringAfter(":"),activeSheet?.startsWith("call:")==true)}
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
  // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
  val wrap=rememberWrapUp(sheetCall?.id.orEmpty())
+ // 1-3에서 고른 값. 본문과 아래 고정 저장 버튼이 같이 본다. 창을 다시 열면 저장된 값부터 시작한다.
+ val checklist=key(activeSheet=="checklist"){rememberChecklist(state.checks)}
  val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.let{call->when(sheetStage){
   CallStage.INCOMING->{{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
   // 3-5 걷는 중에는 방향 화면을 보다가 바로 누를 수 있게 `도착했어요`를 아래에 고정한다.
@@ -122,17 +129,17 @@ import androidx.compose.ui.window.DialogProperties
   // 3-7 마무리도 아래에 고정한다. 고른 사유와 사진은 본문과 같은 wrap을 본다.
   CallStage.WRAP_UP->{{WrapUpCallActions(wrap,controller.incidentBusy(call.id)){response,photo->controller.respond(call.id,response,photo)}}}
   else->null
- }}
- if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={scrolled->emergencyStripVisible(sheetStage,scrolled)},footer=sheetFooter){
+ }}?:if(activeSheet=="checklist"){{ChecklistActions(checklist,controller.busy){values->controller.saveChecks(values);sheet=null}}} else null
+ if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={dialShown->emergencyStripVisible(sheetStage,dialShown)},footer=sheetFooter){
   when {
    activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장됩니다." else "위치를 허용하지 않아도 출근은 저장됩니다. 위치 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
    activeSheet=="checkout"->CheckoutSheet(state,controller.now,controller.busy){controller.checkOut{sheet=null;navigate(WorkerPage.RECORDS);recordTimeline=true}}
-   activeSheet=="checklist"->ChecklistSheet(state,controller.busy){values->controller.saveChecks(values);sheet=null}
+   activeSheet=="checklist"->ChecklistSheet(checklist)
    activeSheet=="peer"->key(state.siteId,state.buddyAttendanceId){val target=state.buddyAttendanceId;PeerSheet(state,controller.busy,actions,controller::discardCapture,{sheet=null}){observed,photo,saved->controller.checkPeer(target,observed,photo,saved)}}
    activeSheet=="profile"->EditProfileSheet(state){name,job,zone,wage->controller.saveWorkInfo(name,job,zone,wage);sheet=null}
    activeSheet=="connect"->LaunchedEffect(Unit){open("connect")}
    activeSheet=="site"->{SLPill(if(state.preview)"체험 현장" else "연결된 현장",amber=state.preview);Text(state.site,fontSize=23.sp,fontWeight=FontWeight.Bold,color=Ink);DetailRow("참여 코드",state.code);DetailRow("작업 구역",state.zone);DetailRow("안전 동료",state.buddyName);SmallNote(if(state.preview)"현재는 기능을 살펴보는 체험 모드예요. 실제 현장에 참여하려면 계정과 관리자 참여 코드를 연결해 주세요." else "이 현장의 근로·안전 기록을 앱과 관리자 대시보드에서 함께 확인합니다.");SLButton(if(state.preview)"실제 현장 연결하기" else "다른 현장 연결",{sheet="connect"},icon="link")}
-   activeSheet=="requests"->{state.prompts.filter{it.state=="pending"||it.state=="unverified"}.forEach{prompt->MenuRow("shield",if(prompt.state=="pending")"안전 상태 확인 요청" else "응답 없이 만료된 요청",clockText(prompt.dueAt)){sheet="prompt:${prompt.id}"}};if(state.calls.isEmpty())EmptyState("bell","새로운 안전 확인 요청이 없어요","요청이 오면 휴대폰 알림과 이 화면에 표시돼요.");state.calls.forEach{call->CallSummary(call,state.uid){controller.openCall(call.id);sheet="call:${call.id}"}}}
+   activeSheet=="requests"->RequestsList(state,{id->sheet="prompt:$id"}){call->controller.openCall(call.id);sheet="call:${call.id}"}
    activeSheet=="call-failed"->CallFailedSheet(state.foremanPhone,controller.busy,actions.dial,actions.phone){controller.retrySignal();sheet=null}
    activeSheet=="signal-response"&&sensor!=null->{
     Text(if(sensor.reply=="help_needed")"도움 요청" else "괜찮다는 응답",fontSize=24.sp,fontWeight=FontWeight.Bold,color=Ink)
@@ -162,14 +169,14 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet.startsWith("prompt:")->PromptSheet(state.prompts.firstOrNull{it.id==activeSheet.removePrefix("prompt:")},controller.busy){answer->controller.answerPrompt(activeSheet.removePrefix("prompt:"),answer);sheet=null}
    activeSheet=="notifications"->{NotificationSwitches(state.emergencyPush,state.sitePush,controller.busy,controller::notificationPreferences);VoiceSetting();SituationSetting();SLButton("휴대폰 알림 권한 설정",actions.notificationSettings,secondary=true)}
    activeSheet=="export"->ExportSheet(state,actions.export,actions.shareReport,controller::loadMoreIncidents){sheet="report:$it"}
-   activeSheet.startsWith("event:")->{val entry=state.events.firstOrNull{it.id==activeSheet.removePrefix("event:")};if(entry!=null){EventRow(entry,state.preview);DetailRow("원본 기록 ID",entry.id);if(entry.hash.isNotBlank())DetailRow("기록 연결값",entry.hash.take(12));DetailRow("서버 저장 시각",java.time.Instant.ofEpochMilli(entry.time).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));val requested=state.correctionsByEvent[entry.id].orEmpty();if(requested.isNotEmpty()){Text("보낸 정정 요청",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);requested.forEach{SmallNote(it)}};if(state.preview||entry.canCorrect){var note by remember(entry.id){mutableStateOf("")};SLField(if(requested.isEmpty())"정정할 내용" else "더 정정할 내용",note,{note=it},singleLine=false);SLButton("원본을 보존하고 정정 요청",{controller.correctEvent(entry.id,note);sheet=null},enabled=!controller.busy&&note.isNotBlank())}}}
+   activeSheet.startsWith("event:")->{val entry=state.events.firstOrNull{it.id==activeSheet.removePrefix("event:")};if(entry!=null){EventRow(entry,state.preview);DetailRow("원본 기록 ID",entry.id);DetailRow("기록된 시각",java.time.Instant.ofEpochMilli(entry.time).atZone(koreaZone).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));val requested=state.correctionsByEvent[entry.id].orEmpty();if(requested.isNotEmpty()){Text("보낸 정정 요청",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);requested.forEach{SmallNote(it)}};if(state.preview||entry.canCorrect){var note by remember(entry.id){mutableStateOf("")};SLField(if(requested.isEmpty())"정정할 내용" else "더 정정할 내용",note,{note=it},singleLine=false);SLButton("원본을 보존하고 정정 요청",{controller.correctEvent(entry.id,note);sheet=null},enabled=!controller.busy&&note.isNotBlank())}}}
    activeSheet=="corrections"->{if(state.corrections.isEmpty())SmallNote("정정 요청이 없어요.");state.corrections.forEach{Text(it,color=Ink)}}
    activeSheet=="privacy"->PrivacySheet(state.preview)
    activeSheet=="temperature"->TemperatureSheet(safetyTemperature(state.work,state.events),state.preview)
    activeSheet=="guide"->GuideSheet()
    activeSheet=="traces"->TraceSheet{controller.feedback=it}
-   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워집니다. 실제 서버 기록에는 영향을 주지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
-   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 서버의 기존 근로·안전 기록은 보존돼요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
+   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워집니다. 실제 근무 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
+   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 지금까지의 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
     // 이 폰에만 남은 사진·상황 영상을 지울지 본인이 정한다(U22). 현장 사진은 따로 보관 기간이 있어 세지 않는다.
     val media=remember{controller.connectedMedia(actions.siteScan?.shots?.map{it.path}.orEmpty())}
     DisconnectChoice(media,controller.busy,{controller.usePreviewDeleting(media);sheet=null}){controller.usePreview();sheet=null}}
@@ -205,7 +212,7 @@ private fun sheetTitle(route:String)=when{
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,dock:Int?=null,scrollKey:Any?=null,note:String?=null,guardShifts:Boolean=tape,strip:(scrolled:Boolean)->Boolean={true},footer:(@Composable ColumnScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
+@Composable private fun AppSheet(title:String,onDismiss:()->Unit,onDial:()->Unit,tape:Boolean=false,dock:Int?=null,scrollKey:Any?=null,note:String?=null,guardShifts:Boolean=tape,strip:(dialShown:Boolean)->Boolean={true},footer:(@Composable ColumnScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
  val sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)
  // 긴급 시트는 버튼이 밀린 직후의 누름을 버린다(U2). 내용은 스크롤된 내용을, 아래 고정 버튼은 시트를 기준으로 잰다.
  val guard=remember(guardShifts){if(guardShifts)ShiftGuard() else null}
@@ -213,18 +220,19 @@ private fun sheetTitle(route:String)=when{
  val footerRegion=remember(guard){guard?.let(::ShiftRegion)}
  // 화면이나 긴급 단계가 바뀌면 맨 위부터 보여 준다(앞 화면 스크롤을 이어받으면 3-6의 119가 가려진다).
  val scroll=rememberSheetScroll(scrollKey)
- val scrolled by remember(scroll){derivedStateOf{scroll.value>0}}
+ // 시트 안 큰 119 버튼(Modifier.dialButton)이 보이는지. 보이는 동안은 아래 띠를 숨긴다(12/10).
+ val dialShown=remember(scrollKey){mutableStateOf(false)}
  val body:@Composable (Modifier)->Unit={size->
   Column(size.shiftFrame(guard).shiftRegion(footerRegion)){
    if(tape)TapeStrip()
    Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=6.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){Text(title,Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);IconButton(onDismiss){SLIcon("close",tint=Muted,description="닫기")}}
-   ProvideShiftRegion(contentRegion){Column(Modifier.weight(1f).verticalScroll(scroll).shiftRegion(contentRegion).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+   CompositionLocalProvider(LocalDialShown provides dialShown){ProvideShiftRegion(contentRegion){Column(Modifier.weight(1f).verticalScroll(scroll).shiftRegion(contentRegion).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     note?.let{SmallNote(it,amber=true)}
     content()
    }}
-   if(footer!=null)ProvideShiftRegion(footerRegion){HorizontalDivider(color=Line);Column(Modifier.fillMaxWidth().padding(start=20.dp,end=20.dp,top=10.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=footer)}
-   // 일반 시트는 화면의 119 띠가 그대로 보이므로 시트 안에 다시 그리지 않는다(U15).
-   if(dock==null&&strip(scrolled))EmergencyStrip(onDial)
+   if(footer!=null)ProvideShiftRegion(footerRegion){HorizontalDivider(color=Line);Column(Modifier.fillMaxWidth().padding(start=20.dp,end=20.dp,top=10.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=footer)}}
+   // 일반 시트는 화면의 119 띠가 그대로 보이므로 시트 안에 다시 그리지 않는다(U15). 긴급 시트는 큰 119가 보이는 동안 띠를 숨긴다.
+   if(dock==null&&strip(dialShown.value))EmergencyStrip(onDial)
   }
  }
  // 긴급 시트(3-3~3-8)는 탭을 가리고 화면 전체를 쓴다. 일반 시트는 119 띠와 탭 위까지만 덮는다(U15).
@@ -279,7 +287,7 @@ internal fun selfCheckNote(remaining:Long,preview:Boolean,connected:Boolean)=whe
  remaining>0->"응답이 없으면 안전 동료와 반장님께 알림이 가요."
  preview->"응답 시간이 지났어요. 체험이라 실제로 알리지 않아요."
  connected->"동료와 반장님께 알리고 있어요."
- else->"응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요."
+ else->"응답 시간이 지났어요. 동료에게 알림이 갔는지 알 수 없어요."
 }
 
 @Composable fun SelfCheckContent(remaining:Long,busy:Boolean,canListen:Boolean,preview:Boolean,onSafe:()->Unit,onHelp:()->Unit,onDial:()->Unit,modifier:Modifier=Modifier,connected:Boolean=true){

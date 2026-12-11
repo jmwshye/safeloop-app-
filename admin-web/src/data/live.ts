@@ -1,5 +1,6 @@
 // NestJS 서버(backend/API.md)에서 읽는다. 서버에 아직 없는 칸은 snapshot.missing에 적어 화면이 알린다.
 import type { Incident, Risk, Site, SiteSnapshot, TimelineEvent, Worker } from '../types';
+import { zoneRequestTitle } from '../callSteps';
 
 export type LiveConfig = { baseUrl: string; token: string; siteId: string };
 
@@ -60,8 +61,9 @@ const TIMELINE_TITLES: Record<string, string> = {
   'incident.help_requested': '도움 요청',
   'incident.worker_safe': '본인 응답 “괜찮아요”',
   'incident.worker_unanswered': '본인 응답 없음(15초)',
-  'incident.contacts_requested': '동료·반장 호출',
-  'incident.zone_requested': '같은 구역 동료로 확대 호출',
+  'incident.contacts_requested': '반장·지정 동료 호출',
+  // 실제 문구는 details로 정한다(zoneRequestTitle).
+  'incident.zone_requested': '주변 동료 호출',
   'incident.received': '호출 수신',
   'incident.opened': '호출 열람',
   'incident.accepted': '동료 수락',
@@ -221,6 +223,10 @@ export async function liveSnapshot(cfg: LiveConfig): Promise<SiteSnapshot> {
       const hit = closedCache.get(id);
       if (hit) return hit;
       const i = mapIncident((await call<Any>(cfg.baseUrl, `/incidents/${id}`, o)).incident);
+      // 기상청 기압 높이(시스템 추정). 없거나 실패해도 사건 화면은 그대로다.
+      i.height = await call<Any>(cfg.baseUrl, `/incidents/${id}/height`, o)
+        .then((r) => (r.height ? { status: String(r.height.status), centerM: r.height.centerM ?? null, errorM: r.height.errorM ?? null } : null))
+        .catch(() => null);
       if (i.status === 'closed') closedCache.set(id, i);
       return i;
     }),
@@ -249,7 +255,7 @@ export async function liveSnapshot(cfg: LiveConfig): Promise<SiteSnapshot> {
       detail = `${risk.zone}${risk.anonymous ? ' · 익명' : ''}`;
     } else if (type.startsWith('incident.')) {
       // subject는 당사자, actor는 실제로 한 사람(수락·도착한 동료 등)
-      title = base;
+      title = type === 'incident.zone_requested' ? zoneRequestTitle(e.details) : base;
       detail = [who && `당사자 ${who}`, actor && actor !== who && `${actor}`, inc?.zone].filter(Boolean).join(' · ');
     } else {
       title = who ? `${who} · ${base}` : base;

@@ -167,6 +167,19 @@ export class NoticesWorker
           ),
         );
       if (!shift) return 'cancelled';
+    } else if (item.kind === 'buddy_changed') {
+      // 이미 퇴근한 근무면 바뀐 짝을 알릴 필요가 없다.
+      const [shift] = await db
+        .select({ id: attendances.id })
+        .from(attendances)
+        .where(
+          and(
+            eq(attendances.id, item.entityId),
+            eq(attendances.userId, item.recipientId),
+            isNull(attendances.checkedOutAt),
+          ),
+        );
+      if (!shift) return 'cancelled';
     } else if (item.kind === 'risk_action') {
       const [risk] = await db
         .select({ id: riskReports.id })

@@ -30,7 +30,7 @@ class ServerClockTest {
     @Test fun expiredSelfCheckSaysCallsAreGoingOutUnlessOffline() {
         assertEquals("응답이 없으면 안전 동료와 반장님께 알림이 가요.", selfCheckNote(3, preview = false, connected = true))
         assertEquals("동료와 반장님께 알리고 있어요.", selfCheckNote(0, preview = false, connected = true))
-        assertEquals("응답 시간이 지났어요. 서버 연결 상태를 확인해 주세요.", selfCheckNote(0, preview = false, connected = false))
+        assertEquals("응답 시간이 지났어요. 동료에게 알림이 갔는지 알 수 없어요.", selfCheckNote(0, preview = false, connected = false))
         assertEquals("응답 시간이 지났어요. 체험이라 실제로 알리지 않아요.", selfCheckNote(0, preview = true, connected = true))
     }
 

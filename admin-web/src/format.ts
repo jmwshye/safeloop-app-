@@ -70,4 +70,4 @@ export const TASK_LABEL: Record<HighRiskTask, string> = {
   aerial_lift: '고소작업대',
 };
 
-export const ROLE_LABEL = { buddy: '지정 동료', foreman: '반장', zone_peer: '같은 구역 동료' } as const;
+export const ROLE_LABEL = { buddy: '지정 동료', foreman: '반장', zone_peer: '주변 동료' } as const;
