@@ -11,7 +11,8 @@
 
 1. `docs/STATUS.md`: 현황과 미결정 사항
 2. `docs/기획서.md`: 제품 기준
-3. `docs/wireframe.md`: 화면 기준. 작성된 뒤부터 적용
+3. `docs/wireframe.md`: 화면 흐름과 문구 기준. 작성된 뒤부터 적용
+4. `docs/DESIGN.md`: 색·글자·간격·부품·움직임 기준. 앱 화면을 고치기 전에 읽는다
 
 문서와 코드가 다르면 임의로 맞추지 말고 사용자에게 알린다. 제품의 최종 기준은 [프로젝트 헌장](https://claude.ai/artifact/QadKtQskLYTUSGinpBuT5c)이다.
 
@@ -24,7 +25,7 @@
 | 최신 앱·서버·문서 | `origin/feat/app-demo-integration` (PR #19, 기존 PR 전체 통합) |
 | 관리자 웹 | `admin-web/` (PR #26, NestJS 연결). 기존 Firebase 웹은 별도 저장소 `jmwshye/safeloop` |
 
-앱 화면 기준은 `docs/wireframe.md`와 캔버스다. 서버는 NestJS(`backend/`)로 통일하고 Firebase는 푸시(FCM)에만 쓴다(2026-11-02 확정).
+앱 화면 기준은 `docs/wireframe.md`(흐름·문구), `docs/DESIGN.md`(디자인)와 캔버스다. 서버는 NestJS(`backend/`)로 통일하고 Firebase는 푸시(FCM)에만 쓴다(2026-11-02 확정).
 
 ## 제품 규칙
 
@@ -45,7 +46,7 @@
 
 - `main`에 직접 커밋하지 않는다. `CONTRIBUTING.md`의 브랜치·커밋·PR 형식을 따른다.
 - 커밋과 push는 사용자가 요청했을 때만 한다.
-- 앱 화면은 와이어프레임이 생긴 뒤 그 문서를 따른다. 없으면 화면 디자인을 임의로 정하지 않는다.
+- 앱 화면은 와이어프레임(흐름·문구)과 `docs/DESIGN.md`(디자인)를 따른다. 두 문서에 없는 화면 디자인은 임의로 정하지 않는다.
 - 앱과 서버가 함께 바뀌면 요청·응답 형식을 먼저 합의한다.
 - 실제 이름, 연락처, 키는 코드와 예시에 넣지 않는다. 가짜 값을 쓴다.
 - 서비스 계정 키, 서명 키, `.env`를 커밋하지 않는다.
