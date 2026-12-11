@@ -1,6 +1,7 @@
 package com.safeloop.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +34,7 @@ private val WarnInk=Color(0xFF5E3A00)
   Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
   // 장갑 낀 손으로 누르므로 터치 기준(48)보다 크게 52로 둔다(12/10).
   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("확인","개선 필요","모름").forEach{v->val on=values[i]==v
-   Box(Modifier.weight(1f).height(52.dp).background(if(!on)NeutralFill else if(v=="확인")Ok else WarningYellow,RoundedCornerShape(12.dp)).selectable(on,role=Role.RadioButton){values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=if(!on)Muted else if(v=="확인")Color.White else Ink,maxLines=1,softWrap=false)}
+   Box(Modifier.weight(1f).height(52.dp).background(tone(if(!on)Color.White else if(v=="확인")Ok else WarningYellow),SignShape).border(if(on)0.dp else 1.5.dp,OptionLine,SignShape).selectable(on,role=Role.RadioButton){values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=tone(if(on&&v=="확인")Color.White else Ink),maxLines=1,softWrap=false)}
   }}
  }}
 }
@@ -117,7 +118,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
   ScreenHead("고위험 작업을\n시작해요")
   Text("어떤 작업이에요?",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   listOf("scaffold","ladder","opening","aerial_lift").forEach{value->RadioRow(highRiskLabel(value),task==value){task=value}}
-  SLCard(color=BrandSoft){Text("고위험 작업 기록",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("작업 종류와 시작 시각을 기록하고, 현장에 연결돼 있으면 안전 동료에게 시작과 종료를 알려요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+  SLCard{Text("고위험 작업 기록",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("작업 종류와 시작 시각을 기록하고, 현장에 연결돼 있으면 안전 동료에게 시작과 종료를 알려요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
   // 시작·끝 때 "안전하신가요?"를 묻지 않으므로(12월 9일) "확인 요청은 작업 전후에만 와요"는 지웠다.
   NoteText("작업 중에는 폰을 보지 않아도 돼요.")
   SLButton("고위험 작업 시작",{onSave(task)},enabled=!busy&&task.isNotEmpty())
@@ -133,7 +134,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
  if(prompt==null){SmallNote("현재 출근의 확인 요청을 찾을 수 없어요. 이미 종료되었거나 연결 중일 수 있어요.");return}
  val reason=when(prompt.kind){"high_risk_start"->"고위험 작업 시작";"high_risk_end"->"고위험 작업 종료";"break_return"->"휴식 복귀";"shift_change"->"교대";else->"작업 중 확인"}
  SLPill("${clockText(prompt.dueAt)} $reason",brand=true)
- SLCard(color=BrandSoft){Text("안전하신가요?",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink);Text("$reason 때라 한 번만 물어요.",fontSize=16.sp,lineHeight=25.sp,color=Ink)}
+ SLCard{Text("안전하신가요?",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink);Text("$reason 때라 한 번만 물어요.",fontSize=16.sp,lineHeight=25.sp,color=Ink)}
  if(prompt.state=="pending"){SLButton("괜찮아요",{onAnswer("okay")},enabled=!busy,color=Ok,large=true);SLButton("도움이 필요해요",{onAnswer("help_needed")},enabled=!busy,color=Danger)}
  else SmallNote("응답이 없어서 안전 미확인으로 남았어요.",amber=true)
  NoteText("답하지 않으면 사고가 아니라 '안전 미확인'으로 기록돼요.",center=true)
@@ -323,7 +324,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  // 반장이 나에게 맡긴 위험이면 맨 위에 표시한다(8편).
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill(when(risk.status){"verified"->"재확인 완료";"resolved"->"재확인 대기";else->"미조치"},amber=risk.status=="open",brand=risk.status=="resolved");if(risk.askedToFix(c.state.uid))SLPill("나에게 조치 요청",brand=true)}
  ScreenHead(risk.title)
- NoteText(listOfNotNull(risk.category,risk.zone,risk.fixedAt?.let{"조치까지 ${((it-risk.time)/60000).coerceAtLeast(0)}분 걸렸어요"}).joinToString(" · "))
+ listOfNotNull(risk.category.takeIf{!risk.title.contains(it)},risk.zone.takeIf{!risk.title.contains(it)},risk.fixedAt?.let{"조치까지 ${((it-risk.time)/60000).coerceAtLeast(0)}분 걸렸어요"}).joinToString(" · ").takeIf{it.isNotBlank()}?.let{NoteText(it)}
  if(risk.note.isNotBlank())Text(risk.note,fontSize=15.sp,lineHeight=23.sp,color=Ink)
  FlatBox{
   TimelineRow(clockText(risk.time),"신고"){risk.photo?.let{PhotoPreview(it)}?:NoteText("등록된 사진 없음")}
@@ -345,7 +346,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  ScreenHead(if(multiDay)"퇴근을\n기록해요" else "오늘도\n수고했어요")
  // 맡은 대응이 남아 있으면 퇴근 전에 알린다. 퇴근하면 서버가 대응자에서 빼고 다른 동료를 다시 부른다.
  s.calls.firstOrNull{it.acceptedBy==s.uid&&it.status!="closed"&&!it.isSubject(s.uid)}?.let{c->SmallNote("${c.subjectName} 님 대응을 맡고 있어요. 퇴근하면 대응에서 빠지고 다른 동료를 다시 불러요.",amber=true)}
- if(shift!=null)SLCard(color=BrandSoft){
+ if(shift!=null)SLCard{
   Text(shiftSpanText(shift.start,now),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(wageLabel(multiDay),fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
@@ -371,7 +372,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  Text("형식",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
  RadioRow("엑셀용 파일 (CSV)",format=="csv"){format="csv"}
  RadioRow("PDF",format=="pdf"){format="pdf"}
- SLCard(color=BrandSoft){Text("이렇게 쓸 수 있어요",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고용보험 근로내역과 비교해서 빠진 날을 찾고, 사업주에게 정정을 요청할 때 근거로 쓸 수 있어요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard{Text("이렇게 쓸 수 있어요",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고용보험 근로내역과 비교해서 빠진 날을 찾고, 사업주에게 정정을 요청할 때 근거로 쓸 수 있어요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  val valid=runCatching{val start=java.time.LocalDate.parse(from);val end=java.time.LocalDate.parse(to);!end.isBefore(start)&&java.time.temporal.ChronoUnit.DAYS.between(start,end)<=365}.getOrDefault(false)
  SLButton("내보내기",{if(s.preview)previewExport(from,to,format,null)else share("/reports/work?from=$from&to=$to&format=$format",format)},enabled=valid,icon="download")
  if(s.preview){
@@ -408,13 +409,13 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  NoteText("원본 사건 ID ${c.id.take(8)} · 정정 이력 없음")
  SLButton("PDF 만들기",onPdf,icon="download")
 }
-@Composable private fun Surface13(text:String){Box(Modifier.fillMaxWidth().background(NeutralFill,RoundedCornerShape(18.dp)).padding(horizontal=14.dp,vertical=12.dp)){Text(text,fontSize=13.sp,lineHeight=20.sp,color=Muted)}}
+@Composable private fun Surface13(text:String){Box(Modifier.fillMaxWidth().background(NeutralFill,SignShape).padding(horizontal=14.dp,vertical=12.dp)){Text(text,fontSize=13.sp,lineHeight=20.sp,color=Muted)}}
 
 // 6-2 기록과 개인정보
 @Composable fun PrivacySheet(preview:Boolean){
  ScreenHead("기록은\n내 것이에요")
  FlatBox{listOf("근로 기록" to "출퇴근, 근무 시간, 예상 일당","확인 기록과 사진" to "동료와 서로 찍은 사진, 위험 신고","위치" to "근무 중 최근 위치 한 건만 서버에 두고 가장 가까운 동료를 부를 때 써요. 퇴근하면 지워요. 출근 확인과 호출 기록에도 남아요","움직임 센서" to "이상 신호 전후의 짧은 구간만 저장해요","마이크" to "말로 답하고 신고할 때만 듣고, 녹음은 저장하지 않아요","상황 영상" to "도움을 요청하면 소리 없이 30초 찍어 이 폰에만 저장해요","사진 속 얼굴" to "폰 안에서 자동으로 가리고 밖으로 보내지 않아요").forEachIndexed{i,(title,detail)->if(i>0)HorizontalDivider(color=Line);Column(Modifier.padding(vertical=12.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=22.sp,color=Muted)}}}
- SLCard(color=OkSoft){Text("내가 할 수 있는 일",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 언제든 내 기록을 보고 내보낼 수 있어요\n· 사업주는 내 기록을 지울 수 없어요\n· 위험 신고는 이름을 숨길 수 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard{Text("내가 할 수 있는 일",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 언제든 내 기록을 보고 내보낼 수 있어요\n· 사업주는 내 기록을 지울 수 없어요\n· 위험 신고는 이름을 숨길 수 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  if(preview)SmallNote("체험 모드의 기록과 사진은 이 기기에만 저장돼요.")
  NoteText("119 버튼은 전화 화면을 열어요. 실제 통화 연결이나 신고 접수를 증명하지 않아요.")
 }

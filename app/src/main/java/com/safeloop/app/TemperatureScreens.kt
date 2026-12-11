@@ -23,8 +23,8 @@ private fun degreesText(value: Double) = "%.1f°C".format(Locale.ROOT, value)
 
 /** 온도 막대. 빨강은 긴급에만 쓰므로 파랑에서 초록으로만 바뀐다. */
 @Composable private fun TemperatureBar(degrees: Double) {
-    Box(Modifier.fillMaxWidth().height(12.dp).background(NeutralFill, RoundedCornerShape(999.dp))) {
-        Box(Modifier.fillMaxWidth(temperatureFill(degrees)).fillMaxHeight().background(if (degrees >= TemperatureLevel.STEADY.from) Ok else Brand, RoundedCornerShape(999.dp)))
+    Box(Modifier.fillMaxWidth().height(12.dp).background(NeutralFill, TagShape)) {
+        Box(Modifier.fillMaxWidth(temperatureFill(degrees)).fillMaxHeight().background(if (degrees >= TemperatureLevel.STEADY.from) Ok else Brand, TagShape))
     }
 }
 

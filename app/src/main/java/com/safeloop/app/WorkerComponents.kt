@@ -1,5 +1,9 @@
 package com.safeloop.app
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.selection.selectable
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,22 +43,33 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// 색 기준 (docs/wireframe.md 2장). 채도를 낮춘 파랑과 따뜻한 회색 바탕. 빨강은 긴급에만 쓴다.
-val Brand=Color(0xFF2E5AA8)
-val BrandDark=Color(0xFF234684)
-val BrandSoft=Color(0xFFE9EEF7)
-val Ink=Color(0xFF1E252D)
-val Muted=Color(0xFF5B6673)
-val CanvasColor=Color(0xFFF5F5F2)
-val Line=Color(0xFFE2E3DF)
-val NeutralFill=Color(0xFFECEDE9)
-val WarningYellow=Color(0xFFF2B61C)
-val Ok=Color(0xFF237A4F)
-val OkSoft=Color(0xFFE6F1E9)
-val Amber=Color(0xFF835410)
-val PaleAmber=Color(0xFFFAF0DB)
-val Danger=Color(0xFFC0352B)
-val DangerSoft=Color(0xFFFAE9E6)
+// [시안: 현장 표지판, 로컬 전용] 안전표지의 색 뜻을 따른다.
+// 파랑=지시(해야 할 일), 초록=안전 상태, 노랑=주의, 빨강=긴급·119. 흰 표지판을 콘크리트 회색 바탕 위에 세운다.
+val Brand=Color(0xFF1B4F9C)
+val BrandDark=Color(0xFF103A76)
+val BrandSoft=Color(0xFFE3EAF5)
+val Ink=Color(0xFF14181C)
+val Muted=Color(0xFF4A535C)
+val CanvasColor=Color(0xFFE8E7E2)
+val Line=Color(0xFFCDCEC8)
+val NeutralFill=Color(0xFFDEDED8)
+val WarningYellow=Color(0xFFFFC20E)
+val Ok=Color(0xFF12764A)
+val OkSoft=Color(0xFFE2EFE6)
+val Amber=Color(0xFF5C3B00)
+val PaleAmber=Color(0xFFFFF0BF)
+val Danger=Color(0xFFC4161C)
+val DangerSoft=Color(0xFFFBE6E6)
+/** 표지판 모서리. 둥근 정도를 하나로 맞춘다(시안 이전에는 9~24dp가 섞여 있었다). */
+val SignShape=RoundedCornerShape(4.dp)
+/** 시트 윗모서리. 표지판 모서리에 맞춰 조금만 둥글린다. */
+val SheetShape=RoundedCornerShape(topStart=8.dp,topEnd=8.dp)
+/** 상태 표지(작은 판). */
+val TagShape=RoundedCornerShape(3.dp)
+/** 판 테두리로 쓰는 진한 선. 누를 수 있는 보조 버튼과 선택지를 또렷하게 보이게 한다. */
+val Frame=Color(0xFF2A3036)
+// [시안] 고르기 전 선택지·입력 칸의 테두리. 햇빛 아래에서도 칸이 보이도록 흰 판 대비 4.6:1.
+val OptionLine=Color(0xFF6E767D)
 
 @Composable fun WorkerTheme(content: @Composable () -> Unit){MaterialTheme(colorScheme=lightColorScheme(primary=Brand,onPrimary=Color.White,secondary=Brand,background=CanvasColor,surface=Color.White,onSurface=Ink,onBackground=Ink,outline=Line,error=Danger,primaryContainer=BrandSoft,onPrimaryContainer=Brand)){ProvideTextStyle(KoreanText,content)}}
 
@@ -103,30 +118,36 @@ private val iconPaths=mapOf(
  }
 }
 // 상태 칩. fact는 사람이 확인(실선), estimate는 시스템이 추정(점선)
-@Composable fun SLPill(text:String,amber:Boolean=false,neutral:Boolean=false,danger:Boolean=false,fact:Boolean=false,estimate:Boolean=false,brand:Boolean=false){val tint=if(danger)Danger else if(amber)Amber else if(neutral)Muted else if(brand)Brand else Ok;val bg=if(fact||estimate)Color.White else if(danger)DangerSoft else if(amber)PaleAmber else if(neutral)NeutralFill else if(brand)BrandSoft else OkSoft
+// [시안] 상태 표지는 작은 판이다. 색이 뜻을 말한다: 초록 바탕=안전, 노랑 바탕=주의, 빨강 바탕=긴급, 회색=정보 없음.
+// 사람 확인(fact)과 시스템 추정(estimate)은 흰 판에 실선/점선 테두리로 구분한다(제품 규칙).
+@Composable fun SLPill(text:String,amber:Boolean=false,neutral:Boolean=false,danger:Boolean=false,fact:Boolean=false,estimate:Boolean=false,brand:Boolean=false){
+ val tint=if(danger)Danger else if(amber)Amber else if(neutral)Muted else if(brand)Brand else Ok
+ val outlined=fact||estimate
+ val bg=when{outlined->Color.White;danger->Danger;amber->WarningYellow;neutral->NeutralFill;brand->Brand;else->Ok}
+ val ink=when{outlined->tint;amber->Ink;neutral->Ink;else->Color.White}
  val edge=when{
-  estimate->Modifier.drawBehind{val w=1.5.dp.toPx();drawRoundRect(tint,topLeft=Offset(w/2,w/2),size=Size(size.width-w,size.height-w),cornerRadius=CornerRadius(size.height/2),style=Stroke(width=w,pathEffect=PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(),3.dp.toPx()))))}
-  fact->Modifier.border(1.5.dp,tint,RoundedCornerShape(999.dp))
+  estimate->Modifier.drawBehind{val w=1.5.dp.toPx();drawRoundRect(tint,topLeft=Offset(w/2,w/2),size=Size(size.width-w,size.height-w),cornerRadius=CornerRadius(3.dp.toPx()),style=Stroke(width=w,pathEffect=PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(),3.dp.toPx()))))}
+  fact->Modifier.border(1.5.dp,tint,TagShape)
   else->Modifier
  }
- Row(Modifier.background(bg,RoundedCornerShape(999.dp)).then(edge).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  if(fact)SLIcon("check",Modifier.size(12.dp),tint) else if(estimate)SLIcon("activity",Modifier.size(12.dp),tint);Text(text,fontSize=13.sp,color=tint,fontWeight=FontWeight.SemiBold,maxLines=1)
+ Row(Modifier.background(bg,TagShape).then(edge).padding(horizontal=9.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+  if(fact)SLIcon("check",Modifier.size(12.dp),tint) else if(estimate)SLIcon("activity",Modifier.size(12.dp),tint);Text(text,fontSize=13.sp,color=ink,fontWeight=FontWeight.Bold,maxLines=1)
  }
 }
-private fun cardEdge(color:Color)=when(color){Color.White->Line;BrandSoft->Color(0xFFCBD6EA);OkSoft->Color(0xFFBFDCC8);PaleAmber->Color(0xFFEBD6A6);DangerSoft->Color(0xFFEFC0BA);else->color}
-@Composable fun SLCard(modifier:Modifier=Modifier,color:Color=Color.White,content:@Composable ColumnScope.()->Unit){Surface(modifier.fillMaxWidth(),color=color,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,cardEdge(color))) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)}}
+private fun cardEdge(color:Color)=when(color){Color.White->Color.White;BrandSoft->Color(0xFFB9C9E3);OkSoft->Color(0xFFB4D6C0);PaleAmber->Color(0xFFE9C95C);DangerSoft->Color(0xFFEBB1B1);else->color}
+@Composable fun SLCard(modifier:Modifier=Modifier,color:Color=Color.White,content:@Composable ColumnScope.()->Unit){Surface(modifier.fillMaxWidth(),color=color,shape=SignShape,border=BorderStroke(1.dp,cardEdge(color))) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)}}
 // 줄로 나뉜 정보 카드 (와이어프레임 .card.flat)
-@Composable fun FlatCard(rows:List<Pair<String,String>>){Surface(Modifier.fillMaxWidth(),color=Color.White,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,Line)){Column(Modifier.padding(horizontal=16.dp,vertical=4.dp)){rows.forEachIndexed{i,(label,value)->if(i>0)HorizontalDivider(color=Line);Box(Modifier.padding(vertical=12.dp)){DetailRow(label,value)}}}}}
+@Composable fun FlatCard(rows:List<Pair<String,String>>){Surface(Modifier.fillMaxWidth(),color=Color.White,shape=SignShape){Column(Modifier.padding(horizontal=16.dp,vertical=4.dp)){rows.forEachIndexed{i,(label,value)->if(i>0)HorizontalDivider(color=Line);Box(Modifier.padding(vertical=12.dp)){DetailRow(label,value)}}}}}
 // 주 버튼은 아래 3px 그림자가 있고 누르면 2px 내려간다. 장갑을 낀 손에서도 눌림이 보여야 한다.
 @Composable fun SLButton(text:String,onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,secondary:Boolean=false,icon:String?=null,color:Color=Brand,large:Boolean=false){
- val press=remember{MutableInteractionSource()};val pressed by press.collectIsPressedAsState();val drop=if(pressed&&enabled)2.dp else 0.dp
+ val press=remember{MutableInteractionSource()};val pressed by press.collectIsPressedAsState();val drop by animateDpAsState(if(pressed&&enabled)2.dp else 0.dp,motionSpec(Motion.TAP),label="press")
  // 긴급 시트에서는 방금 밀린 버튼의 누름을 버린다. 빨간 버튼(119)은 막지 않는다.
  val (tracked,click)=guardedClick(onClick,exempt=color==Danger)
- val shape=RoundedCornerShape(12.dp);val fill=if(secondary)Color.White else if(enabled)color else NeutralFill;val ink=if(secondary)Ink else if(enabled)Color.White else Muted
- val shade=if(secondary)Line else if(!enabled)Color(0xFFDADBD6) else when(color){Danger->Color(0xFF8E2219);Ok->Color(0xFF155A38);else->BrandDark}
+ val shape=SignShape;val fill=tone(if(secondary)Color.White else if(enabled)color else NeutralFill);val ink=tone(if(secondary)Ink else if(enabled)Color.White else Muted)
+ val shade=tone(if(secondary)Line else if(!enabled)Color(0xFFDADBD6) else when(color){Danger->Color(0xFF8E2219);Ok->Color(0xFF155A38);else->BrandDark})
  // 누르면 안쪽이 2dp 내려가므로 밀림은 움직이지 않는 바깥 상자로 잰다.
  Box(modifier.fillMaxWidth().then(tracked).background(shade,shape)){
-  Row(Modifier.padding(top=drop,bottom=3.dp-drop).fillMaxWidth().heightIn(min=if(large)72.dp else if(secondary)52.dp else 58.dp).background(fill,shape).then(if(secondary)Modifier.border(1.5.dp,Line,shape)else Modifier).clickable(press,null,enabled,role=Role.Button,onClick=click).padding(horizontal=20.dp,vertical=8.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+  Row(Modifier.padding(top=drop,bottom=3.dp-drop).fillMaxWidth().heightIn(min=if(large)72.dp else if(secondary)52.dp else 58.dp).background(fill,shape).then(if(secondary)Modifier.border(1.5.dp,Frame,shape)else Modifier).clickable(press,null,enabled,role=Role.Button,onClick=click).padding(horizontal=20.dp,vertical=8.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
    if(icon!=null){SLIcon(icon,Modifier.size(21.dp),ink);Spacer(Modifier.width(8.dp))};Text(text,fontSize=if(large)21.sp else if(secondary)16.sp else 18.sp,fontWeight=FontWeight.Bold,color=ink,textAlign=TextAlign.Center)
   }
  }
@@ -140,17 +161,20 @@ fun Modifier.hideWhenClipped():Modifier=layout{measurable,constraints->
  if(placeable.width<=constraints.maxWidth)layout(maxOf(placeable.width,constraints.minWidth),placeable.height){placeable.placeRelative(0,0)}
  else layout(constraints.minWidth,0){}
 }
-@Composable fun BrandMark(size:Int=28){Box(Modifier.size(size.dp).background(Brand,RoundedCornerShape((size*.3f).dp)),contentAlignment=Alignment.Center){BrandRings(Modifier.size(width=(size*.86f).dp,height=(size*.62f).dp),ringB=Color.White)}}
+@Composable fun BrandMark(size:Int=28){Box(Modifier.size(size.dp).background(Ink,SignShape),contentAlignment=Alignment.Center){BrandRings(Modifier.size(width=(size*.86f).dp,height=(size*.62f).dp),ringB=Color.White)}}
 // 한 줄 칸은 키보드의 다음 키로 아래 칸에 넘어간다. 작은 화면에서 키보드와 119 띠가 아래 칸을 가려도 이어서 입력할 수 있게.
-@Composable fun SLField(label:String,value:String,onValue:(String)->Unit,placeholder:String="",singleLine:Boolean=true,modifier:Modifier=Modifier,keyboardType:androidx.compose.ui.text.input.KeyboardType=androidx.compose.ui.text.input.KeyboardType.Text,capitalization:androidx.compose.ui.text.input.KeyboardCapitalization=androidx.compose.ui.text.input.KeyboardCapitalization.None){Column(verticalArrangement=Arrangement.spacedBy(6.dp),modifier=modifier){Text(label,fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);OutlinedTextField(value,onValue,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),placeholder={Text(placeholder,fontSize=17.sp,color=Color(0xFF667384))},singleLine=singleLine,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(capitalization=capitalization,keyboardType=keyboardType,imeAction=if(singleLine)androidx.compose.ui.text.input.ImeAction.Next else androidx.compose.ui.text.input.ImeAction.Default),minLines=if(singleLine)1 else 3,shape=RoundedCornerShape(12.dp),colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=Line,focusedBorderColor=Brand,unfocusedContainerColor=Color.White,focusedContainerColor=Color.White),textStyle=MaterialTheme.typography.bodyLarge.copy(fontSize=17.sp,color=Ink))}}
-@Composable fun ScreenHead(title:String,lead:String?=null){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,fontSize=25.sp,lineHeight=33.sp,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.6).sp);if(lead!=null)Text(lead,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
+@Composable fun SLField(label:String,value:String,onValue:(String)->Unit,placeholder:String="",singleLine:Boolean=true,modifier:Modifier=Modifier,keyboardType:androidx.compose.ui.text.input.KeyboardType=androidx.compose.ui.text.input.KeyboardType.Text,capitalization:androidx.compose.ui.text.input.KeyboardCapitalization=androidx.compose.ui.text.input.KeyboardCapitalization.None){Column(verticalArrangement=Arrangement.spacedBy(6.dp),modifier=modifier){Text(label,fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);OutlinedTextField(value,onValue,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),placeholder={Text(placeholder,fontSize=17.sp,color=Color(0xFF667384))},singleLine=singleLine,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(capitalization=capitalization,keyboardType=keyboardType,imeAction=if(singleLine)androidx.compose.ui.text.input.ImeAction.Next else androidx.compose.ui.text.input.ImeAction.Default),minLines=if(singleLine)1 else 3,shape=SignShape,colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=OptionLine,focusedBorderColor=Brand,unfocusedContainerColor=Color.White,focusedContainerColor=Color.White),textStyle=MaterialTheme.typography.bodyLarge.copy(fontSize=17.sp,color=Ink))}}
+@Composable fun ScreenHead(title:String,lead:String?=null){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,fontSize=26.sp,lineHeight=33.sp,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.4).sp);if(lead!=null)Text(lead,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
 @Composable fun NoteText(text:String,center:Boolean=false){Text(text,Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=if(center)TextAlign.Center else TextAlign.Start)}
-@Composable fun FlatBox(content:@Composable ColumnScope.()->Unit){Surface(Modifier.fillMaxWidth(),color=Color.White,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,Line)){Column(Modifier.padding(horizontal=16.dp,vertical=4.dp),content=content)}}
+@Composable fun FlatBox(content:@Composable ColumnScope.()->Unit){Surface(Modifier.fillMaxWidth(),color=Color.White,shape=SignShape){Column(Modifier.padding(horizontal=16.dp,vertical=4.dp),content=content)}}
 @Composable fun DetailPad(label:String,value:String){Box(Modifier.padding(vertical=12.dp)){DetailRow(label,value)}}
 @Composable fun StepRow(text:String,chip:@Composable ()->Unit){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Text(text,Modifier.weight(1f),fontSize=16.sp,lineHeight=23.sp,color=Ink);chip()}}
-@Composable fun RadioRow(label:String,selected:Boolean,onClick:()->Unit){val shape=RoundedCornerShape(14.dp);val (tracked,click)=guardedClick(onClick);Row(Modifier.fillMaxWidth().heightIn(min=56.dp).background(if(selected)BrandSoft else Color.White,shape).border(1.5.dp,if(selected)Brand else Line,shape).then(tracked).clickable(role=Role.RadioButton,onClick=click).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Box(Modifier.size(22.dp).border(if(selected)7.dp else 2.dp,if(selected)Brand else Color(0xFF8A939C),CircleShape));Text(label,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink)}}
-@Composable fun PickRow(options:List<String>,selected:Int,onSelect:(Int)->Unit){Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){options.forEachIndexed{i,label->val on=i==selected;val shape=RoundedCornerShape(999.dp);Box(Modifier.heightIn(min=44.dp).background(if(on)BrandSoft else Color.White,shape).border(1.5.dp,if(on)Brand else Line,shape).clickable{onSelect(i)}.padding(horizontal=16.dp),contentAlignment=Alignment.Center){Text(label,fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=if(on)Brand else Ink)}}}}
-@Composable fun DoneMark(){Box(Modifier.size(88.dp).background(Ok,CircleShape),contentAlignment=Alignment.Center){SLIcon("check",Modifier.size(48.dp),Color.White)}}
+@Composable fun RadioRow(label:String,selected:Boolean,onClick:()->Unit){val shape=SignShape;val (tracked,click)=guardedClick(onClick);Row(Modifier.fillMaxWidth().heightIn(min=56.dp).background(tone(if(selected)BrandSoft else Color.White),shape).border(if(selected)2.5.dp else 1.5.dp,tone(if(selected)Brand else OptionLine),shape).then(tracked).clickable(role=Role.RadioButton,onClick=click).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Box(Modifier.size(22.dp).border(if(selected)7.dp else 2.dp,if(selected)Brand else OptionLine,CircleShape));Text(label,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink)}}
+@Composable fun PickRow(options:List<String>,selected:Int,onSelect:(Int)->Unit){Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){options.forEachIndexed{i,label->val on=i==selected;val shape=TagShape;Box(Modifier.heightIn(min=48.dp).background(tone(if(on)Brand else Color.White),shape).border(1.5.dp,tone(if(on)Brand else OptionLine),shape).selectable(on,role=Role.RadioButton){onSelect(i)}.padding(horizontal=16.dp),contentAlignment=Alignment.Center){Text(label,fontSize=15.sp,fontWeight=FontWeight.Bold,color=tone(if(on)Color.White else Ink))}}}}
+// [시안] 완료 표시는 한 번만 자리를 잡으며 나타난다. 처음부터 다 보이고(투명하지 않음) 크기만 0.86→1로 커진다.
+@Composable fun DoneMark(){val reduce=reduceMotion();val grow=remember{Animatable(if(reduce)1f else .86f)}
+ LaunchedEffect(Unit){if(!reduce)grow.animateTo(1f,tween(Motion.MOMENT,easing=EaseOut))}
+ Box(Modifier.size(88.dp).graphicsLayer{scaleX=grow.value;scaleY=grow.value}.background(Ok,CircleShape),contentAlignment=Alignment.Center){SLIcon("check",Modifier.size(48.dp),Color.White)}}
 // 시각표. 실선 점은 사람이 확인, 점선 점은 시스템이 추정
 @Composable fun TimelineRow(time:String,title:String,detail:String?=null,estimate:Boolean=false,pending:Boolean=false,onClick:(()->Unit)?=null,extra:@Composable ColumnScope.()->Unit={}){Row(Modifier.fillMaxWidth().then(if(onClick!=null)Modifier.clickable(onClick=onClick)else Modifier).padding(vertical=9.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
  Text(time,Modifier.widthIn(min=46.dp),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted,maxLines=1,softWrap=false)
@@ -159,37 +183,54 @@ fun Modifier.hideWhenClipped():Modifier=layout{measurable,constraints->
 }}
 @Composable fun TimelineLegend(){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("사람이 확인",fact=true);SLPill("시스템이 추정",amber=true,estimate=true)}}
 // 체험 모드 전용 약도. 실제 위치가 아니다.
-@Composable fun SiteSketch(name:String){Column(Modifier.fillMaxWidth().height(200.dp).background(Color(0xFFDDE4EC),RoundedCornerShape(14.dp)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Canvas(Modifier.size(width=96.dp,height=64.dp)){val a=Offset(size.width*.2f,size.height*.75f);val b=Offset(size.width*.8f,size.height*.25f);drawLine(Muted,a,b,3.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(8f,10f)));drawCircle(Brand,8.dp.toPx(),a);drawCircle(Danger,8.dp.toPx(),b)};Spacer(Modifier.height(8.dp));Text("현장 약도 · 체험 예시",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);Text("파랑: 내 위치 · 빨강: $name 님",fontSize=13.sp,color=Muted)}}
-@Composable fun ScreenTitle(title:String){Text(title,fontSize=23.sp,lineHeight=31.sp,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.6).sp)}
-@Composable fun PageHeading(eyebrow:String,title:String,subtitle:String?=null){Column(verticalArrangement=Arrangement.spacedBy(4.dp)){Text(eyebrow,fontSize=14.sp,color=Muted,fontWeight=FontWeight.Medium);Text(title,fontSize=25.sp,lineHeight=33.sp,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.6).sp);if(subtitle!=null)Text(subtitle,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
+@Composable fun SiteSketch(name:String){Column(Modifier.fillMaxWidth().height(200.dp).background(Color(0xFFDDE4EC),SignShape),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Canvas(Modifier.size(width=96.dp,height=64.dp)){val a=Offset(size.width*.2f,size.height*.75f);val b=Offset(size.width*.8f,size.height*.25f);drawLine(Muted,a,b,3.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(8f,10f)));drawCircle(Brand,8.dp.toPx(),a);drawCircle(Danger,8.dp.toPx(),b)};Spacer(Modifier.height(8.dp));Text("현장 약도 · 체험 예시",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);Text("파랑: 내 위치 · 빨강: $name 님",fontSize=13.sp,color=Muted)}}
+@Composable fun ScreenTitle(title:String){Text(title,fontSize=26.sp,lineHeight=33.sp,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp)}
+// [시안] 제목 위 작은 머리말(eyebrow)을 없앴다. 날짜·출근 시각·가입 단계 같은 정보는 제목 아래 한 줄로 둔다.
+@Composable fun PageHeading(eyebrow:String,title:String,subtitle:String?=null){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,fontSize=26.sp,lineHeight=33.sp,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp);if(eyebrow.isNotBlank())Text(eyebrow,fontSize=15.sp,color=Muted,fontWeight=FontWeight.Bold);if(subtitle!=null)Text(subtitle,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
 @Composable fun SectionHeading(title:String,action:String?=null,onAction:()->Unit={}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);if(action!=null)TextButton(onAction,contentPadding=PaddingValues(horizontal=0.dp)){Text(action,fontSize=14.sp,color=Muted);Spacer(Modifier.width(3.dp));SLIcon("chevron",Modifier.size(14.dp),Muted)}}}
 @Composable fun Avatar(name:String,size:Int=44){Box(Modifier.size(size.dp).background(BrandSoft,CircleShape),contentAlignment=Alignment.Center){Text(name.take(1),fontSize=(size*.4).sp,fontWeight=FontWeight.Bold,color=Brand)}}
-@Composable fun SmallNote(text:String,amber:Boolean=false){Row(Modifier.fillMaxWidth().background(if(amber)PaleAmber else BrandSoft,RoundedCornerShape(10.dp)).padding(12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
- SLIcon(if(amber)"report" else "info",Modifier.size(16.dp),if(amber)Amber else Brand)
- Text(text,fontSize=14.sp,lineHeight=21.sp,color=if(amber)Amber else Brand)
+@Composable fun SmallNote(text:String,amber:Boolean=false){Row(Modifier.fillMaxWidth().then(if(amber)Modifier.background(PaleAmber,SignShape).padding(12.dp)else Modifier.padding(vertical=2.dp)),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+ SLIcon(if(amber)"report" else "info",Modifier.size(16.dp),if(amber)Ink else Muted)
+ Text(text,fontSize=14.sp,lineHeight=21.sp,color=if(amber)Ink else Muted)
 }}
 @Composable fun DetailRow(label:String,value:String){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){Text(label,fontSize=16.sp,color=Muted);Text(value,Modifier.weight(1f),fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink,maxLines=2,textAlign=TextAlign.End)}}
 @Composable fun MenuRow(icon:String,title:String,subtitle:String?=null,onClick:()->Unit){Row(Modifier.fillMaxWidth().heightIn(min=62.dp).clickable(onClick=onClick).padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
- Box(Modifier.size(38.dp).background(NeutralFill,RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){SLIcon(icon,Modifier.size(19.dp),Ink)}
- Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink);if(subtitle!=null)Text(subtitle,fontSize=14.sp,color=Muted,lineHeight=20.sp)}
+ SLIcon(icon,Modifier.size(22.dp),Ink)
+ Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);if(subtitle!=null)Text(subtitle,fontSize=14.sp,color=Muted,lineHeight=20.sp)}
  SLIcon("chevron",Modifier.size(17.dp),Muted)
 }}
-@Composable fun EmptyState(icon:String,title:String,detail:String){Column(Modifier.fillMaxWidth().padding(vertical=22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){Box(Modifier.size(48.dp).background(CanvasColor,CircleShape),contentAlignment=Alignment.Center){SLIcon(icon,tint=Muted)};Text(title,fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=21.sp,color=Muted)}}
+@Composable fun EmptyState(icon:String,title:String,detail:String){Column(Modifier.fillMaxWidth().padding(vertical=22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){SLIcon(icon,Modifier.size(28.dp),tint=Muted);Text(title,fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=21.sp,color=Muted)}}
 /** 사진 파일은 화면 스레드 밖에서 읽는다. 읽는 중이면 [PhotoLoading], 읽지 못하면 null이다. */
 object PhotoLoading
 @Composable fun rememberPhoto(path:String,sample:Int):Any?=produceState<Any?>(PhotoLoading,path,sample){
  value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{BitmapFactory.decodeFile(path,BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()}.getOrNull()}
 }.value
 @Composable fun PhotoPreview(path:String,modifier:Modifier=Modifier){
- val shape=modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))
+ val shape=modifier.fillMaxWidth().height(180.dp).clip(SignShape)
  when(val photo=rememberPhoto(path,3)){
   is androidx.compose.ui.graphics.ImageBitmap->Image(photo,"촬영한 현장 주변 사진",shape,contentScale=ContentScale.Crop)
   PhotoLoading->Box(shape.background(NeutralFill))
  }
 }
-@Composable fun PhotoCapture(path:String?,title:String="현장 사진 촬영",hint:String="위험 위치와 주변이 잘 보이게 찍어 주세요.",onCapture:()->Unit){if(path!=null){PhotoPreview(reviewPathOf(path));NoteText("기록에 저장할 때 얼굴은 자동으로 가려요.");TextButton(onCapture,Modifier.fillMaxWidth()){SLIcon("camera",Modifier.size(16.dp));Spacer(Modifier.width(6.dp));Text("사진 다시 촬영",fontSize=14.sp)}}else Surface(Modifier.fillMaxWidth().height(160.dp).clickable(onClick=onCapture),color=CanvasColor,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Line)){
- Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Box(Modifier.size(44.dp).background(BrandSoft,CircleShape),contentAlignment=Alignment.Center){SLIcon("camera")};Spacer(Modifier.height(10.dp));Text(title,fontSize=15.sp,fontWeight=FontWeight.Bold,color=Brand);Spacer(Modifier.height(5.dp));Text(hint,fontSize=13.sp,color=Muted)}
+@Composable fun PhotoCapture(path:String?,title:String="현장 사진 촬영",hint:String="위험 위치와 주변이 잘 보이게 찍어 주세요.",onCapture:()->Unit){if(path!=null){PhotoPreview(reviewPathOf(path));NoteText("기록에 저장할 때 얼굴은 자동으로 가려요.");TextButton(onCapture,Modifier.fillMaxWidth()){SLIcon("camera",Modifier.size(16.dp));Spacer(Modifier.width(6.dp));Text("사진 다시 촬영",fontSize=14.sp)}}else Surface(Modifier.fillMaxWidth().height(160.dp).clickable(onClick=onCapture),color=CanvasColor,shape=SignShape,border=BorderStroke(1.dp,Line)){
+ Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){SLIcon("camera",Modifier.size(30.dp),Ink);Spacer(Modifier.height(10.dp));Text(title,fontSize=15.sp,fontWeight=FontWeight.Bold,color=Ink);Spacer(Modifier.height(5.dp));Text(hint,fontSize=13.sp,color=Muted)}
 }}
+/**
+ * 안전 상태 표지판(초록 판, 흰 글자). 움직임 감시가 켜져 있을 때 `오늘` 화면에 하나만 둔다.
+ * 판 색이 상태를 말하므로 안에 상태 알약을 다시 넣지 않는다. 버튼은 흰 보조 버튼만 올린다.
+ */
+@Composable fun SafetySign(status:String,title:String,detail:String,action:(@Composable ColumnScope.()->Unit)?=null){
+ Column(Modifier.fillMaxWidth().background(Ok,SignShape).padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){SLIcon("check",Modifier.size(18.dp),Color.White);Text(status,fontSize=15.sp,fontWeight=FontWeight.Bold,color=Color.White)}
+  Text(title,fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Color.White)
+  Text(detail,fontSize=16.sp,lineHeight=23.sp,color=Color.White)
+  if(action!=null)action()
+ }
+}
+/** 상단 바의 근무 상태. 모든 화면에 보이므로 판을 채우지 않고 작은 네모와 글자로만 둔다. 주의 상태는 SLPill(amber)를 쓴다. */
+@Composable fun HeaderStatus(text:String,on:Boolean){val tint=tone(if(on)Ok else Muted)
+ Row(Modifier.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Box(Modifier.size(8.dp).background(tint));Text(text,fontSize=14.sp,fontWeight=FontWeight.Bold,color=tint,maxLines=1)}
+}
 // 경고 테이프. 긴급 화면에만 쓴다.
 @Composable fun TapeStrip(){Canvas(Modifier.fillMaxWidth().height(16.dp)){drawRect(Color(0xFFFFC20E));val band=14.dp.toPx();var x=-size.height;while(x<size.width){drawPath(Path().apply{moveTo(x,size.height);lineTo(x+size.height,0f);lineTo(x+size.height+band,0f);lineTo(x+band,size.height);close()},Ink);x+=band*2}}}
 // 119 띠. 화면 폭 전체라 장갑 낀 손으로도 누르기 쉽다. 12/10에 높이 56→48(터치 최소), 문구는 "119 전화"만 남겼다.
