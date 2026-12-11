@@ -327,7 +327,17 @@ export class IncidentService {
       recipients,
       dialIntents,
       notices,
-      location: showPosition ? location : null,
+      location:
+        showPosition && location
+          ? {
+              latitude: location.latitude,
+              longitude: location.longitude,
+              accuracyMeters: location.accuracyMeters,
+              ...(location.capturedAt
+                ? { capturedAt: location.capturedAt }
+                : {}),
+            }
+          : null,
       sensorWindow: !report && viewer === c.workerId ? sensorWindow : null,
     };
   }
@@ -965,8 +975,12 @@ export class IncidentService {
               ? { workerResponse: null, workerRespondedAt: null }
               : {}),
       };
+      // 새 위치는 이 신호 시각을 함께 남겨, 처음 사건 시각이 아니라 이 신호 기준으로 가까운 사람을 찾는다.
       if (input.location && now.getTime() - detected.getTime() <= 120_000)
-        patch.location = input.location;
+        patch.location = {
+          ...input.location,
+          signalAt: detected.toISOString(),
+        };
       if (
         input.peakG !== undefined &&
         (c.peakG === null || input.peakG > c.peakG)

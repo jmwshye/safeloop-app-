@@ -505,21 +505,21 @@ test(
     assert.equal(first.height.reference.stn, 901);
     assert.ok(first.height.fromM < 30 && first.height.toM > 30);
     assert.ok(['ok', 'low_accuracy'].includes(first.height.status));
-    // 다시 보내도 처음 값 유지
+    // 같은 값을 다시 보내면(미래 시각을 당겨 저장해 시각이 조금 달라도) 한 줄만 둔다
     await ok(worker, `/incidents/${incidentId}/pressure`, 'PUT', {
-      hpa: 990,
+      hpa: 1005.4,
       samples: 12,
       spreadHpa: 0.05,
       capturedAt: new Date(now).toISOString(),
     });
-    assert.equal(
+    assert.deepEqual(
       (
         await db.query(
           'select hpa from incident_pressures where incident_id=$1',
           [incidentId],
         )
-      ).rows[0].hpa,
-      1005.4,
+      ).rows.map((r) => r.hpa),
+      [1005.4],
     );
 
     // 볼 수 있는 사람: 당사자·반장. 다른 사람은 404
@@ -627,6 +627,23 @@ test(
         )
       ).rows.map((r) => r.hpa),
       [1008, 1005.4],
+    );
+    // 2분 안에 다시 넘어져도 값이 다르면 새 충격이다. 높이는 새 값으로 바뀐다.
+    const again = await ok(worker, `/incidents/${repeatId}/pressure`, 'PUT', {
+      hpa: 1008,
+      samples: 12,
+      spreadHpa: 0.05,
+      capturedAt: new Date(now - 30_000).toISOString(),
+    });
+    assert.ok(again.height.centerM < 20, JSON.stringify(again.height));
+    assert.equal(
+      (
+        await db.query(
+          'select count(*)::int n from incident_pressures where incident_id=$1',
+          [repeatId],
+        )
+      ).rows[0].n,
+      3,
     );
 
     // 현장 좌표가 없으면 관측소를 고를 수 없다. 기다려도 바뀌지 않으니 발표 대기가 아니라 기준 없음으로 둔다.
