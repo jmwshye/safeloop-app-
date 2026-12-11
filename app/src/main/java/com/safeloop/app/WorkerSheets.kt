@@ -178,9 +178,9 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
   // 3-4 버튼은 시트 아래에 고정한다(IncomingCallActions).
   CallStage.INCOMING->IncomingCall(c,s,now,actions)
   CallStage.GOING->GoingToCall(c,s,busy,actions,onRespond)
-  CallStage.ARRIVED->ArrivedAtCall(c,busy,onDial,onRespond)
+  CallStage.ARRIVED->ArrivedAtCall(c,c.foremanIs(s.uid),busy,onDial,onRespond)
   // 3-7 마무리 버튼도 아래에 고정한다(WrapUpCallActions).
-  CallStage.WRAP_UP->WrapUpCall(c,wrap,actions)
+  CallStage.WRAP_UP->WrapUpCall(c,c.foremanIs(s.uid),wrap,actions)
  }
 }
 /** 3-7에서 고른 마무리 사유와 현장 사진. 본문과 아래 고정 버튼이 같은 값을 본다. */
@@ -238,7 +238,7 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  if(c.latitude==null&&!s.preview)SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
  SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 갈 수 없으면 아무것도 누르지 않아도 돼요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
- if(c.serverStatus=="unanswered")SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
+ if(c.serverStatus=="unanswered")SmallNote(if(c.foremanIs(s.uid))"수락한 사람이 없어요. 주변 동료에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요." else "수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
 }
 // 3-4 아래 고정. 3-1처럼 주 버튼과 119를 함께 둬서 큰 글자에서도 스크롤 없이 누를 수 있다.
 // 갈 수 없다는 버튼은 두지 않는다. 고위험 작업 중에 폰을 꺼내 누르는 것 자체가 위험하다. 못 가면 누르지 않으면 되고, 아무도 수락하지 않으면 서버가 다른 동료와 반장을 부른다.
@@ -258,24 +258,25 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  FlatCard(listOfNotNull("위치" to c.zone,c.heightLine?.let{"높이 추정" to it},"책임자" to if(s.preview)"체험이라 알리지 않음" else c.observationNotice?:c.recipients.firstOrNull{it.role=="foreman"}?.let(::recipientStatus)?:"알림 전달 확인 중"))
  s.foremanPhone?.let{phone->SLButton("반장님께 전화",{actions.phone(phone)},secondary=true,icon="phone")}
 }
-@Composable private fun ArrivedAtCall(c:WorkerCall,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
+// 반장님이 직접 갔으면 반장님께 알린다는 말을 쓰지 않는다.
+@Composable private fun ArrivedAtCall(c:WorkerCall,foreman:Boolean,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
  var condition by rememberSaveable(c.id){mutableStateOf("")}
  SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,large=true,icon="phone")
  ScreenHead("${c.subjectName} 님의\n상태를 확인해요")
  listOf("unconscious" to "의식이 없어요","immobile" to "움직일 수 없어요","conscious" to "의식은 있어요","appears_safe" to "괜찮아 보여요").forEach{(value,label)->RadioRow(label,condition==value){condition=value}}
- SLButton("반장님께 상태 알리기",{onRespond("observe:$condition",null)},enabled=!busy&&condition.isNotEmpty())
+ SLButton(if(foreman)"상태 남기기" else "반장님께 상태 알리기",{onRespond("observe:$condition",null)},enabled=!busy&&condition.isNotEmpty())
  NoteText("지금은 사진을 찍지 않아도 돼요. 상태 확인과 119가 먼저예요.")
 }
 // 3-7 아래 고정. 사유를 고른 뒤 선택 사항인 사진 칸을 두 번 넘겨야 버튼이 보였다.
 @Composable fun WrapUpCallActions(wrap:WrapUpChoice,busy:Boolean,onRespond:(String,String?)->Unit){
  SLButton(if(wrap.photo==null)"사진 없이 마무리" else "마무리",{onRespond("finish:${wrap.reason}",wrap.photo)},enabled=!busy,large=true,icon="check")
 }
-@Composable private fun WrapUpCall(c:WorkerCall,wrap:WrapUpChoice,actions:WorkerActions){
+@Composable private fun WrapUpCall(c:WorkerCall,foreman:Boolean,wrap:WrapUpChoice,actions:WorkerActions){
  val reason=wrap.reason; val photo=wrap.photo
  SLPill("사람이 확인",fact=true)
  ScreenHead("대응을 마무리해요")
- FlatCard(listOf("도착" to clockText(c.arrivedAt),"119 전화 화면 열림" to (c.dialTimes.lastOrNull()?.let(::clockText)?:"기록 없음"),"반장님 알림" to (c.observationNotice?:"전달 미확인")))
- listOf("onsite_action_completed" to "현장 조치 완료","no_help_needed" to "도움 불필요 확인","handoff_confirmed" to "구조대·반장에게 인계").forEach{(value,label)->RadioRow(label,reason==value){wrap.reason=value}}
+ FlatCard(listOfNotNull("도착" to clockText(c.arrivedAt),"119 전화 화면 열림" to (c.dialTimes.lastOrNull()?.let(::clockText)?:"기록 없음"),if(foreman)null else "반장님 알림" to (c.observationNotice?:"전달 미확인")))
+ listOf("onsite_action_completed" to "현장 조치 완료","no_help_needed" to "도움 불필요 확인","handoff_confirmed" to if(foreman)"구조대에게 인계" else "구조대·반장에게 인계").forEach{(value,label)->RadioRow(label,reason==value){wrap.reason=value}}
  SLCard{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("현장 사진",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);SLPill("선택",neutral=true)};PhotoCapture(photo,"사고 지점을 찍어요","사람이 아니라 사고 지점과 설비를 찍어요."){actions.capture("scene",c.id)};NoteText("상황이 안정된 뒤에만 찍어요.")}
  NoteText("119 전화 화면을 연 기록이에요. 실제로 통화가 연결됐는지는 앱이 알 수 없어요.")
 }
