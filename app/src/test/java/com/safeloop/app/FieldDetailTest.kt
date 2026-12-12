@@ -31,8 +31,18 @@ class FieldDetailTest {
         // 신고가 없으면 빈 현황판 대신 신고 화면부터 보인다.
         rule.onNodeWithText("발견한 위험을", substring = true).assertExists()
         // 종류를 고르기 전에는 보낼 수 없고, 이유를 버튼에 쓴다.
-        rule.onNodeWithText("종류를 고르면 보낼 수 있어요").assertIsNotEnabled()
+        rule.onNodeWithText("종류를 골라 주세요").assertIsNotEnabled()
         rule.onNodeWithText("감전").performClick()
+        // 12/12: 종류 → 사진 → 위치를 한 화면에 하나씩 묻는다. 사진은 없어도 넘어간다.
+        rule.onNodeWithText("다음").assertIsEnabled().performClick()
+        rule.onNodeWithText("2 / 3 · 사진").assertExists()
+        rule.onNodeWithText("사진 없이 다음").performClick()
+        rule.onNodeWithText("3 / 3 · 위치").assertExists()
+        // 이전으로 돌아가도 고른 종류는 남는다.
+        rule.onNodeWithText("이전").performClick()
+        rule.onNodeWithText("이전").performClick()
+        rule.onNodeWithText("다음").assertIsEnabled().performClick()
+        rule.onNodeWithText("사진 없이 다음").performClick()
         rule.onNodeWithText("신고 보내기").assertIsEnabled().performClick()
         assertEquals("감전", sent)
     }

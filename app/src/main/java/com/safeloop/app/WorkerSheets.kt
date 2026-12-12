@@ -1,6 +1,22 @@
 package com.safeloop.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,27 +40,75 @@ import androidx.compose.ui.unit.sp
 
 private val WarnInk=Color(0xFF5E3A00)
 
-// 1-3 작업 전 3가지. 고른 값은 아래 고정 저장 버튼과 함께 쓰므로 WorkerApp에서 가진다.
-@Composable fun rememberChecklist(checks:List<String>)=remember(checks){mutableStateOf(checks)}
-@Composable fun ChecklistSheet(choice:MutableState<List<String>>){var values by choice
- ScreenHead("3가지만 확인해요")
- // 고르기 전에 봐야 '모름'을 편하게 고른다(12/10). 다 고른 뒤 맨 아래에서 보면 늦다.
- SmallNote("잘 모르면 '모름'을 고르세요. 반장님께 확인 요청이 가고, 불이익은 없어요.")
- listOf("1. 추락 위험 구역을 확인했어요","2. 바닥·개구부·안전난간 상태","3. 안전모·턱끈·안전대 착용").forEachIndexed{i,title->SLCard{
-  Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
-  // 장갑 낀 손으로 누르므로 터치 기준(48)보다 크게 52로 둔다(12/10).
-  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("확인","개선 필요","모름").forEach{v->val on=values[i]==v
-   Box(Modifier.weight(1f).height(52.dp).background(tone(if(!on)Color.White else if(v=="확인")Ok else WarningYellow),SignShape).border(if(on)0.dp else 1.5.dp,OptionLine,SignShape).selectable(on,role=Role.RadioButton){values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=tone(if(on&&v=="확인")Color.White else Ink),maxLines=1,softWrap=false)}
-  }}
- }}
+// 1-3 작업 전 3가지(12/12 개편, DESIGN.md 13장). 한 화면에 질문 하나만 묻는다.
+// 세 답은 마지막 질문에서 한 번에 저장한다. 서버 요청 형식은 바뀌지 않는다.
+// 고른 값과 지금 질문은 아래 고정 버튼과 함께 쓰므로 WorkerApp에서 가진다.
+class ChecklistDraft(initial:List<String>){
+ var values by mutableStateOf(initial)
+ /** 지금 보이는 질문(0~2). 다시 열면 아직 답하지 않은 첫 질문부터 보인다. */
+ var step by mutableIntStateOf(initial.indexOfFirst{it.isBlank()}.coerceAtLeast(0))
+ fun pick(index:Int,value:String){values=values.mapIndexed{i,old->if(i==index)value else old}}
 }
-/** 1-3 아래 고정. 세 개를 다 고르기 전에는 왜 못 누르는지 몇 개 남았는지로 알려 준다(12/10). */
-@Composable fun ChecklistActions(choice:MutableState<List<String>>,busy:Boolean,onSave:(List<String>)->Unit){
- val done=checklistDone(choice.value)
- SLButton(checklistSaveLabel(done),{onSave(choice.value)},enabled=!busy&&done==3)
+@Composable fun rememberChecklist(checks:List<String>)=remember(checks){ChecklistDraft(checks)}
+internal class CheckQuestion(val short:String,val title:String,val look:String)
+internal val checkQuestions=listOf(
+ CheckQuestion("추락 위험 구역","오늘 일하는 곳의 추락 위험 구역을 확인했나요?","안전대 걸 곳과 출입 금지 표시를 봐 주세요."),
+ CheckQuestion("바닥·개구부·난간","바닥과 개구부, 안전난간은 괜찮은가요?","덮개 없는 구멍, 빠진 난간, 걸려 넘어질 자재가 있는지 봐 주세요."),
+ CheckQuestion("보호구","안전모·턱끈·안전대를 제대로 착용했나요?","턱끈을 채우고 안전대 고리를 걸 수 있는지 봐 주세요."))
+/** 기록에 남는 값 to 화면에 보이는 답. 기록 값(확인·개선 필요·모름)은 서버·관리자 화면과 같다. */
+internal val checkAnswers=listOf("확인" to "확인했어요","개선 필요" to "고쳐야 해요","모름" to "잘 모르겠어요")
+
+@Composable fun ChecklistSheet(draft:ChecklistDraft){
+ val reduce=reduceMotion()
+ val step=draft.step
+ // 폰의 뒤로 버튼은 이전 질문으로 간다. 첫 질문에서만 시트를 닫는다(DESIGN.md 14.1).
+ BackHandler(enabled=step>0){draft.step--}
+ Row(Modifier.fillMaxWidth().semantics{contentDescription="3개 중 ${step+1}번째 질문"},horizontalArrangement=Arrangement.spacedBy(4.dp)){repeat(3){i->Box(Modifier.weight(1f).height(4.dp).background(tone(if(i<=step)Brand else Line)))}}
+ // 다음 질문은 오른쪽에서, 이전 질문은 왼쪽에서 들어온다(DESIGN.md 7장). 움직임 줄이기를 켜면 바로 바뀐다.
+ AnimatedContent(step,Modifier.fillMaxWidth(),transitionSpec={
+  if(reduce)EnterTransition.None togetherWith ExitTransition.None
+  else{val dir=if(targetState>initialState)1 else -1
+   (slideInHorizontally(tween(Motion.PAGE,easing=EaseOut)){dir*it/10}+fadeIn(tween(Motion.PAGE,easing=EaseOut))) togetherWith (slideOutHorizontally(tween(Motion.EXIT)){-dir*it/10}+fadeOut(tween(Motion.EXIT)))}
+ },label="check-step"){i->
+  val q=checkQuestions[i]
+  Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+   // 질문이 바뀌면 TalkBack이 번호와 이름을 읽어 준다(14.3).
+   Text("${i+1} / 3 · ${q.short}",Modifier.semantics{liveRegion=LiveRegionMode.Polite},fontSize=15.sp,fontWeight=FontWeight.Bold,color=Brand)
+   Text(q.title,fontSize=23.sp,lineHeight=31.sp,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.4).sp)
+   Text(q.look,fontSize=15.sp,lineHeight=22.sp,color=Muted)
+   // 작은 폰(360x640)에서도 스크롤 없이 세 답이 다 보이게 한 줄에 나란히 둔다.
+   Row(Modifier.fillMaxWidth().padding(top=4.dp).height(IntrinsicSize.Min).selectableGroup(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    checkAnswers.forEach{(value,label)->CheckAnswer(label,value,draft.values[i]==value,Modifier.weight(1f).fillMaxHeight()){draft.pick(i,value)}}
+   }
+   // '모름'을 편하게 고르게 하는 안내(12/10)는 첫 질문에만, 답 바로 아래에 둔다. 위에 두면 360x640 폰에서 답이 아래 버튼에 가려졌다(12/12).
+   if(i==0&&draft.values[i]!="개선 필요")SmallNote("잘 모르면 '잘 모르겠어요'를 고르세요. 반장님께 확인 요청이 가고, 불이익은 없어요.")
+   if(draft.values[i]=="개선 필요")SmallNote("고친 뒤에 일을 시작해 주세요.",amber=true)
+  }
+ }
+}
+// 장갑 낀 손으로 누르므로 칸을 크게(높이 72 이상) 둔다. 답마다 색에 뜻이 있다(확인=초록, 나머지=노랑).
+@Composable private fun CheckAnswer(label:String,value:String,on:Boolean,modifier:Modifier,onPick:()->Unit){
+ val ink=tone(if(on&&value=="확인")Color.White else Ink)
+ Column(modifier.heightIn(min=72.dp).background(tone(if(!on)Color.White else if(value=="확인")Ok else WarningYellow),SignShape).border(if(on)0.dp else 1.5.dp,OptionLine,SignShape).selectable(on,role=Role.RadioButton,onClick=onPick).padding(horizontal=8.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically),horizontalAlignment=Alignment.CenterHorizontally){
+  SLIcon("check",Modifier.size(20.dp),if(on)ink else Color.Transparent)
+  Text(label,fontSize=17.sp,lineHeight=22.sp,fontWeight=FontWeight.Bold,color=ink,textAlign=TextAlign.Center)
+ }
+}
+/** 1-3 아래 고정. 꺼진 동안은 왜 못 누르는지 말한다. 둘째 질문부터 왼쪽에 이전 버튼을 나란히 둔다(높이를 늘리지 않게). */
+@Composable fun ChecklistActions(draft:ChecklistDraft,busy:Boolean,onSave:(List<String>)->Unit){
+ val last=draft.step==checkQuestions.lastIndex
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+  if(draft.step>0)SLButton("이전",{draft.step--},Modifier.weight(0.34f),secondary=true)
+  SLButton(checklistNextLabel(draft.values,draft.step),{if(last)onSave(draft.values) else draft.step++},Modifier.weight(1f),enabled=!busy&&draft.values[draft.step].isNotBlank()&&(!last||checklistDone(draft.values)==3))
+ }
 }
 internal fun checklistDone(values:List<String>)=values.count{it.isNotBlank()}
-internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선택함 · ${3-done}개 더 골라 주세요"
+internal fun checklistNextLabel(values:List<String>,step:Int)=when{
+ values[step].isBlank()->"하나를 골라 주세요"
+ step<checkQuestions.lastIndex->"다음"
+ checklistDone(values)<3->"앞 질문에 ${3-checklistDone(values)}개 더 답해 주세요"
+ else->"저장"
+}
 
 // 1-4 안전 동료, 1-6 불일치, 1-7 교차 인증 완료. 촬영은 1-5 앱 카메라에서 한다.
 @Composable fun PeerSheet(s:WorkerState,busy:Boolean,actions:WorkerActions,discardPhoto:(String?)->Unit,onDone:()->Unit,onSave:(String,String?,()->Unit)->Unit){var observed by rememberSaveable{mutableStateOf("")};var photo by rememberSaveable{mutableStateOf<String?>(null)}
@@ -238,14 +302,19 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  }
  if(c.latitude==null&&!s.preview)SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
- SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 갈 수 없으면 아무것도 누르지 않아도 돼요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
+ SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 갈 수 없으면 아래 '지금 갈 수 없어요'를 눌러 주세요. 누르지 못해도 아무도 수락하지 않으면 다른 사람을 불러요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
+ // 갈 수 없다고 답한 뒤에도 사정이 바뀌면 수락할 수 있다(서버가 거절 기록을 지우고 수락으로 바꾼다).
+ if(c.declinedBy(s.uid))SmallNote("갈 수 없다고 알렸어요. 갈 수 있게 되면 '확인하러 갈게요'를 눌러도 돼요.")
  if(c.serverStatus=="unanswered")SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
 }
 // 3-4 아래 고정. 3-1처럼 주 버튼과 119를 함께 둬서 큰 글자에서도 스크롤 없이 누를 수 있다.
-// 갈 수 없다는 버튼은 두지 않는다. 고위험 작업 중에 폰을 꺼내 누르는 것 자체가 위험하다. 못 가면 누르지 않으면 되고, 아무도 수락하지 않으면 서버가 다른 동료와 반장을 부른다.
+// 12/12 사용자 결정: 갈 수 없다는 버튼을 작은 글자 버튼으로 둔다. 누르면 서버가 다음 사람을 바로 부른다(PUT /incidents/:id/decline).
+// 누르지 않아도 된다. 아무도 수락하지 않으면 서버가 다른 동료와 반장을 부른다. 큰 버튼으로 두지 않는 이유는 주 행동(수락)과 119보다 앞서 보이면 안 되기 때문이다.
 @Composable fun IncomingCallActions(c:WorkerCall,s:WorkerState,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
  SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&c.canAnswer(s.uid,s.preview),large=true)
  SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,icon="phone")
+ val declined=c.declinedBy(s.uid)
+ GhostButton(if(declined)"갈 수 없다고 알렸어요" else "지금 갈 수 없어요",{onRespond("declined",null)},enabled=!busy&&!declined&&c.canAnswer(s.uid,s.preview),color=Muted)
 }
 // 3-5 아래 고정. 방향 화면이 길어 작은 폰에서는 주 버튼이 화면 밖으로 밀렸다.
 @Composable fun GoingCallActions(busy:Boolean,onRespond:(String,String?)->Unit){

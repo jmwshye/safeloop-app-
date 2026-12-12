@@ -368,6 +368,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    response=="help"->call.copy(stage="peer",workerResponse="help_needed",respondedAt=now)
    response=="accepted"->call.accept(state.uid).copy(acceptedAt=now)
    response=="arrived"->call.arrive(state.uid)
+   response=="declined"->call.copy(recipients=call.recipients.map{if(it.id==state.uid)it.copy(declinedAt=now) else it})
    response=="retry"->call.copy(serverStatus="calling")
    response.startsWith("observe:")->call.observe(state.uid,response.substringAfter(':'))
    response.startsWith("finish:")->call.verify(state.uid,localPhoto,response.substringAfter(':'))
@@ -386,6 +387,8 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
     }}
    response=="accepted"->repository.request("PUT","$path/accept",emptyMap())
    response=="arrived"->repository.request("PUT","$path/arrival",emptyMap())
+   // 갈 수 없다는 답. 서버가 같이 부른 사람을 기다리거나 다음 사람을 부른다.
+   response=="declined"->repository.request("PUT","$path/decline",emptyMap())
    response=="retry"->repository.request("PUT","$path/retry",emptyMap())
    response.startsWith("observe:")->repository.request("PUT","$path/observation",mapOf("condition" to response.substringAfter(':')))
    response.startsWith("finish:")->{val body=mutableMapOf<String,Any?>("reason" to response.substringAfter(':'));if(localPhoto!=null)body["photoId"]=upload(localPhoto,"incident_scene");repository.request("PUT","$path/resolution",body)}

@@ -93,6 +93,8 @@ import androidx.compose.ui.window.DialogProperties
  val onboarding=controller.onboarding
  if(onboarding!=null){WorkerOnboarding(onboarding,controller,actions);SensorCheckDialog(controller,actions);return}
  BackHandler(enabled=page!=WorkerPage.TODAY&&sheet==null){navigate(WorkerPage.TODAY)}
+ // 4-1 신고 단계의 값. 다음·보내기 버튼을 아래에 고정하려고 여기서 들고 있는다.
+ val reportDraft=rememberReportDraft(state.zone)
  Surface(Modifier.fillMaxSize(),color=CanvasColor){Box(Modifier.fillMaxSize().safeDrawingPadding()){
   Scaffold(containerColor=CanvasColor,contentWindowInsets=WindowInsets(0,0,0,0),snackbarHost={SnackbarHost(snackbar)},topBar={
    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -102,7 +104,8 @@ import androidx.compose.ui.window.DialogProperties
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
    }
   },bottomBar={Column {
-   Box(Modifier.animateContentSize(motionSpec(Motion.PAGE))){if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now,controller.savingCheckIn(controller.now),actions.monitor)}
+   Box(Modifier.animateContentSize(motionSpec(Motion.PAGE))){if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now,controller.savingCheckIn(controller.now),actions.monitor)
+    else if(page==WorkerPage.REPORT&&reportDraft.tab(state)==0)Box(Modifier.fillMaxWidth().background(CanvasColor).padding(horizontal=20.dp,vertical=8.dp)){ReportActions(reportDraft,controller.busy,controller::submitRisk)}}
    Column(Modifier.onSizeChanged{dockHeight=it.height}){
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)
@@ -124,7 +127,7 @@ import androidx.compose.ui.window.DialogProperties
    AnimatedContent(page,Modifier.fillMaxSize(),transitionSpec={if(reducePage)EnterTransition.None togetherWith ExitTransition.None else (fadeIn(tween(Motion.PAGE,delayMillis=Motion.TAP/2,easing=EaseOut))+scaleIn(tween(Motion.PAGE,delayMillis=Motion.TAP/2,easing=EaseOut),initialScale=.98f))togetherWith fadeOut(tween(Motion.TAP))},label="page"){shown->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     when(shown){
      WorkerPage.TODAY->HomePage(state,{controller.now},::open,::navigate,actions.monitor,actions.checkLocation,skippedTasks,{skippedShift=state.todayShift?.id},pinned=true,highRiskCheck=controller.highRiskCheckPending)
-     WorkerPage.REPORT->ReportPage(state,controller.busy,actions,controller::submitRisk,::open,controller::loadMoreRisks)
+     WorkerPage.REPORT->ReportPage(state,controller.busy,actions,controller::submitRisk,::open,controller::loadMoreRisks,reportDraft,pinned=true)
      WorkerPage.RECORDS->RecordsPage(state,{sheet="export"},::open,controller::loadMonth,controller::loadDay,controller::loadMoreTimeline,recordTimeline)
      WorkerPage.SITE->SitePage(actions.siteScan,actions,state.preview,state.zone)
      WorkerPage.PROFILE->ProfilePage(state,::open,{sheet="notifications"})
@@ -137,8 +140,8 @@ import androidx.compose.ui.window.DialogProperties
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
  // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
  val wrap=rememberWrapUp(sheetCall?.id.orEmpty())
- // 1-3에서 고른 값. 본문과 아래 고정 저장 버튼이 같이 본다. 창을 다시 열면 저장된 값부터 시작한다.
- val checklist=key(activeSheet=="checklist"){rememberChecklist(state.checks)}
+ // 1-3에서 고른 값. 본문과 아래 고정 버튼이 같이 본다. 저장 전에 시트를 닫아도 고른 답은 남고(14.1), 저장하면 저장된 값으로 새로 시작한다.
+ val checklist=rememberChecklist(state.checks)
  val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.let{call->when(sheetStage){
   CallStage.INCOMING->{{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
   // 3-5 걷는 중에는 방향 화면을 보다가 바로 누를 수 있게 `도착했어요`를 아래에 고정한다.

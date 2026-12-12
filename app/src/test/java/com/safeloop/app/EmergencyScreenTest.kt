@@ -99,13 +99,26 @@ class EmergencyScreenTest {
         }
         rule.onNodeWithText("확인하러 갈게요").performClick()
         rule.onNodeWithText("119 전화").performClick()
-        assertEquals(listOf("accepted"), responses)
+        // 12/12: 갈 수 없다는 답도 보낼 수 있다.
+        rule.onNodeWithText("지금 갈 수 없어요").performClick()
+        assertEquals(listOf("accepted", "declined"), responses)
         assertEquals(1, dialed)
         // 초대 목록에 없어도 119는 누를 수 있다.
         invited = false
         rule.onNodeWithText("확인하러 갈게요").assertIsNotEnabled()
+        rule.onNodeWithText("지금 갈 수 없어요").assertIsNotEnabled()
         rule.onNodeWithText("119 전화").assertIsEnabled().performClick()
         assertEquals(2, dialed)
+    }
+
+    @Test fun declinedCallStillLetsMeAccept() {
+        val live = WorkerState.live("me", "작업자")
+        val call = WorkerCall("c", subject = "worker", subjectName = "박철수", stage = "peer",
+            recipients = listOf(CallRecipient("me", "가짜 동료", "buddy", "sent", declinedAt = 1L)))
+        rule.setContent { WorkerTheme { Column { IncomingCallActions(call, live, busy = false, onDial = {}) { _, _ -> } } } }
+        // 이미 알렸으면 같은 답을 다시 보내지 않는다. 사정이 바뀌면 수락은 할 수 있다.
+        rule.onNodeWithText("갈 수 없다고 알렸어요").assertIsNotEnabled()
+        rule.onNodeWithText("확인하러 갈게요").assertIsEnabled()
     }
 
     /** 3-3처럼 폴링 문구가 버튼 위에 끼는 경우. */
