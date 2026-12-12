@@ -80,4 +80,23 @@ class TodayPrimaryActionTest {
         rule.onNodeWithText("저장").assertIsEnabled().performClick()
         assertEquals(listOf("확인", "모름", "확인"), saved)
     }
+    // 12/11 B안: 큰 버튼이 여는 할 일의 줄은 두 번째 길이 되지 않는다. 다른 할 일은 줄에서 열 수 있다.
+    @Test fun currentTaskRowIsNotASecondWayIn() {
+        val opened = mutableListOf<String>()
+        val s = working.copy(monitoring = true, buddyId = "buddy", buddyAttendanceId = "buddy-shift")
+        assertEquals("checklist", todayCurrentTask(s))
+        // HomePage는 여러 덩어리를 바로 내보내므로 실제 화면처럼 Column에 넣어야 겹치지 않는다.
+        rule.setContent { WorkerTheme { androidx.compose.foundation.layout.Column { HomePage(s, onSheet = { opened += it }, pinned = true) } } }
+        rule.onNodeWithText("1. 작업 전 3가지 확인").performClick()
+        assertEquals("row1", emptyList<String>(), opened)
+        rule.onNodeWithText("2. 동료와 서로 찍기").performClick()
+        assertEquals(listOf("peer"), opened)
+    }
+
+    @Test fun afterChecksThePeerRowIsTheCurrentTask() {
+        val s = working.copy(monitoring = true, checks = listOf("확인", "확인", "확인"), buddyId = "buddy", buddyAttendanceId = "buddy-shift")
+        assertEquals("peer", todayCurrentTask(s))
+        // 감시가 꺼져 있으면 큰 버튼은 감시 켜기라 어느 줄도 막지 않는다.
+        assertNull(todayCurrentTask(s.copy(monitoring = false)))
+    }
 }

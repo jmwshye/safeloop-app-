@@ -57,6 +57,16 @@ data class WorkerActions(
 }
 
 // 출근하면 감시가 바로 켜지므로 감시 여부와 상관없이 할 일이 남았으면 1-2를 보인다. 감시 상태는 1-2 위쪽에 보인다.
+/**
+ * 출근 직후 아래 큰 버튼이 여는 할 일("checklist" 또는 "peer"). 감시가 꺼져 있으면 큰 버튼은 "감시 켜기"라 null.
+ * 이 할 일의 줄은 누를 수 없게 해서 같은 곳으로 가는 길을 하나로 둔다(12/11 B안).
+ */
+internal fun todayCurrentTask(s:WorkerState):String?=when{
+ !s.monitoring&&!s.preview->null
+ s.checkCount<3->"checklist"
+ !s.peerChecked&&!s.peerUnavailable()->"peer"
+ else->null
+}
 private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.checkCount==3&&(s.peerChecked||s.peerUnavailable()))&&!skipped
 
 // 오늘 탭의 주 버튼 하나. 글자를 크게 써도 스크롤 없이 보이도록 하단 탭 위에 고정한다.
@@ -69,7 +79,7 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
   s.staleShift(now)->"퇴근하기" to {onSheet("checkout")}
   // 감시가 꺼져 있으면 큰 버튼은 "감시 켜기" 하나만 둔다(12/10). 같은 크기 버튼 두 개는 무엇이 먼저인지 알 수 없다. 3가지 확인은 할 일 줄에서 연다.
   showsTasks(s,skipped)&&!s.monitoring&&!s.preview->"감시 켜기" to {onMonitoring(true)}
-  showsTasks(s,skipped)->if(s.checkCount==3)"동료 찍기" to {onSheet("peer")} else "3가지 확인하기" to {onSheet("checklist")}
+  showsTasks(s,skipped)->if(todayCurrentTask(s)=="peer")"동료 찍기" to {onSheet("peer")} else "3가지 확인하기" to {onSheet("checklist")}
   else->return
  }
  Box(Modifier.fillMaxWidth().background(CanvasColor).padding(horizontal=20.dp,vertical=8.dp)){SLButton(action.first,action.second,icon=if(action.first=="감시 켜기")"activity" else null)}
@@ -95,23 +105,27 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
  PageHeading("${clockText(s.todayShift?.start)} 출근했어요","오늘 할 일이\n${left}가지 있어요")
  // 할 일을 하는 동안에도 넘어짐 감지는 돌아야 한다. 꺼져 있으면 여기서 바로 켠다.
  if(s.monitoring)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("움직임 감시 켜짐",fact=true);Text("폰은 몸에 지니고 일해요",fontSize=14.sp,color=Ink)}
- else if(!s.preview)SLCard(color=PaleAmber){Text("움직임 감시가 꺼져 있어요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("꺼져 있으면 넘어져도 동료에게 알리지 못해요. 아래 버튼으로 켜요.",fontSize=14.sp,lineHeight=21.sp,color=Ink)}
+
  SLCard{
-  TaskRow("1. 작업 전 3가지 확인",listOfNotNull("${s.checkCount} / 3 확인",s.checkIssueText()).joinToString(" · "),checksDone,onOpen("checklist"))
+  val current=todayCurrentTask(s)
+  TaskRow("1. 작업 전 3가지 확인",listOfNotNull("${s.checkCount} / 3 확인",s.checkIssueText()).joinToString(" · "),checksDone,onOpen("checklist"),current=current=="checklist")
   if(!s.soloForeman()){
    HorizontalDivider(color=Line)
-   TaskRow("2. 동료와 서로 찍기",peerTaskDetail(s),s.peerChecked,if(s.buddyLeft){{}}else onOpen("peer"),notToday=s.buddyLeft&&!s.peerChecked)
+   TaskRow("2. 동료와 서로 찍기",peerTaskDetail(s),s.peerChecked,if(s.buddyLeft){{}}else onOpen("peer"),notToday=s.buddyLeft&&!s.peerChecked,current=current=="peer")
   }
  }
+ // [12/11 2차] 할 일 목록을 먼저 보이고, 감시 꺼짐 안내는 그것을 켜는 아래 버튼 가까이 둔다.
+ if(!s.monitoring&&!s.preview)SLCard(color=PaleAmber){Text("움직임 감시가 꺼져 있어요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("꺼져 있으면 넘어져도 동료에게 알리지 못해요. 아래 버튼으로 켜요.",fontSize=14.sp,lineHeight=21.sp,color=Ink)}
  if(s.checks.any{it=="개선 필요"||it=="모름"})SmallNote(if(s.siteForeman)"'개선 필요'·'모름' 항목을 직접 살펴 주세요." else "반장님 확인이 필요한 항목이 있어요.",amber=true)
  if(!s.soloForeman())BuddySummary(s)
  Text("건너뛰어도 근무 기록은 그대로 남아요.",fontSize=14.sp,lineHeight=22.sp,color=Muted)
  GhostButton("건너뛰고 작업 시작",onSkip)
 }
 // notToday: 동료가 퇴근해 오늘은 할 수 없는 일. 할 일 수에서 빠지므로 남은 일처럼 화살표를 달지 않는다.
-@Composable private fun TaskRow(title:String,detail:String,done:Boolean,onClick:()->Unit,notToday:Boolean=false){Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled=!notToday,onClick=onClick),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+// current: 아래 큰 버튼이 여는 일. 같은 곳으로 가는 길이 둘이 되지 않게 누를 수 없고 화살표도 없다(12/11 B안).
+@Composable private fun TaskRow(title:String,detail:String,done:Boolean,onClick:()->Unit,notToday:Boolean=false,current:Boolean=false){Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled=!notToday&&!current,onClick=onClick),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
  Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text(title,fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink);Text(detail,fontSize=14.sp,color=Muted)}
- if(done)SLPill("완료",fact=true) else if(notToday)SLPill("오늘은 없음",neutral=true) else SLIcon("chevron",Modifier.size(20.dp),Muted)
+ if(done)SLPill("완료",fact=true) else if(notToday)SLPill("오늘은 없음",neutral=true) else if(!current)SLIcon("chevron",Modifier.size(20.dp),Muted)
 }}
 @Composable private fun BuddySummary(s:WorkerState){SLCard{
  Text("오늘의 안전 동료",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
@@ -162,7 +176,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
  if(Features.TASK_VOICE)SLCard{Text("지금 하는 작업 말하기",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("말로 작업을 기록할 수 있어요. 녹음은 이 폰에만 저장돼요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("말로 작업 남기기",{onSheet("task-voice")},secondary=true,icon="mic")}
  if(s.highRiskTask==null)SLCard{Text("비계·사다리·개구부 작업이에요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("작업 종류와 시작 시각을 기록해요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);SLButton("고위험 작업 시작",{onSheet("high-risk")},secondary=true)}
  else if(!s.monitoring)SLCard(color=PaleAmber){Text("고위험 작업 중이지만 움직임 감시가 꺼져 있어요.",fontSize=15.sp,color=Amber);SLButton("고위험 작업 끝내기",{onSheet("high-risk")},secondary=true)}
- SLCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("움직임 감시",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Switch(s.monitoring,onMonitoring,colors=SwitchDefaults.colors(checkedTrackColor=Brand))};HorizontalDivider(color=Line);Row(Modifier.fillMaxWidth().clickable{onSheet("carried")}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("기기 휴대 상태",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);SLPill(when(s.deviceState){"carried"->"휴대 중";"not_carried"->"미휴대";else->"확인 안 됨"},amber=!s.carried)}}
+ SLCard{SettingSwitch("움직임 감시",s.monitoring,onMonitoring);HorizontalDivider(color=Line);Row(Modifier.fillMaxWidth().clickable{onSheet("carried")}.heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){Text("기기 휴대 상태",Modifier.weight(1f),fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink);SLPill(when(s.deviceState){"carried"->"휴대 중";"not_carried"->"미휴대";else->"확인 안 됨"},amber=!s.carried,fact=s.carried)}}
  SLButton("퇴근하기",{onSheet("checkout")},secondary=true,icon="logout")
 }
 
@@ -195,7 +209,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
 }
 
 fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락자 없음" else if(c.status=="closed")(if(c.closedWithoutResponder)"반장 확인 종료" else "안전 확인 완료") else if(c.status=="accepted")"현장 확인 진행 중" else if(c.stage=="self")"본인 응답 대기" else if(c.isSubject(uid))"동료 응답 대기" else "동료 확인 요청"
-@Composable fun CallSummary(c:WorkerCall,uid:String,onClick:()->Unit){Surface(Modifier.fillMaxWidth().clickable(onClick=onClick),color=if(c.status=="closed")OkSoft else PaleAmber,shape=SignShape){
+@Composable fun CallSummary(c:WorkerCall,uid:String,onClick:()->Unit){Surface(Modifier.fillMaxWidth().clickable(onClick=onClick),color=if(c.status=="closed")Color.White else PaleAmber,shape=SignShape,border=if(c.status=="closed")BorderStroke(1.dp,Line) else null){
  Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
   SLIcon(if(c.status=="closed")"shield" else "bell",tint=if(c.status=="closed")Ok else Amber)
   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(callStatus(c,uid),fontSize=15.sp,fontWeight=FontWeight.Bold,color=if(c.status=="closed")Ok else Amber);Text(listOf(c.createdAt.takeIf{it>0}?.let{whenText(it)},if(c.isSubject(uid))"내 호출" else "${c.subjectName} 님",c.zone).filterNotNull().filter{it.isNotBlank()}.joinToString(" · "),fontSize=13.sp,color=Muted)};SLIcon("chevron",Modifier.size(17.dp),Muted)
@@ -203,7 +217,7 @@ fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락�
 }}
 
 @Composable fun EventRow(e:WorkerEvent,preview:Boolean){Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(12.dp)){
- Box(Modifier.size(30.dp).background(if(e.estimate)PaleAmber else OkSoft,CircleShape),contentAlignment=Alignment.Center){SLIcon(if(e.estimate)"activity" else "check",Modifier.size(15.dp),if(e.estimate)Amber else Ok)}
+ EvidenceMark(e.estimate)
  Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(e.title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);if(e.detail.isNotBlank())Text(e.detail,fontSize=14.sp,lineHeight=21.sp,color=Muted);SLPill(if(e.estimate)"시스템이 추정" else "사람이 확인",amber=e.estimate,fact=!e.estimate,estimate=e.estimate)};Text(clockText(e.time),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
 }}
 
@@ -222,7 +236,7 @@ fun callStatus(c:WorkerCall,uid:String)=if(c.serverStatus=="unanswered")"수락�
   PhotoCapture(photo,"위험 요소를 찍어요","사람이 아니라 위험한 곳만 찍어요"){actions.capture("risk_before","new")}
   SLField("위치",zone,{zone=it},"예: 101동 1층 동측 개구부")
   if(note.isNotBlank())SLCard{Text("들은 내용",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);SLField("고칠 내용이 있으면 고쳐 주세요",note,{note=it},singleLine=false)}
-  SLCard{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("이름 숨기기",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("사업주에게 신고자가 보이지 않아요",fontSize=14.sp,color=Muted)};Switch(anonymous,{anonymous=it},colors=SwitchDefaults.colors(checkedTrackColor=Brand))}}
+  SLCard{SettingSwitch("이름 숨기기",anonymous,{anonymous=it},detail="사업주에게 신고자가 보이지 않아요")}
   SLButton(if(busy)"신고를 저장하고 있어요…" else if(category.isBlank())"종류를 고르면 보낼 수 있어요" else "신고 보내기",{onSubmit(title,zone,category,note,anonymous,photo){title="";note="";photo=null;category="";setTab(1)}},enabled=!busy&&zone.isNotBlank()&&category.isNotBlank(),icon=if(category.isBlank())null else "arrow")
   GhostButton(if(s.risks.isEmpty())"현장 위험 현황 보기" else "현장 위험 현황으로 돌아가기",{setTab(1)})
  }else{
@@ -259,10 +273,10 @@ private fun riskStatusLabel(risk:WorkerRisk)=when(risk.status){"verified"->"재�
   };if(noWage)Text("일당은 출근할 때 기록돼요. 지금 적으면 다음 출근부터 합계에 들어가요.",fontSize=14.sp,lineHeight=21.sp,color=Muted) else if(entries.any{!it.wageKnown})Text("일당 미입력 ${entries.count{!it.wageKnown}}건은 합계에서 제외",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Amber);Text("예상 금액은 실제 지급액·법정 수당과 다를 수 있어요.",fontSize=14.sp,lineHeight=21.sp,color=Muted)}
   SLCard {
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("${yearMonth.year}년 ${yearMonth.monthValue}월",Modifier.weight(1f),fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);IconButton({month=yearMonth.minusMonths(1).toString();selectedDay=YearMonth.parse(month).atDay(1).toString()}){SLIcon("back",Modifier.size(17.dp),Muted,description="이전 달")};IconButton({month=yearMonth.plusMonths(1).toString();selectedDay=YearMonth.parse(month).atDay(1).toString()}){SLIcon("chevron",Modifier.size(17.dp),Muted,description="다음 달")}}
-   Row(Modifier.fillMaxWidth()){listOf("일","월","화","수","목","금","토").forEachIndexed{i,label->Text(label,Modifier.weight(1f),fontSize=13.sp,textAlign=TextAlign.Center,color=if(i==0)Danger.copy(alpha=.6f)else Muted)}}
+   Row(Modifier.fillMaxWidth()){listOf("일","월","화","수","목","금","토").forEachIndexed{i,label->Text(label,Modifier.weight(1f),fontSize=13.sp,textAlign=TextAlign.Center,color=Muted)}}
    val offset=yearMonth.atDay(1).dayOfWeek.value%7;val cells=((offset+yearMonth.lengthOfMonth()+6)/7)*7
-   repeat(cells/7){week->Row(Modifier.fillMaxWidth()){repeat(7){dow->val day=week*7+dow-offset+1;val date=if(day in 1..yearMonth.lengthOfMonth())yearMonth.atDay(day).toString()else null;val worked=entries.any{it.day==date};Box(Modifier.weight(1f).height(42.dp),contentAlignment=Alignment.Center){if(date!=null)Box(Modifier.size(33.dp).background(if(date==selectedDay)Brand else if(worked)OkSoft else Color.Transparent,CircleShape).clickable{selectedDay=date},contentAlignment=Alignment.Center){Text("$day",fontSize=14.sp,fontWeight=if(worked||date==selectedDay)FontWeight.Bold else FontWeight.Normal,color=if(date==selectedDay)Color.White else if(worked)Ok else if(dow==0)Danger.copy(alpha=.65f)else Ink)}}}}}
-   HorizontalDivider(color=Line);Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Box(Modifier.size(10.dp).background(OkSoft,CircleShape).border(1.5.dp,Ok,CircleShape));Text("근로 기록이 있는 날",fontSize=13.sp,color=Muted)}
+   repeat(cells/7){week->Row(Modifier.fillMaxWidth()){repeat(7){dow->val day=week*7+dow-offset+1;val date=if(day in 1..yearMonth.lengthOfMonth())yearMonth.atDay(day).toString()else null;val worked=entries.any{it.day==date};Box(Modifier.weight(1f).height(42.dp),contentAlignment=Alignment.Center){if(date!=null)Box(Modifier.size(38.dp).background(if(date==selectedDay)Brand else if(worked)OkSoft else Color.Transparent,TagShape).clickable{selectedDay=date},contentAlignment=Alignment.Center){Text("$day",fontSize=14.sp,fontWeight=if(worked||date==selectedDay)FontWeight.Bold else FontWeight.Normal,color=if(date==selectedDay)Color.White else if(worked)Ok else Ink)}}}}}
+   HorizontalDivider(color=Line);Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Box(Modifier.size(12.dp).background(OkSoft,TagShape).border(1.5.dp,Ok,TagShape));Text("근로 기록이 있는 날",fontSize=13.sp,color=Muted)}
   }
   SectionHeading("${LocalDate.parse(selectedDay).monthValue}월 ${LocalDate.parse(selectedDay).dayOfMonth}일의 기록")
   val day=entries.firstOrNull{it.day==selectedDay}

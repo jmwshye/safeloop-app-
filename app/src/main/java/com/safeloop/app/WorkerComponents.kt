@@ -1,5 +1,6 @@
 package com.safeloop.app
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -70,6 +71,8 @@ val TagShape=RoundedCornerShape(3.dp)
 val Frame=Color(0xFF2A3036)
 // [시안] 고르기 전 선택지·입력 칸의 테두리. 햇빛 아래에서도 칸이 보이도록 흰 판 대비 4.6:1.
 val OptionLine=Color(0xFF6E767D)
+/** 안전 타임라인에서 아직 확인되지 않은(대기) 기록 점 */
+val PendingMark=Color(0xFF7A8896)
 
 @Composable fun WorkerTheme(content: @Composable () -> Unit){MaterialTheme(colorScheme=lightColorScheme(primary=Brand,onPrimary=Color.White,secondary=Brand,background=CanvasColor,surface=Color.White,onSurface=Ink,onBackground=Ink,outline=Line,error=Danger,primaryContainer=BrandSoft,onPrimaryContainer=Brand)){ProvideTextStyle(KoreanText,content)}}
 
@@ -178,7 +181,7 @@ fun Modifier.hideWhenClipped():Modifier=layout{measurable,constraints->
 // 시각표. 실선 점은 사람이 확인, 점선 점은 시스템이 추정
 @Composable fun TimelineRow(time:String,title:String,detail:String?=null,estimate:Boolean=false,pending:Boolean=false,onClick:(()->Unit)?=null,extra:@Composable ColumnScope.()->Unit={}){Row(Modifier.fillMaxWidth().then(if(onClick!=null)Modifier.clickable(onClick=onClick)else Modifier).padding(vertical=9.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
  Text(time,Modifier.widthIn(min=46.dp),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted,maxLines=1,softWrap=false)
- Box(Modifier.padding(top=5.dp).size(12.dp).then(if(estimate)Modifier.drawBehind{val w=2.dp.toPx();drawCircle(Amber,size.minDimension/2-w/2,style=Stroke(width=w,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(),2.dp.toPx()))))}else Modifier.background(if(pending)Color(0xFF7A8896)else Brand,CircleShape)))
+ Box(Modifier.padding(top=5.dp).size(12.dp).then(if(estimate)Modifier.drawBehind{val w=2.dp.toPx();drawCircle(Amber,size.minDimension/2-w/2,style=Stroke(width=w,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(),2.dp.toPx()))))}else Modifier.background(if(pending)PendingMark else Brand,CircleShape)))
  Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.Bold,color=Ink);if(detail!=null)Text(detail,fontSize=14.sp,lineHeight=21.sp,color=Muted);extra()}
 }}
 @Composable fun TimelineLegend(){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("사람이 확인",fact=true);SLPill("시스템이 추정",amber=true,estimate=true)}}
@@ -212,8 +215,8 @@ object PhotoLoading
   PhotoLoading->Box(shape.background(NeutralFill))
  }
 }
-@Composable fun PhotoCapture(path:String?,title:String="현장 사진 촬영",hint:String="위험 위치와 주변이 잘 보이게 찍어 주세요.",onCapture:()->Unit){if(path!=null){PhotoPreview(reviewPathOf(path));NoteText("기록에 저장할 때 얼굴은 자동으로 가려요.");TextButton(onCapture,Modifier.fillMaxWidth()){SLIcon("camera",Modifier.size(16.dp));Spacer(Modifier.width(6.dp));Text("사진 다시 촬영",fontSize=14.sp)}}else Surface(Modifier.fillMaxWidth().height(160.dp).clickable(onClick=onCapture),color=CanvasColor,shape=SignShape,border=BorderStroke(1.dp,Line)){
- Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){SLIcon("camera",Modifier.size(30.dp),Ink);Spacer(Modifier.height(10.dp));Text(title,fontSize=15.sp,fontWeight=FontWeight.Bold,color=Ink);Spacer(Modifier.height(5.dp));Text(hint,fontSize=13.sp,color=Muted)}
+@Composable fun PhotoCapture(path:String?,title:String="현장 사진 촬영",hint:String="위험 위치와 주변이 잘 보이게 찍어 주세요.",onCapture:()->Unit){if(path!=null){PhotoPreview(reviewPathOf(path));NoteText("기록에 저장할 때 얼굴은 자동으로 가려요.");TextButton(onCapture,Modifier.fillMaxWidth()){SLIcon("camera",Modifier.size(16.dp));Spacer(Modifier.width(6.dp));Text("사진 다시 촬영",fontSize=14.sp)}}else Surface(Modifier.fillMaxWidth().height(160.dp).clickable(onClick=onCapture),color=Color.White,shape=SignShape,border=BorderStroke(1.5.dp,OptionLine)){
+ Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){SLIcon("camera",Modifier.size(30.dp),Ink);Spacer(Modifier.height(10.dp));Text(title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Spacer(Modifier.height(4.dp));Text(hint,fontSize=14.sp,color=Muted)}
 }}
 /**
  * 안전 상태 표지판(초록 판, 흰 글자). 움직임 감시가 켜져 있을 때 `오늘` 화면에 하나만 둔다.
@@ -230,6 +233,20 @@ object PhotoLoading
 /** 상단 바의 근무 상태. 모든 화면에 보이므로 판을 채우지 않고 작은 네모와 글자로만 둔다. 주의 상태는 SLPill(amber)를 쓴다. */
 @Composable fun HeaderStatus(text:String,on:Boolean){val tint=tone(if(on)Ok else Muted)
  Row(Modifier.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Box(Modifier.size(8.dp).background(tint));Text(text,fontSize=14.sp,fontWeight=FontWeight.Bold,color=tint,maxLines=1)}
+}
+/**
+ * [12/11 2차] 켜고 끄는 설정 한 줄. 알림 설정·움직임 감시·이름 숨기기가 모두 이 모양을 쓴다.
+ * 제목 16sp SemiBold, 설명 14sp 보조 글자, 오른쪽 스위치. 줄 전체를 눌러도 바뀐다(56dp 이상, 장갑 고려).
+ */
+@Composable fun SettingSwitch(title:String,checked:Boolean,onChange:(Boolean)->Unit,detail:String?=null,enabled:Boolean=true){
+ Row(Modifier.fillMaxWidth().heightIn(min=56.dp).toggleable(checked,enabled,role=Role.Switch,onValueChange=onChange),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+  Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink);if(detail!=null)Text(detail,fontSize=14.sp,lineHeight=20.sp,color=Muted)}
+  Switch(checked,null,enabled=enabled,colors=SwitchDefaults.colors(checkedTrackColor=Brand,uncheckedBorderColor=OptionLine,uncheckedThumbColor=OptionLine))
+ }
+}
+/** [12/11 2차] 기록 한 줄의 표시. 사람이 확인 = 실선 네모 + 체크, 시스템이 추정 = 점선 네모 + 파형. SLPill과 같은 말을 쓴다. */
+@Composable fun EvidenceMark(estimate:Boolean){val tint=if(estimate)Amber else Ok
+ Box(Modifier.size(30.dp).background(Color.White,TagShape).then(if(estimate)Modifier.drawBehind{val w=1.5.dp.toPx();drawRoundRect(tint,topLeft=Offset(w/2,w/2),size=Size(size.width-w,size.height-w),cornerRadius=CornerRadius(3.dp.toPx()),style=Stroke(width=w,pathEffect=PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(),3.dp.toPx()))))}else Modifier.border(1.5.dp,tint,TagShape)),contentAlignment=Alignment.Center){SLIcon(if(estimate)"activity" else "check",Modifier.size(16.dp),tint)}
 }
 // 경고 테이프. 긴급 화면에만 쓴다.
 @Composable fun TapeStrip(){Canvas(Modifier.fillMaxWidth().height(16.dp)){drawRect(Color(0xFFFFC20E));val band=14.dp.toPx();var x=-size.height;while(x<size.width){drawPath(Path().apply{moveTo(x,size.height);lineTo(x+size.height,0f);lineTo(x+size.height+band,0f);lineTo(x+band,size.height);close()},Ink);x+=band*2}}}

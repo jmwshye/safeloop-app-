@@ -143,7 +143,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
 // 6-1 알림 설정. 긴급 안전 확인은 끄기 전에 한 번 더 묻고, 꺼져 있으면 계속 알린다(U17).
 @Composable fun NotificationSwitches(emergency:Boolean,site:Boolean,busy:Boolean,onChange:(Boolean,Boolean)->Unit){
  var confirmOff by rememberSaveable{mutableStateOf(false)}
- Row(verticalAlignment=Alignment.CenterVertically){Text("긴급 안전 확인",Modifier.weight(1f),color=Ink);Switch(emergency&&!confirmOff,{on->if(on){confirmOff=false;if(!emergency)onChange(true,site)}else confirmOff=true},enabled=!busy)}
+ SettingSwitch("긴급 안전 확인",emergency&&!confirmOff,{on->if(on){confirmOff=false;if(!emergency)onChange(true,site)}else confirmOff=true},detail="동료가 응답하지 않을 때 오는 호출",enabled=!busy)
  if(confirmOff)SLCard(color=PaleAmber){
   Text("긴급 안전 확인을 끌까요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
   Text("끄면 동료가 응답하지 않을 때 오는 호출을 휴대폰 알림으로 받지 못해요. 내 움직임 감시와 119 전화는 그대로예요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)
@@ -151,7 +151,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
   SLButton("켜 두기",{confirmOff=false},secondary=true)
  }
  else if(!emergency)SmallNote("긴급 안전 확인이 꺼져 있어요. 동료 호출을 휴대폰 알림으로 받지 못해요.",amber=true)
- Row(verticalAlignment=Alignment.CenterVertically){Text("현장 점검·조치 알림",Modifier.weight(1f),color=Ink);Switch(site,{onChange(emergency,it)},enabled=!busy)}
+ SettingSwitch("현장 점검·조치 알림",site,{onChange(emergency,it)},enabled=!busy)
 }
 
 // 3-2 응답 완료
@@ -332,7 +332,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
   if(risk.status=="verified")TimelineRow(clockText(risk.verifiedAt),"재확인 완료"+(risk.verifierName?.let{" · $it"}?:""))
   if(risk.status=="resolved")TimelineRow("대기","다른 동료의 재확인","신고한 사람과 조치한 사람은 확인할 수 없어요",pending=true)
  }
- if(risk.status=="open"){PhotoCapture(after,"조치 후 사진 찍기","고친 곳이 잘 보이게 찍어 주세요."){actions.capture("risk_after",risk.id)};SLButton("조치 완료 기록",{after?.let{c.fixRisk(risk.id,it)}},enabled=!c.busy&&after!=null)}
+ if(risk.status=="open"){PhotoCapture(after,"조치 후 사진 찍기","고친 곳이 잘 보이게 찍어 주세요."){actions.capture("risk_after",risk.id)};SLButton(if(after==null)"사진을 찍으면 기록할 수 있어요" else "조치 완료 기록",{after?.let{c.fixRisk(risk.id,it)}},enabled=!c.busy&&after!=null)}
  if(risk.status=="resolved"){
   if(c.state.preview)GhostButton("체험: 동료가 재확인한 모습 보기",{c.simulateRecheck(risk.id)},enabled=!c.busy)
   else SLButton("재확인하기",{c.recheckRisk(risk.id)},enabled=!c.busy&&risk.canRecheck)

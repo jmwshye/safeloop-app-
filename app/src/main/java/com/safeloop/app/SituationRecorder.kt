@@ -116,13 +116,7 @@ object SituationRecorder {
 @Composable fun SituationSetting() {
     val context = LocalContext.current
     var on by remember { mutableStateOf(SituationRecorder.enabled(context)) }
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-            Text("도움 요청 때 상황 녹화", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text("소리 없이 30초. 이 폰에만 저장해요", fontSize = 14.sp, color = Muted)
-        }
-        androidx.compose.material3.Switch(on, { on = it; SituationRecorder.setEnabled(context, it) })
-    }
+    SettingSwitch("도움 요청 때 상황 녹화", on, { on = it; SituationRecorder.setEnabled(context, it) }, detail = "소리 없이 30초. 이 폰에만 저장해요")
     if (recordingPlan(on, SituationRecorder.cameraAllowed(context)) == RecordingPlan.NO_CAMERA)
         SmallNote("카메라 권한이 없어 지금은 녹화하지 않아요. 휴대폰 설정에서 카메라를 허용하면 녹화해요.", amber = true)
 }

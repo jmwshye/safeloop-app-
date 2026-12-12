@@ -15,14 +15,10 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 
@@ -172,10 +168,7 @@ internal fun speechCandidates(results: Bundle?): List<String> {
 @Composable fun VoiceSetting() {
     val context = LocalContext.current
     var on by remember { mutableStateOf(SafetySpeech.enabled(context)) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("음성 안내", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Switch(on, { on = it; SafetySpeech.setEnabled(context, it) }, colors = SwitchDefaults.colors(checkedTrackColor = Brand))
-    }
+    SettingSwitch("음성 안내", on, { on = it; SafetySpeech.setEnabled(context, it) }, detail = "확인 요청을 소리로 읽어 줘요")
     if (on) SLButton("음성 들어보기", { SafetySpeech.say(context, SafetySpeech.SELF_CHECK) }, secondary = true)
     if (SafetySpeech.unavailable) SmallNote("이 폰에서 한국어 음성을 쓸 수 없어요. 진동과 소리로 알려 드려요.", amber = true)
 }
