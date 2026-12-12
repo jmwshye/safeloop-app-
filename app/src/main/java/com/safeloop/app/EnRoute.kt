@@ -159,22 +159,36 @@ class Trail(private val stepM: Double = 2.0, private val maxPoints: Int = 300) {
 /**
  * 아래 판(단면)을 펼칠지. 동 안쪽으로 2번 연속 들어오면 펼치고, 테두리에서 충분히 멀어진 채 3번 연속이면 접는다.
  * 펼친 뒤 실내에서 GPS가 끊기거나 오차가 커지는 것은 정상이라 접지 않는다.
+ *
+ * 실제 폰(12/12)에서 건물 안 GPS 오차는 30~60m가 흔했다. 그래서 오차 30~60m는 점 가운데가 동 안일 때만 "안"으로 센다.
+ * 계단을 오르면 건물 안이 거의 확실하므로, 수락 뒤 기압으로 3m 넘게 올랐고 오차 안에서 동에 닿으면 바로 펼친다.
  */
 class ZoneGate {
     var open = false; private set
     private var inCount = 0
     private var outCount = 0
 
-    fun step(signedDistM: Double?, accuracyM: Double?): Boolean {
-        if (signedDistM == null || accuracyM == null || accuracyM > 30.0) return open
+    fun step(signedDistM: Double?, accuracyM: Double?, climbM: Double? = null): Boolean {
+        if (!open && climbM != null && climbM >= CLIMB_OPEN_M && signedDistM != null && accuracyM != null && signedDistM >= -min(accuracyM, 100.0)) {
+            open = true; outCount = 0; return open
+        }
+        if (signedDistM == null || accuracyM == null) return open
         if (!open) {
-            if (signedDistM >= -min(accuracyM, 10.0)) inCount++ else inCount = 0
+            if (accuracyM > 60.0) return open
+            val inside = if (accuracyM <= 30.0) signedDistM >= -min(accuracyM, 10.0) else signedDistM >= 0.0
+            if (inside) inCount++ else inCount = 0
             if (inCount >= 2) { open = true; outCount = 0 }
         } else {
+            if (accuracyM > 30.0) return open
             if (signedDistM < -(max(accuracyM, 10.0) + 10.0)) outCount++ else outCount = 0
             if (outCount >= 3) { open = false; inCount = 0 }
         }
         return open
+    }
+
+    companion object {
+        /** 수락 뒤 이만큼 오르면 건물 안으로 본다(m). 기압 잡음(약 ±1m)보다 크게 잡았다. */
+        const val CLIMB_OPEN_M = 3.0
     }
 }
 

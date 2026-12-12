@@ -84,6 +84,28 @@ class EnRouteTest {
         assertTrue(g.step(-25.0, 8.0)); assertTrue(g.step(-25.0, 8.0)); assertFalse(g.step(-25.0, 8.0))
     }
 
+    @Test fun zoneGateOpensIndoorsWithTheUsualIndoorGpsError() {
+        // 실제 폰(12/12): 건물 안 GPS 오차 49m. 점 가운데가 동 안이면 연다.
+        val g = ZoneGate()
+        assertFalse(g.step(5.0, 49.0))
+        assertTrue(g.step(5.0, 49.0))
+        // 오차 30m가 넘으면 점 가운데가 밖(-5m)인 값은 안으로 세지 않는다
+        val edge = ZoneGate()
+        repeat(3) { assertFalse(edge.step(-5.0, 49.0)) }
+        // 60m 넘게 틀린 값으로는 열지 않는다
+        val far = ZoneGate()
+        repeat(3) { assertFalse(far.step(5.0, 80.0)) }
+    }
+
+    @Test fun climbingStairsOpensTheSectionNearTheBuilding() {
+        // 계단으로 3m 넘게 올랐고, 오차(80m) 안에서 동에 닿으면 바로 연다
+        assertTrue(ZoneGate().step(-40.0, 80.0, climbM = 3.5))
+        // 덜 올랐으면 열지 않는다
+        assertFalse(ZoneGate().step(-40.0, 80.0, climbM = 1.5))
+        // 다른 건물(200m 밖)에서 오른 것이면 열지 않는다
+        assertFalse(ZoneGate().step(-200.0, 20.0, climbM = 6.0))
+    }
+
     @Test fun zoneGateDoesNotFlickerAtTheEdge() {
         val g = ZoneGate()
         g.step(0.0, 5.0); g.step(0.0, 5.0)
