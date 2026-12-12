@@ -2,7 +2,7 @@ import { KIND_LABEL } from '../data/demo';
 import { elapsed, hhmm, longDate, RISK_CATEGORY_LABEL, STATUS_LABEL } from '../format';
 import type { SitePlan, SiteSnapshot } from '../types';
 import { kstDate, zoneBoard } from '../zoneBoard';
-import { Badge, Basis, Card, Empty, PageHead, Stat } from '../components/ui';
+import { Badge, Basis, Card, Empty, PageHead } from '../components/ui';
 import { CallSteps } from './CallDetail';
 import type { Route } from '../App';
 
@@ -18,7 +18,19 @@ export function Dashboard({ s, plan, now, go }: { s: SiteSnapshot; plan: SitePla
 
   return (
     <>
-      <PageHead eyebrow={longDate(now)} title="현장 대시보드" desc={`${s.site.name} · 현장 코드 ${s.site.code}`} />
+      <PageHead title="현장 대시보드" desc={`${longDate(now)} · ${s.site.name} · 현장 코드 ${s.site.code}`} />
+
+      {/* 12/12 개편: 화면에서 가장 먼저 읽히는 것 하나. 호출이 있으면 "지금 대응할 것", 없으면 조용한 한 줄. */}
+      {active.length > 0 ? (
+        <h2 className="focus-label">지금 대응할 것 · {active.length}건</h2>
+      ) : (
+        <section className="calm" aria-live="polite">
+          <h2>지금 진행 중인 호출이 없어요</h2>
+          <p>
+            현장에 {working}명 · 동료 교차 확인 {c.crossChecked}/{c.attended}명 · 미조치 위험 {c.openRisks}건
+          </p>
+        </section>
+      )}
 
       {active.map((i) => (
         <button key={i.id} className="alert-call" onClick={() => go({ page: 'call', id: i.id })}>
@@ -40,26 +52,39 @@ export function Dashboard({ s, plan, now, go }: { s: SiteSnapshot; plan: SitePla
         </button>
       ))}
 
-      <div className="stats">
-        <Stat label="지금 현장에" value={working} unit={`명 / 등록 ${c.members}명`} foot={`오늘 출근 ${c.attended}명`} meter={c.members ? working / c.members : 0} />
-        <Stat
-          label="동료 교차 확인"
-          value={c.photoConfirmed}
-          unit={`명 사진 · ${c.crossChecked - c.photoConfirmed}명 말로`}
-          foot={c.attended - c.crossChecked > 0 ? `${c.attended - c.crossChecked}명 아직 확인 전` : '출근자 모두 확인'}
-          meter={c.attended ? c.crossChecked / c.attended : 0}
-          tone="ok"
-        />
-        <Stat label="미조치 위험" value={c.openRisks} unit="건" foot={openRisks[0] ? `가장 오래된 것 ${elapsed(openRisks[0].createdAt, now)}` : '없음'} tone={c.openRisks ? 'warn' : 'neutral'} />
-        <Stat
-          label="오늘 안전 호출"
-          value={today.length}
-          unit={`건 · 충격 감지 ${impacts} · 도움 요청 ${today.length - impacts}`}
-          foot={active.length ? `${active.length}건 진행 중` : `동료를 부른 것 ${today.filter((i) => i.recipients.length).length}건`}
-          tone={active.length ? 'danger' : 'neutral'}
-        />
-      </div>
+      {/* 숫자 카드 네 장 대신 한 줄 요약. 호출이 있을 때는 위 판이 중심이고, 이 줄은 참고로만 읽힌다. */}
+      <dl className="summary-line">
+        <div>
+          <dt>지금 현장에</dt>
+          <dd>
+            {working}명 <span>등록 {c.members}명 · 오늘 출근 {c.attended}명</span>
+          </dd>
+        </div>
+        <div>
+          <dt>동료 교차 확인</dt>
+          <dd>
+            {c.crossChecked}명{' '}
+            <span>
+              사진 {c.photoConfirmed} · 말로 {c.crossChecked - c.photoConfirmed}
+              {c.attended - c.crossChecked > 0 ? ` · ${c.attended - c.crossChecked}명 확인 전` : ''}
+            </span>
+          </dd>
+        </div>
+        <div className={c.openRisks ? 'warn' : ''}>
+          <dt>미조치 위험</dt>
+          <dd>
+            {c.openRisks}건 <span>{openRisks[0] ? `가장 오래된 것 ${elapsed(openRisks[0].createdAt, now)}` : '없음'}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>오늘 안전 호출</dt>
+          <dd>
+            {today.length}건 <span>충격 감지 {impacts} · 도움 요청 {today.length - impacts}</span>
+          </dd>
+        </div>
+      </dl>
 
+      <h2 className="section-label">{active.length ? '호출이 끝나면 볼 것' : '오늘 볼 것'}</h2>
       <div className="grid-main">
         <Card title="동(구역)별 지금" sub="이름 없이 숫자만" action={<button className="btn-ghost" onClick={() => go({ page: 'zones' })}>현황판 →</button>}>
           {rows.length === 0 ? (
