@@ -1,6 +1,23 @@
 package com.safeloop.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,27 +40,75 @@ import androidx.compose.ui.unit.sp
 
 private val WarnInk=Color(0xFF5E3A00)
 
-// 1-3 작업 전 3가지. 고른 값은 아래 고정 저장 버튼과 함께 쓰므로 WorkerApp에서 가진다.
-@Composable fun rememberChecklist(checks:List<String>)=remember(checks){mutableStateOf(checks)}
-@Composable fun ChecklistSheet(choice:MutableState<List<String>>){var values by choice
- ScreenHead("3가지만 확인해요")
- // 고르기 전에 봐야 '모름'을 편하게 고른다(12/10). 다 고른 뒤 맨 아래에서 보면 늦다.
- SmallNote("잘 모르면 '모름'을 고르세요. 반장님께 확인 요청이 가고, 불이익은 없어요.")
- listOf("1. 추락 위험 구역을 확인했어요","2. 바닥·개구부·안전난간 상태","3. 안전모·턱끈·안전대 착용").forEachIndexed{i,title->SLCard{
-  Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
-  // 장갑 낀 손으로 누르므로 터치 기준(48)보다 크게 52로 둔다(12/10).
-  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("확인","개선 필요","모름").forEach{v->val on=values[i]==v
-   Box(Modifier.weight(1f).height(52.dp).background(if(!on)NeutralFill else if(v=="확인")Ok else WarningYellow,RoundedCornerShape(12.dp)).selectable(on,role=Role.RadioButton){values=values.mapIndexed{index,old->if(index==i)v else old}},contentAlignment=Alignment.Center){Text(v,fontSize=15.sp,fontWeight=FontWeight.Bold,color=if(!on)Muted else if(v=="확인")Color.White else Ink,maxLines=1,softWrap=false)}
-  }}
- }}
+// 1-3 작업 전 3가지(12/12 개편, DESIGN.md 13장). 한 화면에 질문 하나만 묻는다.
+// 세 답은 마지막 질문에서 한 번에 저장한다. 서버 요청 형식은 바뀌지 않는다.
+// 고른 값과 지금 질문은 아래 고정 버튼과 함께 쓰므로 WorkerApp에서 가진다.
+class ChecklistDraft(initial:List<String>){
+ var values by mutableStateOf(initial)
+ /** 지금 보이는 질문(0~2). 다시 열면 아직 답하지 않은 첫 질문부터 보인다. */
+ var step by mutableIntStateOf(initial.indexOfFirst{it.isBlank()}.coerceAtLeast(0))
+ fun pick(index:Int,value:String){values=values.mapIndexed{i,old->if(i==index)value else old}}
 }
-/** 1-3 아래 고정. 세 개를 다 고르기 전에는 왜 못 누르는지 몇 개 남았는지로 알려 준다(12/10). */
-@Composable fun ChecklistActions(choice:MutableState<List<String>>,busy:Boolean,onSave:(List<String>)->Unit){
- val done=checklistDone(choice.value)
- SLButton(checklistSaveLabel(done),{onSave(choice.value)},enabled=!busy&&done==3)
+@Composable fun rememberChecklist(checks:List<String>)=remember(checks){ChecklistDraft(checks)}
+internal class CheckQuestion(val short:String,val title:String,val look:String)
+internal val checkQuestions=listOf(
+ CheckQuestion("추락 위험 구역","오늘 일하는 곳의 추락 위험 구역을 확인했나요?","안전대 걸 곳과 출입 금지 표시를 봐 주세요."),
+ CheckQuestion("바닥·개구부·난간","바닥과 개구부, 안전난간은 괜찮은가요?","덮개 없는 구멍, 빠진 난간, 걸려 넘어질 자재가 있는지 봐 주세요."),
+ CheckQuestion("보호구","안전모·턱끈·안전대를 제대로 착용했나요?","턱끈을 채우고 안전대 고리를 걸 수 있는지 봐 주세요."))
+/** 기록에 남는 값 to 화면에 보이는 답. 기록 값(확인·개선 필요·모름)은 서버·관리자 화면과 같다. */
+internal val checkAnswers=listOf("확인" to "확인했어요","개선 필요" to "고쳐야 해요","모름" to "잘 모르겠어요")
+
+@Composable fun ChecklistSheet(draft:ChecklistDraft){
+ val reduce=reduceMotion()
+ val step=draft.step
+ // 폰의 뒤로 버튼은 이전 질문으로 간다. 첫 질문에서만 시트를 닫는다(DESIGN.md 14.1).
+ BackHandler(enabled=step>0){draft.step--}
+ Row(Modifier.fillMaxWidth().semantics{contentDescription="3개 중 ${step+1}번째 질문"},horizontalArrangement=Arrangement.spacedBy(4.dp)){repeat(3){i->Box(Modifier.weight(1f).height(4.dp).background(tone(if(i<=step)Brand else Line)))}}
+ // 다음 질문은 오른쪽에서, 이전 질문은 왼쪽에서 들어온다(DESIGN.md 7장). 움직임 줄이기를 켜면 바로 바뀐다.
+ AnimatedContent(step,Modifier.fillMaxWidth(),transitionSpec={
+  if(reduce)EnterTransition.None togetherWith ExitTransition.None
+  else{val dir=if(targetState>initialState)1 else -1
+   (slideInHorizontally(tween(Motion.PAGE,easing=EaseOut)){dir*it/10}+fadeIn(tween(Motion.PAGE,easing=EaseOut))) togetherWith (slideOutHorizontally(tween(Motion.EXIT)){-dir*it/10}+fadeOut(tween(Motion.EXIT)))}
+ },label="check-step"){i->
+  val q=checkQuestions[i]
+  Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+   // 질문이 바뀌면 TalkBack이 번호와 이름을 읽어 준다(14.3).
+   Text("${i+1} / 3 · ${q.short}",Modifier.semantics{liveRegion=LiveRegionMode.Polite},fontSize=15.sp,fontWeight=FontWeight.Bold,color=Brand)
+   Text(q.title,fontSize=23.sp,lineHeight=31.sp,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.4).sp)
+   Text(q.look,fontSize=15.sp,lineHeight=22.sp,color=Muted)
+   // 작은 폰(360x640)에서도 스크롤 없이 세 답이 다 보이게 한 줄에 나란히 둔다.
+   Row(Modifier.fillMaxWidth().padding(top=4.dp).height(IntrinsicSize.Min).selectableGroup(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    checkAnswers.forEach{(value,label)->CheckAnswer(label,value,draft.values[i]==value,Modifier.weight(1f).fillMaxHeight()){draft.pick(i,value)}}
+   }
+   // '모름'을 편하게 고르게 하는 안내(12/10)는 첫 질문에만, 답 바로 아래에 둔다. 위에 두면 360x640 폰에서 답이 아래 버튼에 가려졌다(12/12).
+   if(i==0&&draft.values[i]!="개선 필요")SmallNote("잘 모르면 '잘 모르겠어요'를 고르세요. 반장님께 확인 요청이 가고, 불이익은 없어요.")
+   if(draft.values[i]=="개선 필요")SmallNote("고친 뒤에 일을 시작해 주세요.",amber=true)
+  }
+ }
+}
+// 장갑 낀 손으로 누르므로 칸을 크게(높이 72 이상) 둔다. 답마다 색에 뜻이 있다(확인=초록, 나머지=노랑).
+@Composable private fun CheckAnswer(label:String,value:String,on:Boolean,modifier:Modifier,onPick:()->Unit){
+ val ink=tone(if(on&&value=="확인")Color.White else Ink)
+ Column(modifier.heightIn(min=72.dp).background(tone(if(!on)Color.White else if(value=="확인")Ok else WarningYellow),SignShape).border(if(on)0.dp else 1.5.dp,OptionLine,SignShape).selectable(on,role=Role.RadioButton,onClick=onPick).padding(horizontal=8.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically),horizontalAlignment=Alignment.CenterHorizontally){
+  SLIcon("check",Modifier.size(20.dp),if(on)ink else Color.Transparent)
+  Text(label,fontSize=17.sp,lineHeight=22.sp,fontWeight=FontWeight.Bold,color=ink,textAlign=TextAlign.Center)
+ }
+}
+/** 1-3 아래 고정. 꺼진 동안은 왜 못 누르는지 말한다. 둘째 질문부터 왼쪽에 이전 버튼을 나란히 둔다(높이를 늘리지 않게). */
+@Composable fun ChecklistActions(draft:ChecklistDraft,busy:Boolean,onSave:(List<String>)->Unit){
+ val last=draft.step==checkQuestions.lastIndex
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+  if(draft.step>0)SLButton("이전",{draft.step--},Modifier.weight(0.34f),secondary=true)
+  SLButton(checklistNextLabel(draft.values,draft.step),{if(last)onSave(draft.values) else draft.step++},Modifier.weight(1f),enabled=!busy&&draft.values[draft.step].isNotBlank()&&(!last||checklistDone(draft.values)==3))
+ }
 }
 internal fun checklistDone(values:List<String>)=values.count{it.isNotBlank()}
-internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선택함 · ${3-done}개 더 골라 주세요"
+internal fun checklistNextLabel(values:List<String>,step:Int)=when{
+ values[step].isBlank()->"하나를 골라 주세요"
+ step<checkQuestions.lastIndex->"다음"
+ checklistDone(values)<3->"앞 질문에 ${3-checklistDone(values)}개 더 답해 주세요"
+ else->"저장"
+}
 
 // 1-4 안전 동료, 1-6 불일치, 1-7 교차 인증 완료. 촬영은 1-5 앱 카메라에서 한다.
 @Composable fun PeerSheet(s:WorkerState,busy:Boolean,actions:WorkerActions,discardPhoto:(String?)->Unit,onDone:()->Unit,onSave:(String,String?,()->Unit)->Unit){var observed by rememberSaveable{mutableStateOf("")};var photo by rememberSaveable{mutableStateOf<String?>(null)}
@@ -117,7 +182,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
   ScreenHead("고위험 작업을\n시작해요")
   Text("어떤 작업이에요?",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   listOf("scaffold","ladder","opening","aerial_lift").forEach{value->RadioRow(highRiskLabel(value),task==value){task=value}}
-  SLCard(color=BrandSoft){Text("고위험 작업 기록",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("작업 종류와 시작 시각을 기록하고, 현장에 연결돼 있으면 안전 동료에게 시작과 종료를 알려요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+  SLCard{Text("고위험 작업 기록",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("작업 종류와 시작 시각을 기록하고, 현장에 연결돼 있으면 안전 동료에게 시작과 종료를 알려요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
   // 시작·끝 때 "안전하신가요?"를 묻지 않으므로(12월 9일) "확인 요청은 작업 전후에만 와요"는 지웠다.
   NoteText("작업 중에는 폰을 보지 않아도 돼요.")
   SLButton("고위험 작업 시작",{onSave(task)},enabled=!busy&&task.isNotEmpty())
@@ -130,10 +195,10 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
 
 // 2-3 체크인 요청
 @Composable fun PromptSheet(prompt:WorkPrompt?,busy:Boolean,onAnswer:(String)->Unit){
- if(prompt==null){SmallNote("현재 출근의 확인 요청을 찾을 수 없어요. 이미 종료되었거나 연결 중일 수 있어요.");return}
+ if(prompt==null){SmallNote("현재 출근의 확인 요청을 찾을 수 없어요. 이미 끝났거나 연결 중일 수 있어요.");return}
  val reason=when(prompt.kind){"high_risk_start"->"고위험 작업 시작";"high_risk_end"->"고위험 작업 종료";"break_return"->"휴식 복귀";"shift_change"->"교대";else->"작업 중 확인"}
  SLPill("${clockText(prompt.dueAt)} $reason",brand=true)
- SLCard(color=BrandSoft){Text("안전하신가요?",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink);Text("$reason 때라 한 번만 물어요.",fontSize=16.sp,lineHeight=25.sp,color=Ink)}
+ SLCard{Text("안전하신가요?",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink);Text("$reason 때라 한 번만 물어요.",fontSize=16.sp,lineHeight=25.sp,color=Ink)}
  if(prompt.state=="pending"){SLButton("괜찮아요",{onAnswer("okay")},enabled=!busy,color=Ok,large=true);SLButton("도움이 필요해요",{onAnswer("help_needed")},enabled=!busy,color=Danger)}
  else SmallNote("응답이 없어서 안전 미확인으로 남았어요.",amber=true)
  NoteText("답하지 않으면 사고가 아니라 '안전 미확인'으로 기록돼요.",center=true)
@@ -142,7 +207,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
 // 6-1 알림 설정. 긴급 안전 확인은 끄기 전에 한 번 더 묻고, 꺼져 있으면 계속 알린다(U17).
 @Composable fun NotificationSwitches(emergency:Boolean,site:Boolean,busy:Boolean,onChange:(Boolean,Boolean)->Unit){
  var confirmOff by rememberSaveable{mutableStateOf(false)}
- Row(verticalAlignment=Alignment.CenterVertically){Text("긴급 안전 확인",Modifier.weight(1f),color=Ink);Switch(emergency&&!confirmOff,{on->if(on){confirmOff=false;if(!emergency)onChange(true,site)}else confirmOff=true},enabled=!busy)}
+ SettingSwitch("긴급 안전 확인",emergency&&!confirmOff,{on->if(on){confirmOff=false;if(!emergency)onChange(true,site)}else confirmOff=true},detail="동료가 응답하지 않을 때 오는 호출",enabled=!busy)
  if(confirmOff)SLCard(color=PaleAmber){
   Text("긴급 안전 확인을 끌까요?",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink)
   Text("끄면 동료가 응답하지 않을 때 오는 호출을 휴대폰 알림으로 받지 못해요. 내 움직임 감시와 119 전화는 그대로예요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)
@@ -150,7 +215,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
   SLButton("켜 두기",{confirmOff=false},secondary=true)
  }
  else if(!emergency)SmallNote("긴급 안전 확인이 꺼져 있어요. 동료 호출을 휴대폰 알림으로 받지 못해요.",amber=true)
- Row(verticalAlignment=Alignment.CenterVertically){Text("현장 점검·조치 알림",Modifier.weight(1f),color=Ink);Switch(site,{onChange(emergency,it)},enabled=!busy)}
+ SettingSwitch("현장 점검·조치 알림",site,{onChange(emergency,it)},enabled=!busy)
 }
 
 // 3-2 응답 완료
@@ -201,7 +266,7 @@ private val WrapUpSaver=listSaver<WrapUpChoice,String>({listOf(it.reason,it.phot
  ScreenHead(title,lead)
  if(c.responsePending)SmallNote(if(c.workerResponse=="okay")"연결되지 않아 '괜찮아요'를 아직 보내지 못했어요. 연결되면 바로 보내요." else "연결되지 않아 도움 요청을 아직 보내지 못했어요. 연결되면 바로 보내요. 급하면 119를 누르세요.",amber=true)
  FlatBox{
-  if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 동시 통보","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("주변 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
+  if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 함께 알림","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("주변 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
   else if(c.recipients.isEmpty())StepRow("호출 대상을 확인하고 있어요"){SLPill("대기",neutral=true)}
   else c.recipients.forEachIndexed{i,recipient->if(i>0)HorizontalDivider(color=Line);CallRow(recipient.name,recipientRole(recipient.role),recipientStatus(recipient))}
  }
@@ -237,14 +302,19 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  }
  if(c.latitude==null&&!s.preview)SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
- SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 갈 수 없으면 아무것도 누르지 않아도 돼요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
+ SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 갈 수 없으면 아래 '지금 갈 수 없어요'를 눌러 주세요. 누르지 못해도 아무도 수락하지 않으면 다른 사람을 불러요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
+ // 갈 수 없다고 답한 뒤에도 사정이 바뀌면 수락할 수 있다(서버가 거절 기록을 지우고 수락으로 바꾼다).
+ if(c.declinedBy(s.uid))SmallNote("갈 수 없다고 알렸어요. 갈 수 있게 되면 '확인하러 갈게요'를 눌러도 돼요.")
  if(c.serverStatus=="unanswered")SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
 }
 // 3-4 아래 고정. 3-1처럼 주 버튼과 119를 함께 둬서 큰 글자에서도 스크롤 없이 누를 수 있다.
-// 갈 수 없다는 버튼은 두지 않는다. 고위험 작업 중에 폰을 꺼내 누르는 것 자체가 위험하다. 못 가면 누르지 않으면 되고, 아무도 수락하지 않으면 서버가 다른 동료와 반장을 부른다.
+// 12/12 사용자 결정: 갈 수 없다는 버튼을 작은 글자 버튼으로 둔다. 누르면 서버가 다음 사람을 바로 부른다(PUT /incidents/:id/decline).
+// 누르지 않아도 된다. 아무도 수락하지 않으면 서버가 다른 동료와 반장을 부른다. 큰 버튼으로 두지 않는 이유는 주 행동(수락)과 119보다 앞서 보이면 안 되기 때문이다.
 @Composable fun IncomingCallActions(c:WorkerCall,s:WorkerState,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
  SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&c.canAnswer(s.uid,s.preview),large=true)
  SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,icon="phone")
+ val declined=c.declinedBy(s.uid)
+ GhostButton(if(declined)"갈 수 없다고 알렸어요" else "지금 갈 수 없어요",{onRespond("declined",null)},enabled=!busy&&!declined&&c.canAnswer(s.uid,s.preview),color=Muted)
 }
 // 3-5 아래 고정. 방향 화면이 길어 작은 폰에서는 주 버튼이 화면 밖으로 밀렸다.
 @Composable fun GoingCallActions(busy:Boolean,onRespond:(String,String?)->Unit){
@@ -323,7 +393,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  // 반장이 나에게 맡긴 위험이면 맨 위에 표시한다(8편).
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill(when(risk.status){"verified"->"재확인 완료";"resolved"->"재확인 대기";else->"미조치"},amber=risk.status=="open",brand=risk.status=="resolved");if(risk.askedToFix(c.state.uid))SLPill("나에게 조치 요청",brand=true)}
  ScreenHead(risk.title)
- NoteText(listOfNotNull(risk.category,risk.zone,risk.fixedAt?.let{"조치까지 ${((it-risk.time)/60000).coerceAtLeast(0)}분 걸렸어요"}).joinToString(" · "))
+ listOfNotNull(risk.category.takeIf{!risk.title.contains(it)},risk.zone.takeIf{!risk.title.contains(it)},risk.fixedAt?.let{"조치까지 ${((it-risk.time)/60000).coerceAtLeast(0)}분 걸렸어요"}).joinToString(" · ").takeIf{it.isNotBlank()}?.let{NoteText(it)}
  if(risk.note.isNotBlank())Text(risk.note,fontSize=15.sp,lineHeight=23.sp,color=Ink)
  FlatBox{
   TimelineRow(clockText(risk.time),"신고"){risk.photo?.let{PhotoPreview(it)}?:NoteText("등록된 사진 없음")}
@@ -331,7 +401,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
   if(risk.status=="verified")TimelineRow(clockText(risk.verifiedAt),"재확인 완료"+(risk.verifierName?.let{" · $it"}?:""))
   if(risk.status=="resolved")TimelineRow("대기","다른 동료의 재확인","신고한 사람과 조치한 사람은 확인할 수 없어요",pending=true)
  }
- if(risk.status=="open"){PhotoCapture(after,"조치 후 사진 찍기","고친 곳이 잘 보이게 찍어 주세요."){actions.capture("risk_after",risk.id)};SLButton("조치 완료 기록",{after?.let{c.fixRisk(risk.id,it)}},enabled=!c.busy&&after!=null)}
+ if(risk.status=="open"){PhotoCapture(after,"조치 후 사진 찍기","고친 곳이 잘 보이게 찍어 주세요."){actions.capture("risk_after",risk.id)};SLButton(if(after==null)"사진을 찍으면 기록할 수 있어요" else "조치 완료 기록",{after?.let{c.fixRisk(risk.id,it)}},enabled=!c.busy&&after!=null)}
  if(risk.status=="resolved"){
   if(c.state.preview)GhostButton("체험: 동료가 재확인한 모습 보기",{c.simulateRecheck(risk.id)},enabled=!c.busy)
   else SLButton("재확인하기",{c.recheckRisk(risk.id)},enabled=!c.busy&&risk.canRecheck)
@@ -345,7 +415,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  ScreenHead(if(multiDay)"퇴근을\n기록해요" else "오늘도\n수고했어요")
  // 맡은 대응이 남아 있으면 퇴근 전에 알린다. 퇴근하면 서버가 대응자에서 빼고 다른 동료를 다시 부른다.
  s.calls.firstOrNull{it.acceptedBy==s.uid&&it.status!="closed"&&!it.isSubject(s.uid)}?.let{c->SmallNote("${c.subjectName} 님 대응을 맡고 있어요. 퇴근하면 대응에서 빠지고 다른 동료를 다시 불러요.",amber=true)}
- if(shift!=null)SLCard(color=BrandSoft){
+ if(shift!=null)SLCard{
   Text(shiftSpanText(shift.start,now),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
   Text(durationText(shift.start,now),fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(wageLabel(multiDay),fontSize=14.sp,color=Muted);Text(if(shift.wageKnown)"${moneyText(shift.wage)}원" else "미입력",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink)}
@@ -371,7 +441,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  Text("형식",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
  RadioRow("엑셀용 파일 (CSV)",format=="csv"){format="csv"}
  RadioRow("PDF",format=="pdf"){format="pdf"}
- SLCard(color=BrandSoft){Text("이렇게 쓸 수 있어요",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고용보험 근로내역과 비교해서 빠진 날을 찾고, 사업주에게 정정을 요청할 때 근거로 쓸 수 있어요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard{Text("이렇게 쓸 수 있어요",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("고용보험 근로내역과 비교해서 빠진 날을 찾고, 사업주에게 정정을 요청할 때 근거로 쓸 수 있어요.",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  val valid=runCatching{val start=java.time.LocalDate.parse(from);val end=java.time.LocalDate.parse(to);!end.isBefore(start)&&java.time.temporal.ChronoUnit.DAYS.between(start,end)<=365}.getOrDefault(false)
  SLButton("내보내기",{if(s.preview)previewExport(from,to,format,null)else share("/reports/work?from=$from&to=$to&format=$format",format)},enabled=valid,icon="download")
  if(s.preview){
@@ -404,17 +474,17 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  }
  c.photo?.let{PhotoPreview(it)}
  SituationVideo(c.id)
- Surface13("본 보고서는 시스템에 수집된 사실과 사용자 입력을 구분하여 정리한 자료이며, 법률상 의무 이행 여부 또는 사고 원인에 관한 판단을 대신하지 않습니다.")
+ Surface13("이 보고서는 시스템이 모은 사실과 사용자가 입력한 내용을 나눠 정리한 자료입니다. 법률상 의무 이행 여부나 사고 원인 판단을 대신하지 않습니다.")
  NoteText("원본 사건 ID ${c.id.take(8)} · 정정 이력 없음")
  SLButton("PDF 만들기",onPdf,icon="download")
 }
-@Composable private fun Surface13(text:String){Box(Modifier.fillMaxWidth().background(NeutralFill,RoundedCornerShape(18.dp)).padding(horizontal=14.dp,vertical=12.dp)){Text(text,fontSize=13.sp,lineHeight=20.sp,color=Muted)}}
+@Composable private fun Surface13(text:String){Box(Modifier.fillMaxWidth().background(NeutralFill,SignShape).padding(horizontal=14.dp,vertical=12.dp)){Text(text,fontSize=13.sp,lineHeight=20.sp,color=Muted)}}
 
 // 6-2 기록과 개인정보
 @Composable fun PrivacySheet(preview:Boolean){
  ScreenHead("기록은\n내 것이에요")
  FlatBox{listOf("근로 기록" to "출퇴근, 근무 시간, 예상 일당","확인 기록과 사진" to "동료와 서로 찍은 사진, 위험 신고","위치" to "근무 중 최근 위치 한 건만 서버에 두고 가장 가까운 동료를 부를 때 써요. 퇴근하면 지워요. 출근 확인과 호출 기록에도 남아요","움직임 센서" to "이상 신호 전후의 짧은 구간만 저장해요","마이크" to "말로 답하고 신고할 때만 듣고, 녹음은 저장하지 않아요","상황 영상" to "도움을 요청하면 소리 없이 30초 찍어 이 폰에만 저장해요","사진 속 얼굴" to "폰 안에서 자동으로 가리고 밖으로 보내지 않아요").forEachIndexed{i,(title,detail)->if(i>0)HorizontalDivider(color=Line);Column(Modifier.padding(vertical=12.dp)){Text(title,fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text(detail,fontSize=14.sp,lineHeight=22.sp,color=Muted)}}}
- SLCard(color=OkSoft){Text("내가 할 수 있는 일",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 언제든 내 기록을 보고 내보낼 수 있어요\n· 사업주는 내 기록을 지울 수 없어요\n· 위험 신고는 이름을 숨길 수 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
+ SLCard{Text("내가 할 수 있는 일",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("· 언제든 내 기록을 보고 내보낼 수 있어요\n· 사업주는 내 기록을 지울 수 없어요\n· 위험 신고는 이름을 숨길 수 있어요",fontSize=14.sp,lineHeight=22.sp,color=Ink)}
  if(preview)SmallNote("체험 모드의 기록과 사진은 이 기기에만 저장돼요.")
  NoteText("119 버튼은 전화 화면을 열어요. 실제 통화 연결이나 신고 접수를 증명하지 않아요.")
 }

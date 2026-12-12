@@ -67,8 +67,8 @@ fun SiteContent(model: SiteModel, guess: LocationGuess?, pose: () -> SitePose, f
             Text("${model.detail}", fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, color = if (model.detail >= 60) Ok else Brand)
             Text("%", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Muted, modifier = Modifier.padding(bottom = 5.dp))
         }
-        Box(Modifier.fillMaxWidth().height(10.dp).background(NeutralFill, RoundedCornerShape(999.dp))) {
-            Box(Modifier.fillMaxWidth((model.detail / 100f).coerceIn(0.02f, 1f)).fillMaxHeight().background(if (model.detail >= 60) Ok else Brand, RoundedCornerShape(999.dp)))
+        Box(Modifier.fillMaxWidth().height(10.dp).background(NeutralFill, TagShape)) {
+            Box(Modifier.fillMaxWidth((model.detail / 100f).coerceIn(0.02f, 1f)).fillMaxHeight().background(if (model.detail >= 60) Ok else Brand, TagShape))
         }
         Text("사진 ${model.shots.size}장 · 구역 ${model.zones.size}곳 · ${model.floors.size}개 층", fontSize = 14.sp, color = Muted)
         SiteView(model, guess)
@@ -140,7 +140,7 @@ private fun SecureWhileVisible() {
 @Composable
 private fun SiteThumb(path: String) {
     val photo = rememberPhoto(path, 8)
-    Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(NeutralFill), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(52.dp).clip(SignShape).background(NeutralFill), contentAlignment = Alignment.Center) {
         when (photo) { is androidx.compose.ui.graphics.ImageBitmap -> Image(photo, "현장 사진", Modifier.fillMaxSize(), contentScale = ContentScale.Crop); PhotoLoading -> Unit; else -> SLIcon("camera", Modifier.size(20.dp), Muted) }
     }
 }
@@ -157,7 +157,7 @@ fun SiteView(model: SiteModel, guess: LocationGuess?, modifier: Modifier = Modif
     val hint = remember(measurer) { measurer.measure("사진을 찍으면 이 판 위에 지점이 쌓여요", androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Muted)) }
     val half = remember(model) { (model.stations.maxOfOrNull { maxOf(kotlin.math.abs(it.x), kotlin.math.abs(it.y)) } ?: 0.0).coerceAtLeast(6.0) + 4 }
     val stationsByFloor = remember(model) { model.stations.groupBy { it.shot.floor } }
-    Canvas(modifier.fillMaxWidth().height(230.dp).background(Color(0xFFF7F7F4), RoundedCornerShape(12.dp))
+    Canvas(modifier.fillMaxWidth().height(230.dp).background(Color(0xFFF7F7F4), SignShape)
         .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); yaw = (yaw + drag.x / 4f) % 360f }}) {
         // 판 크기(half): 그 층 지점들이 들어가는 정사각형. 최소 10m
         val corners = floors.flatMap { f -> val z = (f - base) * FLOOR_METERS; listOf(-half to -half, half to -half, half to half, -half to half).map { (x, y) -> projectPoint(x, y, z, yaw.toDouble()) } }

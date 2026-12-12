@@ -49,7 +49,7 @@ fun IncidentReportSheet(id: String, controller: WorkerController, share: (String
     }
     for (recipient in (incident["recipients"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()) {
         Text(recipient["name"]?.toString().orEmpty(),fontWeight=FontWeight.Bold)
-        val stages = listOf("requestedAt" to "호출 요청", "sentAt" to "발송", "receivedAt" to "단말 수신",
+        val stages = listOf("requestedAt" to "호출 요청", "sentAt" to "보냄", "receivedAt" to "폰에 도착",
             "openedAt" to "열람", "acceptedAt" to "수락", "declinedAt" to "참여 어려움")
         stages.mapNotNull { (field,label) -> parseTime(recipient[field])?.let { it to label } }
             .sortedBy { it.first }.forEach { (at,label) -> DetailRow(label, clockText(at)) }

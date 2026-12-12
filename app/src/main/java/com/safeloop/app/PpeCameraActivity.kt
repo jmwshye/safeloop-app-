@@ -95,8 +95,8 @@ class PpeCameraActivity : ComponentActivity(), SurfaceHolder.Callback {
         message = TextView(this).apply {
             setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setPadding(dp(16), dp(8), dp(16), dp(8)); textSize = 16f
-            text = if (isPpe) "보호구가 안내선 안에 보이게 맞춰주세요. 얼굴은 나오지 않아도 돼요."
-                else "사람 대신 현장과 위험 요소가 보이게 맞춰주세요."
+            text = if (isPpe) "보호구가 안내선 안에 보이게 맞춰 주세요. 얼굴은 나오지 않아도 돼요."
+                else "사람 대신 현장과 위험 요소가 보이게 맞춰 주세요."
         }
         root.addView(message)
         shutter = button("사진 찍기") { takePhoto() }.apply { isEnabled = false }
@@ -128,7 +128,7 @@ class PpeCameraActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     private fun cameraUnavailable() {
         closeCamera()
-        message.text = "카메라를 사용할 수 없어요. 카메라 권한과 다른 앱의 사용 여부를 확인하고 다시 열어주세요."
+        message.text = "카메라를 사용할 수 없어요. 카메라 권한과 다른 앱의 사용 여부를 확인하고 다시 열어 주세요."
     }
 
     @SuppressLint("MissingPermission")
@@ -221,7 +221,7 @@ class PpeCameraActivity : ComponentActivity(), SurfaceHolder.Callback {
             active.capture(capture.build(), object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
                     if (session == this@PpeCameraActivity.session) {
-                        shutter.isEnabled = true; message.text = "사진을 찍지 못했어요. 다시 찍어주세요."
+                        shutter.isEnabled = true; message.text = "사진을 찍지 못했어요. 다시 찍어 주세요."
                     }
                 }
             }, handler)
@@ -245,7 +245,7 @@ class PpeCameraActivity : ComponentActivity(), SurfaceHolder.Callback {
                 finish()
             } else {
                 saving = false; shutter.isEnabled = session != null
-                message.text = "사진을 저장하지 못했어요. 저장 공간을 확인하고 다시 찍어주세요."
+                message.text = "사진을 저장하지 못했어요. 저장 공간을 확인하고 다시 찍어 주세요."
                 openCamera()
             }
         }

@@ -13,7 +13,7 @@ import java.util.Locale
 /** 작업 중에는 화면을 볼 수 없으므로 긴급 안내를 소리로 읽어 준다. 폰의 음성 엔진을 쓰며 인터넷이 필요 없다. */
 object SafetySpeech {
     // 듣기 기능이 안내 음성을 사람 말로 착각하지 않도록 응답 말(괜찮아요, 도와줘)을 넣지 않는다.
-    const val SELF_CHECK = "충격이 감지되었어요. 말씀해 주세요."
+    const val SELF_CHECK = "충격이 감지됐어요. 말씀해 주세요."
     const val CALLING = "동료를 부르고 있어요. 움직일 수 있으면 119를 누르세요."
     const val RECORDING = "도움을 요청했어요. 상황을 영상으로 남기고 있어요."
     const val CHECK_IN = "안전하신가요? 괜찮으시면 앱에서 괜찮아요를 눌러 주세요."

@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusEvent
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,12 +48,12 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
             controller.feedback?.let { SmallNote(it, amber = true) }
             when (stage) {
                 "welcome" -> {
-                    Box(Modifier.fillMaxWidth().height(110.dp).background(BrandSoft, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                        BrandRings(Modifier.size(width = 120.dp, height = 78.dp))
+                    Box(Modifier.fillMaxWidth().height(110.dp).background(Ink, SignShape), contentAlignment = Alignment.Center) {
+                        BrandRings(Modifier.size(width = 120.dp, height = 78.dp), ringB = Color.White)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("안전고리", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text("내 근로와 안전을, 내가 기록해요.", fontSize = 18.sp, color = Muted)
+                        Text("내 근로와 안전을 내가 기록해요.", fontSize = 18.sp, color = Muted)
                     }
                     SLCard {
                         Text("출근 한 번으로 근로 기록이 남아요", fontSize = 16.sp, color = Ink)
@@ -98,7 +99,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     GhostButton(if (signup) "이미 계정이 있어요" else "처음 이용해요", { controller.beginOnboarding(if (signup) "login" else "signup") })
                 }
                 "sites" -> {
-                    PageHeading("현장", "근무할 현장을 선택해요", "참여한 현장은 코드를 다시 입력할 필요가 없어요.")
+                    PageHeading("", "근무할 현장을 선택해요", "참여한 현장은 코드를 다시 입력할 필요가 없어요.")
                     controller.choices.forEach { site -> SLButton(site.name, { controller.chooseSite(site.id) }, enabled = !busy) }
                     if (controller.choices.isEmpty()) SLButton("참여한 현장 다시 확인", controller::reloadSites, enabled = !busy, secondary = true)
                     SLButton("현장 코드로 참여", { controller.beginOnboarding("code") }, enabled = !busy, secondary = true)

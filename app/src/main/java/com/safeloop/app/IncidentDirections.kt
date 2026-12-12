@@ -148,7 +148,7 @@ private fun DirectionBoard(callId: String, heading: Float?, here: Location, targ
         // 격자: 판 크기에 맞는 보기 좋은 간격(5·10·20·50·100·200m)
         val step = Direction.gridStepM(with(density) { 48.dp.toPx() } / px)
         Column {
-        Box(Modifier.fillMaxWidth().height(BoardHeight).clip(RoundedCornerShape(14.dp)).background(MapGround, RoundedCornerShape(14.dp)).border(1.dp, Line, RoundedCornerShape(14.dp))) {
+        Box(Modifier.fillMaxWidth().height(BoardHeight).clip(SignShape).background(MapGround, SignShape).border(1.dp, Line, SignShape)) {
         Canvas(Modifier.fillMaxSize()) {
             if (span <= 0f) return@Canvas
             // 격자는 부지 틀에 붙어 있다(틀 가운데 기준).

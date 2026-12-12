@@ -65,7 +65,7 @@ class NotificationOverlapTest {
         assertTrue(quiet.silent)
         assertNull(quiet.fullScreenIntent)
         // 감지 순간처럼 앱 화면에 아직 아무것도 없으면 앱이 떠 있어도 울린다.
-        notifySelfAlert(context, "site-1", "user-a", null, "움직임 변화가 감지되었습니다. 괜찮으세요?", "req-2")
+        notifySelfAlert(context, "site-1", "user-a", null, "움직임 변화가 감지됐어요. 괜찮으세요?", "req-2")
         val loud = manager.allNotifications.single()
         assertFalse(loud.silent)
         assertNotNull(loud.fullScreenIntent)

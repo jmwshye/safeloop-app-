@@ -66,7 +66,7 @@ class SafetyService : Service(), SensorEventListener {
         val canShare = !preview && hasLocationPermission()
         val notification = NotificationCompat.Builder(this, "monitor").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(monitoringTitle(prefs.getBoolean("previewMonitoring", false)))
-            .setContentText(if (canShare) "동료 호출을 위해 근무 중 최근 위치를 사용해요." else "휴대폰을 몸에 휴대하세요.")
+            .setContentText(if (canShare) "근무 중 최근 위치는 동료를 부를 때 써요." else "휴대폰을 몸에 휴대하세요.")
             .setOngoing(true).setContentIntent(open).addAction(0, "감시 종료", stop).build()
         // 위치 유형은 위치 권한이 있고 앱이 앞에 있을 때만 켤 수 있다. 시스템이 뒤에서 다시 켤 때 막히면 위치 없이 감시한다.
         var shareLocation = false
@@ -91,10 +91,10 @@ class SafetyService : Service(), SensorEventListener {
         }
         sensors = getSystemService(SENSOR_SERVICE) as SensorManager
         val sensor = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (sensor == null) { notifySelf(null, "가속도 센서가 없어 감시를 시작할 수 없습니다."); stopSelf(); return }
+        if (sensor == null) { notifySelf(null, "가속도 센서가 없어 감시를 시작할 수 없어요."); stopSelf(); return }
         raw = sensor.type == Sensor.TYPE_ACCELEROMETER
         settlingUntil = SystemClock.elapsedRealtime() + 2000
-        if (!sensors.registerListener(this, sensor, 20000)) { notifySelf(null, "센서 등록에 실패했습니다."); stopSelf(); return }
+        if (!sensors.registerListener(this, sensor, 20000)) { notifySelf(null, "움직임 센서를 켜지 못했어요."); stopSelf(); return }
         sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         // v1 판정: 자유낙하는 중력 포함 가속도로, 주머니 속은 근접·밝기로, 손에 들고 있었는지는 화면 켜짐으로 본다.
         if (!raw) sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, 20000) }
@@ -223,13 +223,13 @@ class SafetyService : Service(), SensorEventListener {
                 .putFloat("previewSignalPeak", detector.lastDetectedPeakG.toFloat()).putFloat("previewSignalDrop", altitudeDropMeters(pressure.toList(), now)?.toFloat() ?: 0f)
                 .putString("previewSignalAssessment", assessment?.detail).apply()
             // 체험은 앱이 같은 화면을 바로 띄운다(previewSignalId).
-            notifySelf(null, "움직임 변화가 감지되었습니다. 15초 안에 확인해 주세요. · 체험 모드", localId, shownInApp = true)
+            notifySelf(null, "움직임 변화가 감지됐어요. 15초 안에 확인해 주세요. · 체험 모드", localId, shownInApp = true)
             scope.launch { delay(15000); if (prefs.getString("ackAlert", null) != localId) { notifySelf(null, "체험: 실제라면 지금 동료를 불러요.", localId, shownInApp = true); SafetyAlarm.beacon(this@SafetyService, voice = SafetySpeech.CALLING) } }
             return
         }
         val window = samples.map { (at, g) -> mapOf("offsetMs" to (at - now).toInt(), "accelerationG" to g.coerceIn(0.0, 1000.0)) }
         val peakG = detector.lastDetectedPeakG.coerceIn(0.0, 1000.0)
-        notifySelf(null, "움직임 변화가 감지되었습니다. 괜찮으세요?", localId)
+        notifySelf(null, "움직임 변화가 감지됐어요. 괜찮으세요?", localId)
         scope.launch { reportSignal(localId, detectedAt, peakG, window) }
     }
 
@@ -324,8 +324,8 @@ class SafetyService : Service(), SensorEventListener {
         edit.commit()
         // 이미 전송에 실패한 신호면 실패 화면(3-8)을 다시 띄운다. 값을 지웠다가 다시 켜야 앱이 바뀐 것을 안다.
         if (failed) prefs.edit().putBoolean("signalFailed", true).apply()
-        notifySelf(null, if (failed) "움직임 변화가 다시 감지되었습니다. 아직 동료에게 알리지 못했어요. 119나 반장님께 직접 연락하세요."
-            else "움직임 변화가 다시 감지되었습니다. 괜찮으세요?", requestId, shownInApp = failed)
+        notifySelf(null, if (failed) "움직임 변화가 다시 감지됐어요. 아직 동료에게 알리지 못했어요. 119나 반장님께 직접 연락하세요."
+            else "움직임 변화가 다시 감지됐어요. 괜찮으세요?", requestId, shownInApp = failed)
         if (requestId.isBlank()) return
         // 보내기에 성공하면 recoverSignal이 알림을 서버 상태에 맞게 바꾼다(5편). 실패하면 위 알림을 그대로 둔다.
         scope.launch {
@@ -399,7 +399,7 @@ internal fun notifySelfAlert(context: Context, site: String?, uid: String?, call
     val dial = PendingIntent.getActivity(context, 119, Intent(context, MainActivity::class.java).putExtra("dial119", true)
         .putExtra("siteId", site).putExtra("recipientId", uid).putExtra("callId", call), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val notification = NotificationCompat.Builder(context, "alerts").setSmallIcon(android.R.drawable.ic_dialog_alert)
-        .setContentTitle("안전 확인이 필요합니다").setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(open)
+        .setContentTitle("안전 확인이 필요해요").setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setContentIntent(open)
         .addAction(0, "상태 확인", open).addAction(0, "119 전화 화면", dial).setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM)
         .setOnlyAlertOnce(quiet).setAutoCancel(true)
     if (alertsLoudly(AppVisibility.visible, shownInApp)) notification.setFullScreenIntent(open, true)

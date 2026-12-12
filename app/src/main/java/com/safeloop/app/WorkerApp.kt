@@ -1,5 +1,16 @@
 package com.safeloop.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
@@ -15,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -81,33 +93,41 @@ import androidx.compose.ui.window.DialogProperties
  val onboarding=controller.onboarding
  if(onboarding!=null){WorkerOnboarding(onboarding,controller,actions);SensorCheckDialog(controller,actions);return}
  BackHandler(enabled=page!=WorkerPage.TODAY&&sheet==null){navigate(WorkerPage.TODAY)}
+ // 4-1 신고 단계의 값. 다음·보내기 버튼을 아래에 고정하려고 여기서 들고 있는다.
+ val reportDraft=rememberReportDraft(state.zone)
  Surface(Modifier.fillMaxSize(),color=CanvasColor){Box(Modifier.fillMaxSize().safeDrawingPadding()){
   Scaffold(containerColor=CanvasColor,contentWindowInsets=WindowInsets(0,0,0,0),snackbarHost={SnackbarHost(snackbar)},topBar={
    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    BrandMark();Text("안전고리",Modifier.weight(1f).hideWhenClipped(),fontSize=18.sp,fontWeight=FontWeight.Bold,color=Ink,maxLines=1,softWrap=false)
+    BrandMark();Text("안전고리",Modifier.weight(1f).hideWhenClipped(),fontSize=19.sp,fontWeight=FontWeight.Bold,color=Ink,maxLines=1,softWrap=false)
     if(state.preview)SLPill("체험 모드",amber=true)
-    if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.loadingToday)SLPill("불러오는 중",neutral=true)else if(state.staleShift(controller.now))SLPill("퇴근 확인 필요",amber=true)else if(state.currentShift!=null)SLPill("근무 중")else if(state.todayShift==null)SLPill("출근 전",neutral=true)else SLPill("퇴근 완료",neutral=true)
+    if(state.connectionProblem!=null)SLPill("연결 미확인",amber=true)else if(state.loadingToday)HeaderStatus("불러오는 중",false)else if(state.staleShift(controller.now))SLPill("퇴근 확인 필요",amber=true)else if(state.currentShift!=null)HeaderStatus("근무 중",true)else if(state.todayShift==null)HeaderStatus("출근 전",false)else HeaderStatus("퇴근 완료",false)
     IconButton({open("requests")}){Box{SLIcon("bell",tint=Ink,description="안전 확인 알림");if(state.activeCalls.isNotEmpty())Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Danger,CircleShape))}}
    }
   },bottomBar={Column {
-   if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now,controller.savingCheckIn(controller.now),actions.monitor)
+   Box(Modifier.animateContentSize(motionSpec(Motion.PAGE))){if(page==WorkerPage.TODAY)TodayAction(state,skippedTasks,::open,::navigate,controller.now,controller.savingCheckIn(controller.now),actions.monitor)
+    else if(page==WorkerPage.REPORT&&reportDraft.tab(state)==0)Box(Modifier.fillMaxWidth().background(CanvasColor).padding(horizontal=20.dp,vertical=8.dp)){ReportActions(reportDraft,controller.busy,controller::submitRisk)}}
    Column(Modifier.onSizeChanged{dockHeight=it.height}){
    EmergencyStrip(actions.dial)
    HorizontalDivider(color=Line)
    // 일반 시트가 열려 있어도 탭은 제자리에 보인다. 누르면 시트를 닫고 이동한다(U15).
-   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->Column(Modifier.weight(1f).height(68.dp).clickable{sheet=null;navigate(destination)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
-    SLIcon(destination.icon,tint=if(page==destination)Brand else Muted)
-    Text(destination.label,fontSize=13.sp,fontWeight=if(page==destination)FontWeight.Bold else FontWeight.Medium,color=if(page==destination)Brand else Muted)
+   Row(Modifier.fillMaxWidth().background(Color.White)){WorkerPage.entries.filter{it.enabled}.forEach{destination->// [시안] 지금 탭은 위쪽 굵은 막대와 진한 글자로 보인다. 색만으로 구분하지 않는다.
+    val here=page==destination;val mark=tone(if(here)Ink else Color.Transparent);val tabInk=tone(if(here)Ink else Muted)
+    Column(Modifier.weight(1f).height(68.dp).clickable{sheet=null;navigate(destination)}.drawBehind{drawRect(mark,size=androidx.compose.ui.geometry.Size(size.width,3.dp.toPx()))},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
+    SLIcon(destination.icon,tint=tabInk)
+    Text(destination.label,fontSize=13.sp,fontWeight=if(here)FontWeight.Bold else FontWeight.Medium,color=tabInk)
    }}}
    }
   }}){padding->Column(Modifier.padding(padding)){
-   if(state.connectionProblem!=null){SmallNote(state.connectionProblem,amber=true);TextButton(controller::refreshNow){Text("다시 시도")}}
-   if(!state.preview&&controller.pendingWrites>0)SmallNote("아직 못 보낸 기록 ${controller.pendingWrites}건 · 연결되면 보내요",amber=true)
+   // [시안] 연결 안내는 밀어 넣듯 열리고 닫힌다. 닫히는 동안에도 마지막 문구를 그대로 보여 준다.
+   val lastProblem=remember{mutableStateOf("")};state.connectionProblem?.let{lastProblem.value=it}
+   AnimatedVisibility(state.connectionProblem!=null,enter=expandVertically(motionSpec(Motion.STATE))+fadeIn(motionSpec(Motion.STATE)),exit=shrinkVertically(motionSpec(Motion.EXIT))+fadeOut(motionSpec(Motion.EXIT))){Column{SmallNote(lastProblem.value,amber=true);TextButton(controller::refreshNow){Text("다시 시도",color=Brand,fontWeight=FontWeight.Bold)}}}
+   AnimatedVisibility(!state.preview&&controller.pendingWrites>0,enter=expandVertically(motionSpec(Motion.STATE))+fadeIn(motionSpec(Motion.STATE)),exit=shrinkVertically(motionSpec(Motion.EXIT))+fadeOut(motionSpec(Motion.EXIT))){SmallNote("아직 못 보낸 기록 ${controller.pendingWrites}건 · 연결되면 보내요",amber=true)}
    if(controller.busy)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Brand,trackColor=BrandSoft)
-   key(page){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-    when(page){
+   val reducePage=reduceMotion()
+   AnimatedContent(page,Modifier.fillMaxSize(),transitionSpec={if(reducePage)EnterTransition.None togetherWith ExitTransition.None else (fadeIn(tween(Motion.PAGE,delayMillis=Motion.TAP/2,easing=EaseOut))+scaleIn(tween(Motion.PAGE,delayMillis=Motion.TAP/2,easing=EaseOut),initialScale=.98f))togetherWith fadeOut(tween(Motion.TAP))},label="page"){shown->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=6.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+    when(shown){
      WorkerPage.TODAY->HomePage(state,{controller.now},::open,::navigate,actions.monitor,actions.checkLocation,skippedTasks,{skippedShift=state.todayShift?.id},pinned=true,highRiskCheck=controller.highRiskCheckPending)
-     WorkerPage.REPORT->ReportPage(state,controller.busy,actions,controller::submitRisk,::open,controller::loadMoreRisks)
+     WorkerPage.REPORT->ReportPage(state,controller.busy,actions,controller::submitRisk,::open,controller::loadMoreRisks,reportDraft,pinned=true)
      WorkerPage.RECORDS->RecordsPage(state,{sheet="export"},::open,controller::loadMonth,controller::loadDay,controller::loadMoreTimeline,recordTimeline)
      WorkerPage.SITE->SitePage(actions.siteScan,actions,state.preview,state.zone)
      WorkerPage.PROFILE->ProfilePage(state,::open,{sheet="notifications"})
@@ -120,8 +140,8 @@ import androidx.compose.ui.window.DialogProperties
  LaunchedEffect(activeSheet,state.calls.firstOrNull{activeSheet=="call:${it.id}"}?.status){if(activeSheet?.startsWith("call:")==true)controller.loadVerificationPhoto(activeSheet.removePrefix("call:"))}
  // 3-4는 아래 고정 버튼에, 3-6은 맨 위에 119가 있다. 나머지 긴급 화면은 스크롤해도 띠로 119를 누를 수 있어야 한다.
  val wrap=rememberWrapUp(sheetCall?.id.orEmpty())
- // 1-3에서 고른 값. 본문과 아래 고정 저장 버튼이 같이 본다. 창을 다시 열면 저장된 값부터 시작한다.
- val checklist=key(activeSheet=="checklist"){rememberChecklist(state.checks)}
+ // 1-3에서 고른 값. 본문과 아래 고정 버튼이 같이 본다. 저장 전에 시트를 닫아도 고른 답은 남고(14.1), 저장하면 저장된 값으로 새로 시작한다.
+ val checklist=rememberChecklist(state.checks)
  val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.let{call->when(sheetStage){
   CallStage.INCOMING->{{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
   // 3-5 걷는 중에는 방향 화면을 보다가 바로 누를 수 있게 `도착했어요`를 아래에 고정한다.
@@ -132,13 +152,13 @@ import androidx.compose.ui.window.DialogProperties
  }}?:if(activeSheet=="checklist"){{ChecklistActions(checklist,controller.busy){values->controller.saveChecks(values);sheet=null}}} else null
  if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={dialShown->emergencyStripVisible(sheetStage,dialShown)},footer=sheetFooter){
   when {
-   activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장됩니다." else "위치를 허용하지 않아도 출근은 저장됩니다. 위치 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
+   activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장돼요." else "위치를 허용하지 않아도 출근은 저장돼요. 위치는 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
    activeSheet=="checkout"->CheckoutSheet(state,controller.now,controller.busy){controller.checkOut{sheet=null;navigate(WorkerPage.RECORDS);recordTimeline=true}}
    activeSheet=="checklist"->ChecklistSheet(checklist)
    activeSheet=="peer"->key(state.siteId,state.buddyAttendanceId){val target=state.buddyAttendanceId;PeerSheet(state,controller.busy,actions,controller::discardCapture,{sheet=null}){observed,photo,saved->controller.checkPeer(target,observed,photo,saved)}}
    activeSheet=="profile"->EditProfileSheet(state){name,job,zone,wage->controller.saveWorkInfo(name,job,zone,wage);sheet=null}
    activeSheet=="connect"->LaunchedEffect(Unit){open("connect")}
-   activeSheet=="site"->{SLPill(if(state.preview)"체험 현장" else "연결된 현장",amber=state.preview);Text(state.site,fontSize=23.sp,fontWeight=FontWeight.Bold,color=Ink);DetailRow("참여 코드",state.code);DetailRow("작업 구역",state.zone);DetailRow("안전 동료",state.buddyName);SmallNote(if(state.preview)"현재는 기능을 살펴보는 체험 모드예요. 실제 현장에 참여하려면 계정과 관리자 참여 코드를 연결해 주세요." else "이 현장의 근로·안전 기록을 앱과 관리자 대시보드에서 함께 확인합니다.");SLButton(if(state.preview)"실제 현장 연결하기" else "다른 현장 연결",{sheet="connect"},icon="link")}
+   activeSheet=="site"->{SLPill(if(state.preview)"체험 현장" else "연결된 현장",amber=state.preview);Text(state.site,fontSize=22.sp,fontWeight=FontWeight.Bold,color=Ink);DetailRow("참여 코드",state.code);DetailRow("작업 구역",state.zone);DetailRow("안전 동료",state.buddyName);SmallNote(if(state.preview)"현재는 기능을 살펴보는 체험 모드예요. 실제 현장에 참여하려면 계정과 관리자 참여 코드를 연결해 주세요." else "이 현장의 근로·안전 기록을 앱과 관리자 화면에서 함께 봐요.");SLButton(if(state.preview)"실제 현장 연결하기" else "다른 현장 연결",{sheet="connect"},icon="link")}
    activeSheet=="requests"->RequestsList(state,{id->sheet="prompt:$id"}){call->controller.openCall(call.id);sheet="call:${call.id}"}
    activeSheet=="call-failed"->CallFailedSheet(state.foremanPhone,controller.busy,actions.dial,actions.phone){controller.retrySignal();sheet=null}
    activeSheet=="signal-response"&&sensor!=null->{
@@ -165,7 +185,7 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="task-voice"->TaskVoiceSheet(state,controller::keepTaskVoice){sheet=null}
    activeSheet=="high-risk-check"->if(state.highRiskTask==null)SmallNote("고위험 작업이 이미 끝났어요.") else HighRiskCheckSheet(state,controller.busy){answer->controller.answerHighRiskCheck(answer);if(answer!=EndAnswer.UNKNOWN)sheet=null}
    activeSheet=="task-voices"->{LaunchedEffect(Unit){controller.loadTaskVoices()};TaskVoiceListSheet(controller.taskVoices,{controller.playableTaskVoice(it)}){controller.feedback=it}}
-   activeSheet=="carried"->{SmallNote("기기를 몸에 휴대하지 않으면 움직임 감지가 불가능해요.",amber=true);SLButton(if(state.carried)"기기를 휴대하지 않아요" else "지금 몸에 휴대하고 있어요",{controller.setCarried(!state.carried);sheet=null},enabled=!controller.busy)}
+   activeSheet=="carried"->{SmallNote("기기를 몸에 지니지 않으면 움직임을 감지할 수 없어요.",amber=true);SLButton(if(state.carried)"기기를 휴대하지 않아요" else "지금 몸에 휴대하고 있어요",{controller.setCarried(!state.carried);sheet=null},enabled=!controller.busy)}
    activeSheet.startsWith("prompt:")->PromptSheet(state.prompts.firstOrNull{it.id==activeSheet.removePrefix("prompt:")},controller.busy){answer->controller.answerPrompt(activeSheet.removePrefix("prompt:"),answer);sheet=null}
    activeSheet=="notifications"->{NotificationSwitches(state.emergencyPush,state.sitePush,controller.busy,controller::notificationPreferences);VoiceSetting();SituationSetting();SLButton("휴대폰 알림 권한 설정",actions.notificationSettings,secondary=true)}
    activeSheet=="export"->ExportSheet(state,actions.export,actions.shareReport,controller::loadMoreIncidents){sheet="report:$it"}
@@ -175,8 +195,8 @@ import androidx.compose.ui.window.DialogProperties
    activeSheet=="temperature"->TemperatureSheet(safetyTemperature(state.work,state.events),state.preview)
    activeSheet=="guide"->GuideSheet()
    activeSheet=="traces"->TraceSheet{controller.feedback=it}
-   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워집니다. 실제 근무 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
-   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료합니다. 지금까지의 기록은 지워지지 않아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
+   activeSheet=="reset"->{Text("이 기기의 체험 기록을 초기화할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("추가한 체험용 출퇴근·점검·신고·안전 확인 기록과 체험 모드에서 찍은 사진·상황 영상이 지워져요. 실제 근무 기록은 그대로 남아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted);SLButton("체험 기록 초기화",{controller.resetPreview();actions.siteScan?.clear();sheet=null})}
+   activeSheet=="disconnect"->{Text("체험 모드로 전환할까요?",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Ink);Text("현장 연결과 감시를 종료해요. 지금까지의 기록은 그대로 남아요.",fontSize=15.sp,lineHeight=26.sp,color=Muted)
     // 이 폰에만 남은 사진·상황 영상을 지울지 본인이 정한다(U22). 현장 사진은 따로 보관 기간이 있어 세지 않는다.
     val media=remember{controller.connectedMedia(actions.siteScan?.shots?.map{it.path}.orEmpty())}
     DisconnectChoice(media,controller.busy,{controller.usePreviewDeleting(media);sheet=null}){controller.usePreview();sheet=null}}
@@ -237,7 +257,7 @@ private fun sheetTitle(route:String)=when{
  }
  // 긴급 시트(3-3~3-8)는 탭을 가리고 화면 전체를 쓴다. 일반 시트는 119 띠와 탭 위까지만 덮는다(U15).
  if(dock!=null)DockedSheet(dock,onDismiss){body(Modifier.fillMaxSize())}
- else ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,containerColor=Color.White,dragHandle=null){body(Modifier.fillMaxWidth().fillMaxHeight(.92f))}
+ else ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,shape=SheetShape,containerColor=Color.White,dragHandle=null){body(Modifier.fillMaxWidth().fillMaxHeight(.92f))}
 }
 
 /** 일반 시트(U15). 화면의 119 띠와 탭 위까지만 덮어, 띠와 탭이 제자리에서 그대로 눌린다. 빈 곳을 누르거나 뒤로 가면 닫는다. */
@@ -248,9 +268,9 @@ private fun sheetTitle(route:String)=when{
  val shown=remember{MutableTransitionState(false)}.apply{targetState=true}
  Box(Modifier.fillMaxSize().padding(bottom=bottom).testTag(DOCKED_SHEET)){
   Box(Modifier.matchParentSize().background(BottomSheetDefaults.ScrimColor).pointerInput(onDismiss){detectTapGestures{onDismiss()}})
-  AnimatedVisibility(shown,Modifier.fillMaxSize(),enter=slideInVertically{it}){
+  AnimatedVisibility(shown,Modifier.fillMaxSize(),enter=if(reduceMotion())EnterTransition.None else slideInVertically(tween(Motion.SHEET,easing=EaseOut)){it}){
    // 시트 빈 곳을 눌러도 뒤의 어두운 곳으로 넘기지 않는다.
-   Box(Modifier.fillMaxSize().padding(top=24.dp).clip(BottomSheetDefaults.ExpandedShape).background(Color.White).pointerInput(Unit){}){content()}
+   Box(Modifier.fillMaxSize().padding(top=24.dp).clip(SheetShape).background(Color.White).pointerInput(Unit){}){content()}
   }
  }
 }
@@ -260,7 +280,7 @@ const val DOCKED_SHEET="docked-sheet"
  var name by remember{mutableStateOf(s.name)};var job by remember{mutableStateOf(s.job)};var zone by remember{mutableStateOf(s.zone)};var wage by remember{mutableStateOf(if(s.wageKnown)s.wage.toString()else "")}
  if(s.preview)SLField("이름",name,{name=it})else DetailRow("이름",s.name)
  SLField("직종",job,{job=it});SLField("작업 구역",zone,{zone=it});SLField("예상 일당 · 선택",wage,{wage=it.filter(Char::isDigit).take(8)})
- SmallNote("작업 정보와 예상 일당은 다음 출근부터 적용됩니다. 이미 저장한 출근 기록은 유지돼요.")
+ SmallNote("작업 정보와 예상 일당은 다음 출근부터 바뀌어요. 이미 저장한 출근 기록은 그대로예요.")
  SLButton("내 작업 정보 저장",{onSave(name,job,zone,wage.toIntOrNull())},enabled=job.isNotBlank()&&zone.isNotBlank()&&(wage.isBlank()||(wage.toIntOrNull()?:-1) in 0..10000000))
 }
 
@@ -296,7 +316,7 @@ internal fun selfCheckNote(remaining:Long,preview:Boolean,connected:Boolean)=whe
   BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
    FitTimerColumn(constraints.maxHeight,Modifier.verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=SELF_TOP,bottom=SELF_BOTTOM)){
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("시스템이 추정",amber=true,estimate=true);if(preview)SLPill("체험 모드",amber=true)}
-    Text("강한 충격이\n감지되었어요",fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Ink)
+    Text("강한 충격이\n감지됐어요",fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Ink)
     Text("안전 상태를 확인해 주세요.",fontSize=16.sp,color=Muted)
     TimerRing(remaining,Modifier.layoutId(SELF_CHECK_TIMER).testTag(SELF_CHECK_TIMER))
     Text(selfCheckNote(remaining,preview,connected),Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)

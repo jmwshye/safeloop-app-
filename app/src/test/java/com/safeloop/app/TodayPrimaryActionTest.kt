@@ -58,26 +58,69 @@ class TodayPrimaryActionTest {
         assertEquals("ko", style!!.localeList!!.first().language)
     }
 
-    @Test fun checklistSaveSaysHowManyAreLeft() {
-        assertEquals("0/3 선택함 · 3개 더 골라 주세요", checklistSaveLabel(checklistDone(listOf("", "", ""))))
-        assertEquals("2/3 선택함 · 1개 더 골라 주세요", checklistSaveLabel(checklistDone(listOf("확인", "모름", ""))))
-        assertEquals("저장", checklistSaveLabel(checklistDone(listOf("확인", "모름", "개선 필요"))))
+    // 12/12 개편: 한 화면에 질문 하나. 꺼진 버튼은 왜 꺼졌는지 말하고, 마지막 질문에서만 저장한다.
+    @Test fun checklistButtonSaysWhatComesNext() {
+        assertEquals("하나를 골라 주세요", checklistNextLabel(listOf("", "", ""), 0))
+        assertEquals("다음", checklistNextLabel(listOf("확인", "", ""), 0))
+        assertEquals("하나를 골라 주세요", checklistNextLabel(listOf("확인", "모름", ""), 2))
+        assertEquals("저장", checklistNextLabel(listOf("확인", "모름", "개선 필요"), 2))
     }
 
-    @Test fun checklistSaveTurnsOnAfterThirdChoice() {
+    @Test fun checklistAsksOneQuestionAtATime() {
         var saved: List<String>? = null
         rule.setContent {
             WorkerTheme {
-                val choice = rememberChecklist(listOf("확인", "모름", ""))
+                val choice = rememberChecklist(listOf("", "", ""))
                 androidx.compose.foundation.layout.Column {
                     ChecklistSheet(choice)
                     ChecklistActions(choice, false) { saved = it }
                 }
             }
         }
-        rule.onNodeWithText("2/3 선택함", substring = true).assertIsNotEnabled()
-        rule.onAllNodesWithText("확인")[2].performClick()
+        rule.onNodeWithText("1 / 3", substring = true).assertExists()
+        rule.onNodeWithText("하나를 골라 주세요").assertIsNotEnabled()
+        rule.onNodeWithText("확인했어요").performClick()
+        rule.onNodeWithText("다음").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("2 / 3", substring = true).assertExists()
+        rule.onNodeWithText("잘 모르겠어요").performClick()
+        rule.onNodeWithText("다음").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("고쳐야 해요").performClick()
+        rule.onNodeWithText("고친 뒤에 일을 시작해 주세요.").assertExists()
         rule.onNodeWithText("저장").assertIsEnabled().performClick()
-        assertEquals(listOf("확인", "모름", "확인"), saved)
+        assertEquals(listOf("확인", "모름", "개선 필요"), saved)
+    }
+
+    @Test fun reopenedChecklistStartsAtFirstUnanswered() {
+        rule.setContent {
+            WorkerTheme {
+                val choice = rememberChecklist(listOf("확인", "모름", ""))
+                androidx.compose.foundation.layout.Column { ChecklistSheet(choice); ChecklistActions(choice, false) {} }
+            }
+        }
+        rule.onNodeWithText("3 / 3", substring = true).assertExists()
+        rule.onNodeWithText("이전").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("2 / 3", substring = true).assertExists()
+    }
+    // 12/11 B안: 큰 버튼이 여는 할 일의 줄은 두 번째 길이 되지 않는다. 다른 할 일은 줄에서 열 수 있다.
+    @Test fun currentTaskRowIsNotASecondWayIn() {
+        val opened = mutableListOf<String>()
+        val s = working.copy(monitoring = true, buddyId = "buddy", buddyAttendanceId = "buddy-shift")
+        assertEquals("checklist", todayCurrentTask(s))
+        // HomePage는 여러 덩어리를 바로 내보내므로 실제 화면처럼 Column에 넣어야 겹치지 않는다.
+        rule.setContent { WorkerTheme { androidx.compose.foundation.layout.Column { HomePage(s, onSheet = { opened += it }, pinned = true) } } }
+        rule.onNodeWithText("1. 작업 전 3가지 확인").performClick()
+        assertEquals("row1", emptyList<String>(), opened)
+        rule.onNodeWithText("2. 동료와 서로 찍기").performClick()
+        assertEquals(listOf("peer"), opened)
+    }
+
+    @Test fun afterChecksThePeerRowIsTheCurrentTask() {
+        val s = working.copy(monitoring = true, checks = listOf("확인", "확인", "확인"), buddyId = "buddy", buddyAttendanceId = "buddy-shift")
+        assertEquals("peer", todayCurrentTask(s))
+        // 감시가 꺼져 있으면 큰 버튼은 감시 켜기라 어느 줄도 막지 않는다.
+        assertNull(todayCurrentTask(s.copy(monitoring = false)))
     }
 }
