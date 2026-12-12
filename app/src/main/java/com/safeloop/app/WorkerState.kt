@@ -86,8 +86,8 @@ data class WorkerCall(
  // 응답 없음 뒤 반장이 대응자 없이 확인하고 닫았다. 현장에 간 사람이 없으니 "대응을 마쳤어요"와 구분한다.
  // 본인이 괜찮다고 답해 닫힌 경우는 빼고, 대응자(responderId)가 없는 채로 닫힌 것만 본다.
  val closedWithoutResponder get()=status=="closed"&&acceptedBy==null&&resolution!=null&&resolution!="worker_confirmed_okay"
- fun accept(uid:String):WorkerCall {require(!isSubject(uid)&&stage=="peer"&&status=="pending"){"이미 수락했거나 종료된 요청입니다."};return copy(status="accepted",acceptedBy=uid,recipients=recipients.map{if(it.id==uid)it.copy(declinedAt=null) else it})}
- fun arrive(uid:String):WorkerCall {require(status=="accepted"&&acceptedBy==uid){"수락한 동료만 현장 도착을 기록할 수 있습니다."};return copy(arrivedAt=System.currentTimeMillis())}
+ fun accept(uid:String):WorkerCall {require(!isSubject(uid)&&stage=="peer"&&status=="pending"){"이미 수락했거나 끝난 요청이에요."};return copy(status="accepted",acceptedBy=uid,recipients=recipients.map{if(it.id==uid)it.copy(declinedAt=null) else it})}
+ fun arrive(uid:String):WorkerCall {require(status=="accepted"&&acceptedBy==uid){"수락한 동료만 현장 도착을 기록할 수 있어요."};return copy(arrivedAt=System.currentTimeMillis())}
  fun observe(uid:String,condition:String):WorkerCall {require(status=="accepted"&&acceptedBy==uid&&arrivedAt!=null){"현장 도착을 먼저 기록해 주세요."};require(condition in listOf("unconscious","immobile","conscious","appears_safe"));return copy(observation=condition)}
  fun verify(uid:String,localPhoto:String?,reason:String="onsite_action_completed"):WorkerCall {require(status=="accepted"&&acceptedBy==uid&&arrivedAt!=null&&observation!=null){"현장 도착과 상태 확인을 먼저 기록해 주세요."};require(reason in listOf("no_help_needed","onsite_action_completed","handoff_confirmed"));return copy(status="closed",photo=localPhoto,resolution=reason)}
 }
@@ -139,14 +139,14 @@ data class WorkerState(
  val selfCall get()=activeCalls.firstOrNull{it.isSubject(uid)&&it.stage=="self"&&it.workerResponse==null}
  val monthWork get()=work.filter{it.day.startsWith(todayKey().take(7))}
  val monthWage get()=monthWork.sumOf{it.wage}
- fun attend(now:Long=System.currentTimeMillis()):WorkerState {require(todayShift==null){"오늘의 출근 기록이 이미 있습니다."};return copy(checks=listOf("","",""),peerEvidence=emptyList(),peerStatus="pending",peerChecked=false,prompts=emptyList(),highRiskTask=null,highRiskStartedAt=null,work=listOf(WorkEntry("work-$now",todayKey(),now,wage=wage,wageKnown=wageKnown,site=site,zone=zone,occupation=job))+work)}
- fun checkout(now:Long=System.currentTimeMillis()):WorkerState {val shift=currentShift?:error("출근 기록이 없습니다.");return copy(work=work.map{if(it.id==shift.id)it.copy(end=now)else it},monitoring=false,highRiskTask=null,highRiskStartedAt=null)}
+ fun attend(now:Long=System.currentTimeMillis()):WorkerState {require(todayShift==null){"오늘 출근 기록이 이미 있어요."};return copy(checks=listOf("","",""),peerEvidence=emptyList(),peerStatus="pending",peerChecked=false,prompts=emptyList(),highRiskTask=null,highRiskStartedAt=null,work=listOf(WorkEntry("work-$now",todayKey(),now,wage=wage,wageKnown=wageKnown,site=site,zone=zone,occupation=job))+work)}
+ fun checkout(now:Long=System.currentTimeMillis()):WorkerState {val shift=currentShift?:error("출근 기록이 없어요.");return copy(work=work.map{if(it.id==shift.id)it.copy(end=now)else it},monitoring=false,highRiskTask=null,highRiskStartedAt=null)}
  companion object {
   fun live(uid:String,name:String)=WorkerState(preview=false,uid=uid,name=name,job="",site="현장 정보 불러오는 중",code="",zone="",wage=0,wageKnown=false,carried=false,deviceState="unverified",buddyName="배정 대기",buddyZone="",buddyState="연결 미확인")
   fun preview():WorkerState {
    val today=LocalDate.now(koreaZone)
    val work=(1L..7L).map{today.minusDays(it)}.filter{it.dayOfWeek.value<6}.map{d->WorkEntry("sample-$d",d.toString(),d.atTime(8,0).atZone(koreaZone).toInstant().toEpochMilli(),d.atTime(17,0).atZone(koreaZone).toInstant().toEpochMilli(),sample=true)}
-   return WorkerState(work=work,risks=listOf(WorkerRisk("sample-risk-1","개구부 덮개 미설치","101동 1층 동측","작업 동선 옆 개구부에 덮개 설치가 필요합니다.","추락",time=System.currentTimeMillis()-3*3600000),WorkerRisk("sample-risk-2","통로 적치 자재 정리","102동 1층 출입구","이동 통로 확보와 동료 재확인이 끝났습니다.","넘어짐","verified")))
+   return WorkerState(work=work,risks=listOf(WorkerRisk("sample-risk-1","개구부 덮개 미설치","101동 1층 동측","작업 동선 옆 개구부에 덮개를 덮어야 해요.","추락",time=System.currentTimeMillis()-3*3600000),WorkerRisk("sample-risk-2","통로 적치 자재 정리","102동 1층 출입구","이동 통로를 치웠고 동료가 다시 확인했어요.","넘어짐","verified")))
   }
  }
 }

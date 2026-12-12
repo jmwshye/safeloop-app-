@@ -81,10 +81,10 @@ class Repository(context: Context) {
     }
     private suspend fun send(method: String, path: String, body: ByteArray? = null, contentType: String? = null, authenticated: Boolean = true, expected: OfflineIdentity? = if (authenticated) identity else null): HttpPayload = withContext(Dispatchers.IO) {
         val session = if (authenticated) sessions.read() ?: throw ApiException(401, "UNAUTHORIZED", "다시 로그인해 주세요.") else null
-        if (expected != null && !expected.matches(OfflineIdentity(session?.user?.uid, session?.id, siteId))) throw ApiException(403, "SESSION_CHANGED", "계정 또는 현장이 변경되어 이전 작업을 취소했어요.")
+        if (expected != null && !expected.matches(OfflineIdentity(session?.user?.uid, session?.id, siteId))) throw ApiException(403, "SESSION_CHANGED", "계정이나 현장이 바뀌어 이전 작업을 취소했어요.")
         val token = session?.token
         val response = http.execute(method, path, token, contentType, body)
-        if (expected != null && !expected.matches(identity)) throw ApiException(403, "SESSION_CHANGED", "계정 또는 현장이 변경되어 이전 응답을 취소했어요.")
+        if (expected != null && !expected.matches(identity)) throw ApiException(403, "SESSION_CHANGED", "계정이나 현장이 바뀌어 이전 응답을 취소했어요.")
         if (response.status !in 200..299) {
             if (response.status == 401 && token != null) {
                 // 서버가 로그인을 받지 않으면(만료·폐기) 감시가 꺼진다. 지우기 전에 감시 중이었는지 읽어 알린다(U4).

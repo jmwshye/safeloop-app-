@@ -54,7 +54,7 @@ object MonitoringBoot {
 }
 
 const val BOOT_STOPPED = "폰이 다시 켜져 감시가 멈췄어요. 앱을 열면 다시 켜져요."
-const val SHIFT_CHECKED_OUT = "퇴근 처리되어 감시를 껐어요."
+const val SHIFT_CHECKED_OUT = "퇴근으로 기록돼 감시를 껐어요."
 const val SHIFT_MISSING = "출근 중인 기록이 없어 감시를 껐어요."
 /** 체험 모드에서 켠 감시였으면 체험 표시를 붙인다. */
 fun bootStoppedTitle(preview: Boolean) = (if (preview) "체험 모드 · " else "") + "움직임 감시가 꺼졌어요"

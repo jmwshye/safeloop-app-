@@ -29,7 +29,7 @@ class SafetyTemperatureTest {
     }
     @Test fun incidentsAndMissedChecksNeverLowerIt() {
         val calm = safetyTemperature(listOf(shift(today)), listOf(event("작업 전 확인")), today)
-        val rough = safetyTemperature(listOf(shift(today)), listOf(event("작업 전 확인"), event("이상 움직임 감지"), event("체크인 응답 없음"), event("본인 응답 없음"), event("119 전화 화면 열기")), today)
+        val rough = safetyTemperature(listOf(shift(today)), listOf(event("작업 전 확인"), event("이상 움직임 감지"), event("확인 요청 응답 없음"), event("본인 응답 없음"), event("119 전화 화면 열기")), today)
         assertEquals(calm.degrees, rough.degrees, 0.0)
     }
     @Test fun repeatingTheSameRecordIsCapped() {

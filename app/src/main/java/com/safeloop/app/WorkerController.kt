@@ -104,7 +104,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   sensorCheck?.takeIf{it.reply!=null&&!it.sent}?.let{repository.scheduleSignalRecovery(it.id)}
   viewModelScope.launch{while(isActive){now=System.currentTimeMillis();if(state.preview){
    val expired=state.calls.filter{it.stage=="self"&&it.status=="pending"&&now>=it.deadline}.map{it.id}
-   if(expired.isNotEmpty()){update(state.copy(calls=state.calls.map{if(it.id in expired)it.copy(stage="peer")else it}));event("본인 응답 시간 종료","동료 확인 대기 · 체험 기록",true);previewExpiryNotice(expired,monitoringPrefs.getString("previewSignalId",null))?.let{notifyPreview("안전 확인이 필요해요","체험: 동료 확인 대기 단계입니다.",it)}}
+   if(expired.isNotEmpty()){update(state.copy(calls=state.calls.map{if(it.id in expired)it.copy(stage="peer")else it}));event("본인 응답 시간 종료","동료 확인 대기 · 체험 기록",true);previewExpiryNotice(expired,monitoringPrefs.getString("previewSignalId",null))?.let{notifyPreview("안전 확인이 필요해요","체험: 동료 확인을 기다리는 단계예요.",it)}}
    if(state.currentShift!=null)tickPrompts()
   };remindOwnCall();checkHighRisk();delay(1000)}}
  }
@@ -112,7 +112,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   val before=state.prompts.associateBy{it.id};update(state.copy(prompts=next))
   next.forEach{prompt->val was=before[prompt.id]?.state
    if(was=="scheduled"&&prompt.state=="pending"){notifyPreview("안전하신가요?","휴식 복귀 때라 한 번만 물어요.",prompt.id,openCall=false);SafetySpeech.say(app,SafetySpeech.CHECK_IN)}
-   if(was=="pending"&&prompt.state=="unverified")event("체크인 응답 없음","안전 미확인",true)
+   if(was=="pending"&&prompt.state=="unverified")event("확인 요청 응답 없음","안전 미확인",true)
   }
  }
  private fun update(next:WorkerState){state=next;if(next.preview)storage.save(next)}
@@ -127,12 +127,12 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private fun requestId(key:String)=requestIds.getOrPut(key){UUID.randomUUID().toString()}
  private val sitePath get()="/sites/${repository.siteId}"
  private fun shiftId()=state.currentShift?.id?:error("먼저 출근 기록을 확인해 주세요.")
- private suspend fun changed(){if(!state.preview)try{refresh()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);if(repository.hasSession)state=state.copy(connectionProblem="저장은 완료했지만 최신 기록을 불러오지 못했어요. 연결되면 다시 불러옵니다.")}}
+ private suspend fun changed(){if(!state.preview)try{refresh()}catch(e:CancellationException){throw e}catch(e:Exception){handleSessionError(e);if(repository.hasSession)state=state.copy(connectionProblem="저장은 했지만 최신 기록을 불러오지 못했어요. 연결되면 다시 불러와요.")}}
  fun saveWorkInfo(name:String,job:String,zone:String,wage:Int?)=action {
   require(job.isNotBlank()&&zone.isNotBlank()&&(wage==null||wage in 0..10000000)){"직종·구역과 예상 일당을 확인해 주세요."}
   if(state.preview)update(state.copy(name=name.ifBlank{"김민수"},job=job,zone=zone,wage=wage?:0,wageKnown=wage!=null))
   else{repository.request("PUT","$sitePath/profile",mapOf("occupation" to job,"zone" to zone,"expectedWage" to wage));changed()}
-  feedback="작업 정보를 저장했어요. 다음 출근부터 적용됩니다."
+  feedback="작업 정보를 저장했어요. 다음 출근부터 바뀌어요."
  }
  fun verifyLocation(location:Map<String,Any?>?)=action {
   val status=if(location==null)"unverified" else repository.request("POST","$sitePath/check-location",mapOf("location" to location)).text("locationStatus")
@@ -154,7 +154,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   val watching=!state.preview&&state.currentShift!=null&&!state.monitoring&&runCatching{startMonitoring()}.isSuccess
   feedback=when{
    state.preview->"출근을 저장했어요."
-   location==null->if(watching)"출근을 저장하고 움직임 감시를 켰어요. 위치는 미확인으로 표시돼요." else "출근을 저장했어요. 위치는 미확인으로 표시됩니다."
+   location==null->if(watching)"출근을 저장하고 움직임 감시를 켰어요. 위치는 미확인으로 표시돼요." else "출근을 저장했어요. 위치는 미확인으로 표시돼요."
    watching->"출근을 저장하고 움직임 감시를 켰어요. 폰은 몸에 지니고 일해 주세요."
    else->"출근을 저장했어요."
   }
@@ -222,7 +222,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
     // 감시는 이미 껐다. 서버와 화면이 "휴대 중"으로 남지 않게 이 폰에 먼저 반영하고, 연결되면 보낸다(U5).
     repository.queueRequest("PUT","/attendances/$id/device-status",body)
     monitoringPrefs.edit().putString(PendingInput.DEVICE,pendingDevice(id,reading,observedAt)).putString("deviceState",reading).apply()
-    state=state.copy(carried=false,deviceState=reading);feedback="연결되지 않아 미휴대를 이 폰에만 반영했어요. 연결되면 보내요."
+    state=state.copy(carried=false,deviceState=reading);feedback="연결되지 않아 '휴대하지 않음'을 이 폰에만 남겼어요. 연결되면 보내요."
     return@action
    }
    monitoringPrefs.edit().remove(PendingInput.DEVICE).apply();changed()
@@ -371,7 +371,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    response=="retry"->call.copy(serverStatus="calling")
    response.startsWith("observe:")->call.observe(state.uid,response.substringAfter(':'))
    response.startsWith("finish:")->call.verify(state.uid,localPhoto,response.substringAfter(':'))
-   else->error("지원하지 않는 응답입니다.")
+   else->error("지원하지 않는 응답이에요.")
   };update(state.copy(calls=state.calls.map{if(it.id==callId)next else it}));event(responseLabel(response),call.subjectName)}
   else{val path="/incidents/$callId";val result=when{
    response=="safe"||response=="help"->{val key="$callId:$response";val answer=if(response=="safe")"okay" else "help_needed";val id=requestId(key);val body=mapOf("requestId" to id,"response" to answer)
@@ -389,7 +389,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
    response=="retry"->repository.request("PUT","$path/retry",emptyMap())
    response.startsWith("observe:")->repository.request("PUT","$path/observation",mapOf("condition" to response.substringAfter(':')))
    response.startsWith("finish:")->{val body=mutableMapOf<String,Any?>("reason" to response.substringAfter(':'));if(localPhoto!=null)body["photoId"]=upload(localPhoto,"incident_scene");repository.request("PUT","$path/resolution",body)}
-   else->error("지원하지 않는 응답입니다.")
+   else->error("지원하지 않는 응답이에요.")
   };if(result!=null){rememberCall(result.obj("incident"));viewModelScope.launch{changed()}}}
   answeredSensorAlert(callId,response,state.preview,monitoringPrefs.getString("localAlert",null),monitoringPrefs.getString("localCallId",null))?.let{val edit=monitoringPrefs.edit().putString("ackAlert",it);if(response=="safe")edit.putLong("safeAnswerAt",System.currentTimeMillis());edit.apply();app.getSystemService(NotificationManager::class.java).cancel(103)}
   if(response=="safe")requestedRoute="ack:$callId"

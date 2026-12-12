@@ -53,7 +53,7 @@ fun WorkerOnboarding(stage: String, controller: WorkerController, actions: Worke
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("안전고리", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text("내 근로와 안전을, 내가 기록해요.", fontSize = 18.sp, color = Muted)
+                        Text("내 근로와 안전을 내가 기록해요.", fontSize = 18.sp, color = Muted)
                     }
                     SLCard {
                         Text("출근 한 번으로 근로 기록이 남아요", fontSize = 16.sp, color = Ink)

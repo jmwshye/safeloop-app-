@@ -92,7 +92,7 @@ class AesGcmSealer(private val key: () -> SecretKey) : Sealer {
         return cipher.iv + cipher.doFinal(plain)  // 앞 12바이트는 복호화에 필요한 값(iv)
     }
     override fun open(sealed: ByteArray): ByteArray {
-        require(sealed.size > 12) { "녹음 파일이 손상되었어요." }
+        require(sealed.size > 12) { "녹음 파일이 손상됐어요." }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, 12))
         return cipher.doFinal(sealed, 12, sealed.size - 12)

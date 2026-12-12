@@ -304,7 +304,7 @@ private fun riskStatusLabel(risk:WorkerRisk)=when(risk.status){"verified"->"재�
  if(s.preview){SectionHeading("앱 체험 도구");SLCard {Text("실제 센서 감시와 앱의 확인 흐름을 시험할 수 있어요. 아래 시험 신호는 다른 사람에게 알리지 않아요.",fontSize=14.sp,lineHeight=22.sp,color=Muted);MenuRow("activity","본인 확인 알림 체험","15초 응답 대기와 무응답 흐름"){onSheet("simulate-self")};HorizontalDivider(color=Line);MenuRow("people","동료 현장 확인 체험","수락 → 도착 → 상태 확인 → 마무리"){onSheet("simulate-peer")};if(Features.BREAK_CHECK_INS){HorizontalDivider(color=Line);MenuRow("clock","작업 중 안전 확인 체험","휴식 복귀 때 한 번 묻는 화면"){onSheet("simulate-checkin")}};TextButton({onSheet("reset")}){Text("체험 기록 초기화",fontSize=14.sp,color=Muted)}}}
  else SLCard {MenuRow("logout","연결을 종료하고 체험 모드로","지금까지의 기록은 지워지지 않아요"){onSheet("disconnect")}}
  if(BuildConfig.DEBUG){SectionHeading("개발용");SLCard {MenuRow("activity","감지 시험 기록","충격 앞뒤 센서 기록 · 정답 붙이기 · 내보내기"){onSheet("traces")}}}
- Text("기록의 첫 번째 주인은 나예요.",Modifier.fillMaxWidth(),fontSize=14.sp,color=Muted,textAlign=TextAlign.Center)
+ Text("내 기록의 주인은 나예요.",Modifier.fillMaxWidth(),fontSize=14.sp,color=Muted,textAlign=TextAlign.Center)
 }
 
 @Preview(name="작업자 · 오늘",showBackground=true,widthDp=411,heightDp=1000)

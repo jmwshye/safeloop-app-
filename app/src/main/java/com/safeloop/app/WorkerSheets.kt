@@ -131,7 +131,7 @@ internal fun checklistSaveLabel(done:Int)=if(done>=3)"저장" else "$done/3 선�
 
 // 2-3 체크인 요청
 @Composable fun PromptSheet(prompt:WorkPrompt?,busy:Boolean,onAnswer:(String)->Unit){
- if(prompt==null){SmallNote("현재 출근의 확인 요청을 찾을 수 없어요. 이미 종료되었거나 연결 중일 수 있어요.");return}
+ if(prompt==null){SmallNote("현재 출근의 확인 요청을 찾을 수 없어요. 이미 끝났거나 연결 중일 수 있어요.");return}
  val reason=when(prompt.kind){"high_risk_start"->"고위험 작업 시작";"high_risk_end"->"고위험 작업 종료";"break_return"->"휴식 복귀";"shift_change"->"교대";else->"작업 중 확인"}
  SLPill("${clockText(prompt.dueAt)} $reason",brand=true)
  SLCard{Text("안전하신가요?",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink);Text("$reason 때라 한 번만 물어요.",fontSize=16.sp,lineHeight=25.sp,color=Ink)}
@@ -202,7 +202,7 @@ private val WrapUpSaver=listSaver<WrapUpChoice,String>({listOf(it.reason,it.phot
  ScreenHead(title,lead)
  if(c.responsePending)SmallNote(if(c.workerResponse=="okay")"연결되지 않아 '괜찮아요'를 아직 보내지 못했어요. 연결되면 바로 보내요." else "연결되지 않아 도움 요청을 아직 보내지 못했어요. 연결되면 바로 보내요. 급하면 119를 누르세요.",amber=true)
  FlatBox{
-  if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 동시 통보","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("주변 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
+  if(s.preview){CallRow(s.buddyName,"안전 동료","체험");HorizontalDivider(color=Line);CallRow("반장님","현장 책임자 · 함께 알림","체험");HorizontalDivider(color=Line);val wait=((c.deadline+30_000-now+999)/1000).coerceAtLeast(0);CallRow("주변 동료",c.zone,if(wait>0)"${wait}초 뒤" else "체험")}
   else if(c.recipients.isEmpty())StepRow("호출 대상을 확인하고 있어요"){SLPill("대기",neutral=true)}
   else c.recipients.forEachIndexed{i,recipient->if(i>0)HorizontalDivider(color=Line);CallRow(recipient.name,recipientRole(recipient.role),recipientStatus(recipient))}
  }
@@ -405,7 +405,7 @@ internal fun observationLabel(value:String)=mapOf("unconscious" to "의식 없�
  }
  c.photo?.let{PhotoPreview(it)}
  SituationVideo(c.id)
- Surface13("본 보고서는 시스템에 수집된 사실과 사용자 입력을 구분하여 정리한 자료이며, 법률상 의무 이행 여부 또는 사고 원인에 관한 판단을 대신하지 않습니다.")
+ Surface13("이 보고서는 시스템이 모은 사실과 사용자가 입력한 내용을 나눠 정리한 자료입니다. 법률상 의무 이행 여부나 사고 원인 판단을 대신하지 않습니다.")
  NoteText("원본 사건 ID ${c.id.take(8)} · 정정 이력 없음")
  SLButton("PDF 만들기",onPdf,icon="download")
 }

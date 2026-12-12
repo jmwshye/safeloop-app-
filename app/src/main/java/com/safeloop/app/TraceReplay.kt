@@ -23,7 +23,7 @@ object TraceFile {
 
     fun decode(text: String): Trace {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        require(lines.firstOrNull() == HEADER) { "감지 시험 기록 파일이 아닙니다." }
+        require(lines.firstOrNull() == HEADER) { "감지 시험 기록 파일이 아니에요." }
         val meta = lines.filter { it.startsWith("# ") && it.contains('=') }.associate { it.removePrefix("# ").substringBefore('=') to it.substringAfter('=') }
         val samples = lines.filter { !it.startsWith("#") && it != "t,ch,x,y,z" }.mapNotNull { line ->
             val p = line.split(',')

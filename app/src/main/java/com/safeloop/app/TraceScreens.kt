@@ -128,7 +128,7 @@ import java.io.File
             floorHeight = v
             saveLabel(label.copy(floorHeightM = v.toDoubleOrNull()?.takeIf { it in 2.0..10.0 }))
         }, placeholder = "예: 3.6", keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
-        Text("층을 옮길 때는 \"이동 중\"을 누르고, 도착하면 \"한 층 위·아래\"로 층을 맞추세요. 같은 층으로 돌아왔으면 \"이동 중\"을 다시 누르세요. 계단에서 잰 줄은 분석에서 뺍니다.", fontSize = 13.sp, lineHeight = 20.sp, color = Muted)
+        Text("층을 옮길 때는 \"이동 중\"을 누르고, 도착하면 \"한 층 위·아래\"로 층을 맞추세요. 같은 층으로 돌아왔으면 \"이동 중\"을 다시 누르세요. 계단에서 잰 줄은 분석에서 빼요.", fontSize = 13.sp, lineHeight = 20.sp, color = Muted)
     }
     Text("기록 ${rows.size}줄", fontSize = 14.sp, color = Muted)
     SLButton(if (exporting) "기상청 기압을 받는 중…" else "기압 시험 CSV 내보내기", {

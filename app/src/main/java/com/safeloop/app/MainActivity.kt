@@ -82,7 +82,7 @@ class MainActivity:ComponentActivity(){
     if(photo!=null && photo.scope!=scope)captures.discardResult()
     else if(photo?.guide=="peer_check"&&!state.preview&&state.lastSyncedAt!=null&&photo.subject!=state.buddyAttendanceId){
      captures.discardResult()
-     controller.feedback="동료가 바뀌어 이전 동료의 촬영 결과를 폐기했어요."
+     controller.feedback="동료가 바뀌어 이전 동료의 촬영 결과를 지웠어요."
     }
    }
    androidx.compose.runtime.LaunchedEffect(captures.failure){captures.failure?.let{controller.feedback=it}}
@@ -125,7 +125,7 @@ class MainActivity:ComponentActivity(){
   val manager=getSystemService(NotificationManager::class.java)
   if(manager.getNotificationChannel("alerts")?.importance==NotificationManager.IMPORTANCE_NONE){controller.feedback="내 정보의 알림 설정에서 ‘안전 확인 요청’을 허용해 주세요.";return}
   if(Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){if(notificationAction!=null)return;notificationAction=action;notificationScope=controller.captureScope;notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}
-  else if(!NotificationManagerCompat.from(this).areNotificationsEnabled())controller.feedback="앱 알림이 차단되어 있어요. 내 정보에서 알림을 허용해 주세요."
+  else if(!NotificationManagerCompat.from(this).areNotificationsEnabled())controller.feedback="앱 알림이 막혀 있어요. 내 정보에서 알림을 허용해 주세요."
   else performNotificationAction(action)
  }
  // 화면이 꺼지면 카메라가 멈추므로 녹화하는 동안만 켜 둔다.
@@ -193,7 +193,7 @@ class MainActivity:ComponentActivity(){
    useLocation(fix?.takeIf{it.hasAccuracy()&&it.accuracy.isFinite()&&it.accuracy>=0})
   }
  }
- private fun dial(incidentId:String?=null,record:Boolean=true){runCatching{startActivity(Intent(Intent.ACTION_DIAL,Uri.parse("tel:119")))}.onSuccess{if(record)controller.emergency(incidentId)}.onFailure{controller.feedback="전화 앱을 열 수 없습니다. 다른 전화로 119에 연락해 주세요."}}
+ private fun dial(incidentId:String?=null,record:Boolean=true){runCatching{startActivity(Intent(Intent.ACTION_DIAL,Uri.parse("tel:119")))}.onSuccess{if(record)controller.emergency(incidentId)}.onFailure{controller.feedback="전화 앱을 열 수 없어요. 다른 전화로 119에 연락해 주세요."}}
  private fun notificationSettings(){runCatching{startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}.onFailure{controller.feedback="기기 설정에서 안전고리의 알림을 허용해 주세요."}}
  private fun exportRecords(from:String,to:String,format:String,callId:String?){
   if(!controller.state.preview||format !in listOf("pdf","csv"))return
