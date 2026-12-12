@@ -9,7 +9,12 @@ import { DatabaseService } from '../database.service.js';
 import { siteMemberships, sites, users } from '../database/schema.js';
 import { requireSiteForeman, requireSiteMember } from './site-access.js';
 import { lockSite, reschedulePrompts } from '../attendance/shift-operations.js';
-import type { SiteCreation, SiteSetup, WorkProfile } from './sites.schemas.js';
+import type {
+  SiteCreation,
+  SitePlanInput,
+  SiteSetup,
+  WorkProfile,
+} from './sites.schemas.js';
 
 // 작업자가 폰에 옮겨 치기 쉬운 8자(4-4). 헷갈리는 0·O·1·I·L은 쓰지 않는다. 31^8 ≈ 8.5e11.
 const codeAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -110,6 +115,22 @@ export class SitesService {
           ...settings,
         },
       };
+    });
+  }
+
+  /** 현장 사람 누구나 읽는다. 앱은 출근한 현장의 도면을 받아 두고 호출 때 쓴다. 없으면 null */
+  async plan(userId: string, siteId: string) {
+    const site = await requireSiteMember(this.database.db, siteId, userId);
+    return { plan: (site.plan as SitePlanInput | null) ?? null };
+  }
+
+  /** 반장(현장 관리자)만 바꾼다. 도면은 통째로 바꾼다. */
+  async setPlan(userId: string, siteId: string, input: SitePlanInput) {
+    return this.database.db.transaction(async (tx) => {
+      await requireSiteForeman(tx, siteId, userId);
+      const plan = { ...input, updatedAt: new Date().toISOString() };
+      await tx.update(sites).set({ plan }).where(eq(sites.id, siteId));
+      return { plan };
     });
   }
 
