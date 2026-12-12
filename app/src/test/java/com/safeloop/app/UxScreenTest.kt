@@ -97,7 +97,7 @@ class UxScreenTest {
         val sent = mutableListOf<String>()
         rule.setContent {
             val wrap = rememberWrapUp(call.id)
-            WorkerTheme { Column { Column(Modifier.verticalScroll(rememberScrollState())) { CallSheet(call, working, 0, false, actions, {}, {}, wrap) { r, _ -> sent += r } }; WrapUpCallActions(wrap, false) { r, _ -> sent += r } } }
+            WorkerTheme { Column { Column(Modifier.verticalScroll(rememberScrollState())) { CallSheet(call, working, 0, false, actions, {}, {}, wrap) { r, _ -> sent += r } }; WrapUpCallActions(wrap, false, {}) { r, _ -> sent += r } } }
         }
         // 3-7 본문에서 고른 사유가 아래 고정 버튼으로 보내진다.
         rule.onNodeWithText("도움 불필요 확인").performClick()

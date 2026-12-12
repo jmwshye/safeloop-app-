@@ -41,6 +41,7 @@ fun isToday(value: Long, today: LocalDate = LocalDate.now(koreaZone)) = Instant.
 fun dayClockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("M월 d일 HH:mm",Locale.KOREA).withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
 // 서버(PR #41)는 퇴근을 누르지 않은 채 출근 24시간이 지난 근무를 동료 호출·대응 대상에서 뺀다(backend/API.md `calling`).
 const val STALE_SHIFT_MS=24*60*60_000L
+fun shortDateLabel(): String = LocalDate.now(koreaZone).format(DateTimeFormatter.ofPattern("M월 d일 (E)",Locale.KOREA))
 fun dateLabel(): String = LocalDate.now(koreaZone).format(DateTimeFormatter.ofPattern("M월 d일 EEEE",Locale.KOREA))
 fun highRiskLabel(task:String?)=when(task){"scaffold"->"비계 위 작업";"ladder"->"사다리 작업";"opening"->"개구부 근처 작업";"aerial_lift"->"고소작업대 작업";else->task.orEmpty()}
 fun responseLabel(response:String)=when{response=="safe"->"본인 응답 · 괜찮아요";response=="help"->"본인 응답 · 도움 요청";response=="accepted"->"동료 수락";response=="arrived"->"현장 도착";response=="declined"->"동료 응답 · 지금 갈 수 없음";response=="retry"->"다시 호출";response.startsWith("observe:")->"직접 확인한 상태 기록";response.startsWith("finish:")->"대응 마무리";else->response}
@@ -74,6 +75,8 @@ data class WorkerCall(
  val detailLoaded:Boolean=true,val latitude:Double?=null,val longitude:Double?=null,val accuracy:Double?=null,val workerResponse:String?=null,val createdAt:Long=0,val respondedAt:Long?=null,val acceptedAt:Long?=null,val dialTimes:List<Long> = emptyList(),val observationNotice:String?=null,val peakG:Double?=null,val dropMeters:Double?=null,
  /** 기상청 기압으로 본 사고 폰 높이 한 줄(시스템 추정). 찾아가는 동료에게만 받아 온다. */
  val heightLine:String?=null,
+ /** 같은 높이 추정의 숫자(출근한 곳보다 m). 3-5 단면 그림에 쓴다. 층과 맞지 않아 믿기 어려우면 null */
+ val targetHeight:TargetHeight?=null,
  /** 충격 앞뒤 센서로 본 v1 판정(시스템 추정). 이 폰에서만 계산하고 아직 서버로 보내지 않는다. */
  val assessment:String?=null,
  /** 작업자가 직접 도움을 요청해 시작된 호출(서버 source=manual_help). 충격 감지가 아니다. */
@@ -106,7 +109,11 @@ data class WorkerState(
  /** 짝이 오늘 근무를 이미 퇴근했다. 반장이 먼저 퇴근하면 짝이 바뀌지 않아 "반장님과 서로 찍기"가 남았다. */
  val buddyLeft:Boolean=false,
  /** 기록 줄마다 보낸 정정 요청. 다시 열면 보낸 요청을 보인다(U27). */
- val correctionsByEvent:Map<String,List<String>> = emptyMap(),val nextTimeline:Int?=null,val nextRisks:Int?=null,val nextIncidents:Int?=null,val beforeLocation:String="unverified",val riskCounts:Map<String,Int> = emptyMap()
+ val correctionsByEvent:Map<String,List<String>> = emptyMap(),val nextTimeline:Int?=null,val nextRisks:Int?=null,val nextIncidents:Int?=null,val beforeLocation:String="unverified",val riskCounts:Map<String,Int> = emptyMap(),
+ /** 관리자가 그린 부지 도면(3-5 위에서 본 화면). 없으면 null */
+ val sitePlan:SitePlan?=null,
+ /** 오늘 출근할 때 이 폰에서 읽은 기압(3-5 내 높이). 이 폰에만 있다. */
+ val checkInBaseline:FloorEstimate.Baseline?=null
 ) {
  fun riskDetail(id:String):WorkerRisk? {
   val detail=selectedRisk?.takeIf{it.id==id}

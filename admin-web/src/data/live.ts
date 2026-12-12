@@ -1,5 +1,5 @@
 // NestJS 서버(backend/API.md)에서 읽는다. 서버에 아직 없는 칸은 snapshot.missing에 적어 화면이 알린다.
-import type { Incident, Risk, Site, SiteSnapshot, TimelineEvent, Worker } from '../types';
+import type { Incident, Risk, Site, SitePlan, SiteSnapshot, TimelineEvent, Worker } from '../types';
 import { zoneRequestTitle } from '../callSteps';
 
 export type LiveConfig = { baseUrl: string; token: string; siteId: string };
@@ -32,6 +32,29 @@ export async function login(baseUrl: string, email: string, password: string) {
 }
 
 type MineSite = { id: string; name: string; code: string; role: 'worker' | 'foreman'; center: Site['center']; foremanName?: string | null };
+
+/** 서버의 부지 도면(GET /sites/:siteId/plan). 아직 그리지 않았으면 null */
+export async function serverPlan(cfg: LiveConfig): Promise<SitePlan | null> {
+  const { plan } = await call<{ plan: SitePlan | null }>(cfg.baseUrl, `/sites/${cfg.siteId}/plan`, { token: cfg.token });
+  return plan;
+}
+
+/** 부지 도면을 서버에 통째로 저장한다(반장만). 앱이 '가는 중' 화면에서 받아 쓴다. */
+export async function putServerPlan(cfg: LiveConfig, plan: SitePlan): Promise<SitePlan> {
+  const body = {
+    boundary: plan.boundary,
+    zones: plan.zones.map((z) => ({
+      id: z.id,
+      name: z.name,
+      polygon: z.polygon,
+      ...(z.floorsAbove ? { floorsAbove: z.floorsAbove } : {}),
+      ...(z.floorsBelow ? { floorsBelow: z.floorsBelow } : {}),
+      ...(z.floorHeightM ? { floorHeightM: z.floorHeightM } : {}),
+    })),
+  };
+  const res = await call<{ plan: SitePlan }>(cfg.baseUrl, `/sites/${cfg.siteId}/plan`, { method: 'PUT', token: cfg.token, body: JSON.stringify(body) });
+  return res.plan;
+}
 
 /** 반장인 현장만 관리자 화면에서 볼 수 있다 */
 export async function foremanSites(baseUrl: string, token: string) {

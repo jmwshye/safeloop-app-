@@ -38,7 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val WarnInk=Color(0xFF5E3A00)
+internal val WarnInk=Color(0xFF5E3A00)
 
 // 1-3 작업 전 3가지(12/12 개편, DESIGN.md 13장). 한 화면에 질문 하나만 묻는다.
 // 세 답은 마지막 질문에서 한 번에 저장한다. 서버 요청 형식은 바뀌지 않는다.
@@ -163,7 +163,7 @@ internal fun checklistNextLabel(values:List<String>,step:Int)=when{
 }
 @Composable private fun PeerDone(s:WorkerState,onDone:()->Unit){
  SLPill("사람이 확인",fact=true)
- Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){DoneMark();Text("서로 확인했어요",fontSize=26.sp,fontWeight=FontWeight.Bold,color=Ink);Text("오늘도 안전하게 시작해요.",fontSize=16.sp,color=Muted)}
+ Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){DoneMark();Text("서로 확인했어요",fontSize=HeadSize,fontWeight=FontWeight.Bold,color=Ink);Text("오늘도 안전하게 시작해요.",fontSize=16.sp,color=Muted)}
  FlatCard(buildList{
   s.peerEvidence.forEach{check->add((if(check.checkerId==s.uid)"${s.name} → ${s.buddyName}" else "${s.buddyName} → ${s.name}") to (if(s.preview&&check.checkerId!=s.uid)"체험 예시" else if(check.photoId!=null)"사진" else "진술"))}
   s.peerEvidence.maxOfOrNull{it.checkedAt}?.let{add("확인 시각" to clockText(it))}
@@ -225,7 +225,7 @@ internal fun checklistNextLabel(values:List<String>,step:Int)=when{
  val pending=call?.responsePending==true
  SLPill("사람이 확인",fact=true)
  Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
-  DoneMark();Text("괜찮다고 기록했어요",fontSize=26.sp,fontWeight=FontWeight.Bold,color=Ink)
+  DoneMark();Text("괜찮다고 기록했어요",fontSize=HeadSize,fontWeight=FontWeight.Bold,color=Ink)
   Text(when{pending->"연결되지 않아 아직 보내지 못했어요.\n연결되면 바로 보내요. 그 전에 동료 호출이 시작될 수 있어요.";closed->"폰이 흔들린 것으로 남겼어요.\n사진은 필요 없어요.";else->"본인 응답을 남겼어요.\n이미 시작한 동료 호출과 현장 대응은 계속돼요."},fontSize=16.sp,lineHeight=25.sp,color=Muted,textAlign=TextAlign.Center)
  }
  FlatCard(listOf(callStartLabel(call) to clockText(call?.createdAt),"내 응답" to clockText(call?.respondedAt),"기록" to when{pending->"아직 못 보냄";closed->"폰 흔들림";else->"대응 계속"}))
@@ -302,7 +302,8 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  }
  if(c.latitude==null&&!s.preview)SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
  if(c.latitude!=null&&c.longitude!=null)SLButton("지도에서 위치 보기",{actions.map(c.latitude,c.longitude)},secondary=true,icon="pin")
- SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 마세요. 갈 수 없으면 아래 '지금 갈 수 없어요'를 눌러 주세요. 누르지 못해도 아무도 수락하지 않으면 다른 사람을 불러요. 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=22.sp,color=WarnInk)}
+ // 12/12: 네 줄 안내를 한 줄로. 갈 수 없다는 버튼은 바로 아래에 보이므로 설명하지 않는다.
+ SLCard(color=PaleAmber){Text("내 안전을 먼저 확보하세요",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Ink);Text("무리하게 접근하지 말고, 위험하면 119에 먼저 연락하세요.",fontSize=14.sp,lineHeight=21.sp,color=WarnInk)}
  // 갈 수 없다고 답한 뒤에도 사정이 바뀌면 수락할 수 있다(서버가 거절 기록을 지우고 수락으로 바꾼다).
  if(c.declinedBy(s.uid))SmallNote("갈 수 없다고 알렸어요. 갈 수 있게 되면 '확인하러 갈게요'를 눌러도 돼요.")
  if(c.serverStatus=="unanswered")SmallNote("수락한 사람이 없어요. 주변 동료나 반장에게 직접 연락하세요. 이미 초대된 동료는 계속 수락할 수 있어요.",amber=true)
@@ -311,21 +312,29 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
 // 12/12 사용자 결정: 갈 수 없다는 버튼을 작은 글자 버튼으로 둔다. 누르면 서버가 다음 사람을 바로 부른다(PUT /incidents/:id/decline).
 // 누르지 않아도 된다. 아무도 수락하지 않으면 서버가 다른 동료와 반장을 부른다. 큰 버튼으로 두지 않는 이유는 주 행동(수락)과 119보다 앞서 보이면 안 되기 때문이다.
 @Composable fun IncomingCallActions(c:WorkerCall,s:WorkerState,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
- SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&c.canAnswer(s.uid,s.preview),large=true)
- SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,icon="phone")
+ DialAndAction(onDial){SLButton("확인하러 갈게요",{onRespond("accepted",null)},enabled=!busy&&c.canAnswer(s.uid,s.preview))}
  val declined=c.declinedBy(s.uid)
  GhostButton(if(declined)"갈 수 없다고 알렸어요" else "지금 갈 수 없어요",{onRespond("declined",null)},enabled=!busy&&!declined&&c.canAnswer(s.uid,s.preview),color=Muted)
 }
 // 3-5 아래 고정. 방향 화면이 길어 작은 폰에서는 주 버튼이 화면 밖으로 밀렸다.
-@Composable fun GoingCallActions(busy:Boolean,onRespond:(String,String?)->Unit){
- SLButton("도착했어요",{onRespond("arrived",null)},enabled=!busy,large=true)
+@Composable fun GoingCallActions(busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
+ DialAndAction(onDial){SLButton("도착했어요",{onRespond("arrived",null)},enabled=!busy)}
+}
+/**
+ * 아래 고정 한 줄(12/12 사용자 결정): 왼쪽 반은 119, 오른쪽 반은 이 단계의 주 버튼.
+ * 두 줄(주 버튼 + 119 띠)이 내비 판을 가리던 것을 한 줄로 줄였다. 119는 늘 왼쪽 같은 자리에 있다.
+ */
+@Composable fun DialAndAction(onDial:()->Unit,action:@Composable ()->Unit){
+ Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+  Box(Modifier.weight(1f)){SLButton("119 전화",onDial,Modifier.dialButton(),color=Danger,icon="phone")}
+  Box(Modifier.weight(1f)){action()}
+ }
 }
 @Composable private fun GoingToCall(c:WorkerCall,s:WorkerState,busy:Boolean,actions:WorkerActions,onRespond:(String,String?)->Unit){
- SLPill("수락했어요 ${clockText(c.acceptedAt)}")
- ScreenHead("${c.subjectName} 님에게\n가는 중이에요")
- if((c.latitude!=null&&c.longitude!=null)||s.preview)IncidentDirections(c,s.preview,actions.locate,actions.map)
+ // 누구에게 가는지와 수락 시각은 시트 맨 위 한 줄에 있다(callSheetTitle). 내비 두 판이 첫 화면에 보이게 큰 제목을 없앴다.
+ if((c.latitude!=null&&c.longitude!=null)||s.preview)IncidentDirections(c,s.preview,s.sitePlan,s.checkInBaseline,actions.locate,actions.map)
  else SmallNote("위치를 확인할 수 없어요. 구역 정보와 직접 연락으로 확인해 주세요.",amber=true)
- FlatCard(listOfNotNull("위치" to c.zone,c.heightLine?.let{"높이 추정" to it},"책임자" to if(s.preview)"체험이라 알리지 않음" else c.observationNotice?:c.recipients.firstOrNull{it.role=="foreman"}?.let(::recipientStatus)?:"알림 전달 확인 중"))
+ FlatCard(listOfNotNull("위치" to if(s.preview)"101동 (체험 · 가상)" else c.zone,c.heightLine?.let{"높이 추정" to it},"책임자" to if(s.preview)"체험이라 알리지 않음" else c.observationNotice?:c.recipients.firstOrNull{it.role=="foreman"}?.let(::recipientStatus)?:"알림 전달 확인 중"))
  s.foremanPhone?.let{phone->SLButton("반장님께 전화",{actions.phone(phone)},secondary=true,icon="phone")}
 }
 @Composable private fun ArrivedAtCall(c:WorkerCall,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
@@ -337,8 +346,8 @@ private fun recipientStatus(r:CallRecipient)=when{r.declinedAt!=null->"참여 �
  NoteText("지금은 사진을 찍지 않아도 돼요. 상태 확인과 119가 먼저예요.")
 }
 // 3-7 아래 고정. 사유를 고른 뒤 선택 사항인 사진 칸을 두 번 넘겨야 버튼이 보였다.
-@Composable fun WrapUpCallActions(wrap:WrapUpChoice,busy:Boolean,onRespond:(String,String?)->Unit){
- SLButton(if(wrap.photo==null)"사진 없이 마무리" else "마무리",{onRespond("finish:${wrap.reason}",wrap.photo)},enabled=!busy,large=true,icon="check")
+@Composable fun WrapUpCallActions(wrap:WrapUpChoice,busy:Boolean,onDial:()->Unit,onRespond:(String,String?)->Unit){
+ DialAndAction(onDial){SLButton(if(wrap.photo==null)"사진 없이 마무리" else "마무리",{onRespond("finish:${wrap.reason}",wrap.photo)},enabled=!busy,icon="check")}
 }
 @Composable private fun WrapUpCall(c:WorkerCall,wrap:WrapUpChoice,actions:WorkerActions){
  val reason=wrap.reason; val photo=wrap.photo
