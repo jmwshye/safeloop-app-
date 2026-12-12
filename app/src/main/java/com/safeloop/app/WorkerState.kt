@@ -74,6 +74,8 @@ data class WorkerCall(
  val detailLoaded:Boolean=true,val latitude:Double?=null,val longitude:Double?=null,val accuracy:Double?=null,val workerResponse:String?=null,val createdAt:Long=0,val respondedAt:Long?=null,val acceptedAt:Long?=null,val dialTimes:List<Long> = emptyList(),val observationNotice:String?=null,val peakG:Double?=null,val dropMeters:Double?=null,
  /** 기상청 기압으로 본 사고 폰 높이 한 줄(시스템 추정). 찾아가는 동료에게만 받아 온다. */
  val heightLine:String?=null,
+ /** 같은 높이 추정의 숫자(출근한 곳보다 m). 3-5 단면 그림에 쓴다. 층과 맞지 않아 믿기 어려우면 null */
+ val targetHeight:TargetHeight?=null,
  /** 충격 앞뒤 센서로 본 v1 판정(시스템 추정). 이 폰에서만 계산하고 아직 서버로 보내지 않는다. */
  val assessment:String?=null,
  /** 작업자가 직접 도움을 요청해 시작된 호출(서버 source=manual_help). 충격 감지가 아니다. */
@@ -106,7 +108,11 @@ data class WorkerState(
  /** 짝이 오늘 근무를 이미 퇴근했다. 반장이 먼저 퇴근하면 짝이 바뀌지 않아 "반장님과 서로 찍기"가 남았다. */
  val buddyLeft:Boolean=false,
  /** 기록 줄마다 보낸 정정 요청. 다시 열면 보낸 요청을 보인다(U27). */
- val correctionsByEvent:Map<String,List<String>> = emptyMap(),val nextTimeline:Int?=null,val nextRisks:Int?=null,val nextIncidents:Int?=null,val beforeLocation:String="unverified",val riskCounts:Map<String,Int> = emptyMap()
+ val correctionsByEvent:Map<String,List<String>> = emptyMap(),val nextTimeline:Int?=null,val nextRisks:Int?=null,val nextIncidents:Int?=null,val beforeLocation:String="unverified",val riskCounts:Map<String,Int> = emptyMap(),
+ /** 관리자가 그린 부지 도면(3-5 위에서 본 화면). 없으면 null */
+ val sitePlan:SitePlan?=null,
+ /** 오늘 출근할 때 이 폰에서 읽은 기압(3-5 내 높이). 이 폰에만 있다. */
+ val checkInBaseline:FloorEstimate.Baseline?=null
 ) {
  fun riskDetail(id:String):WorkerRisk? {
   val detail=selectedRisk?.takeIf{it.id==id}

@@ -163,6 +163,7 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private suspend fun sendBarometer(attendanceId:String,reading:Deferred<Barometer.Reading?>){
   val r=reading.await()
   if(r!=null)withContext(Dispatchers.IO){runCatching{PressureLog.record(app,"check_in",r)}}
+  if(r!=null)monitoringPrefs.edit().putString("checkInHpaShift",attendanceId).putString("checkInHpa",r.hpa.toString()).putLong("checkInHpaAt",Barometer.wallClock(r.at)).apply()
   val body=when{
    r!=null->mapOf<String,Any?>("available" to true)+r.body(Barometer.wallClock(r.at))
    !Barometer.available(app)->mapOf("available" to false)
@@ -611,12 +612,13 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
   }
   // 보고 있는 남의 사건이면 기상청 기압 높이를 받아 온다. 끝난 사건은 한 번만. 실패해도 호출 화면은 그대로다.
   if(Features.KMA_HEIGHT)selected?.let{id->(active+listOfNotNull(openDetail)).firstOrNull{it.id==id}}?.takeIf{!it.isSubject(uid)&&(it.status!="closed"||it.id !in heightLines)}?.let{c->
-   try{heightLines[c.id]=kmaHeightLine(repository.get("/incidents/${c.id}/height").obj("height"),c.zone)}catch(e:CancellationException){throw e}catch(e:Exception){if(e is ApiException&&e.status==401)throw e}
+   try{val h=repository.get("/incidents/${c.id}/height").obj("height");val line=kmaHeightLine(h,c.zone);heightLines[c.id]=line;heightValues[c.id]=parseTargetHeight(h)?.takeIf{line?.startsWith("출근한 곳보다")==true}}catch(e:CancellationException){throw e}catch(e:Exception){if(e is ApiException&&e.status==401)throw e}
   }
+  val plan=loadPlan(siteId)
   if(version!=generation||siteId!=repository.siteId||selectedMonth!=recordsMonth||selectedDay!=timelineDay||revision!=incidentRevision)return@withLock
-  val allCalls=mergeIncidentResults(active,openDetail?.takeIf{selected==detailCallId},summaryCalls).map{c->heightLines[c.id]?.let{c.copy(heightLine=it)}?:c}
+  val allCalls=mergeIncidentResults(active,openDetail?.takeIf{selected==detailCallId},summaryCalls).map{c->heightLines[c.id]?.let{c.copy(heightLine=it,targetHeight=heightValues[c.id])}?:c}
   val currentWork=if(today.isNotEmpty())listOf(mapWork(today).copy(site=site.text("name")))else emptyList()
-  state=state.copy(name=signedInUser.name.ifBlank{state.name},siteId=siteId,site=site.text("name"),code=site.text("code"),job=site.text("occupation"),zone=site.text("zone"),wage=site.number("expectedWage")?.toInt()?:0,wageKnown=site["expectedWage"]!=null,
+  state=state.copy(sitePlan=plan,checkInBaseline=checkInBaseline(today.nullText("id")),name=signedInUser.name.ifBlank{state.name},siteId=siteId,site=site.text("name"),code=site.text("code"),job=site.text("occupation"),zone=site.text("zone"),wage=site.number("expectedWage")?.toInt()?:0,wageKnown=site["expectedWage"]!=null,
    work=(currentWork+work+state.work.filter{!it.day.startsWith(recordsMonth)}).distinctBy{it.id}.sortedByDescending{it.start},checks=listOf("fallHazard","floorAndGuardrail","protectiveEquipment").map{answerLabel(checks[it])},
    locationStatus=today.text("locationStatus").ifBlank{"unverified"},liveAttendanceId=today.nullText("id"),buddyId=buddy.nullText("userId"),buddyAttendanceId=buddy.nullText("attendanceId"),buddyName=buddy.text("name").ifBlank{"배정 대기"},buddyZone=buddy.nullText("zone")?:"구역 미확인",buddyLeft=buddy.nullText("checkedOutAt")!=null,buddyState=if(buddy.nullText("checkedOutAt")!=null)"퇴근" else buddy.obj("device").text("state").let{when(it){"carried"->"휴대 중";"not_carried"->"미휴대";else->"연결 미확인"}},buddyCallable=buddy["callable"] as? Boolean?:true,
    carried=deviceState=="carried",deviceState=deviceState,peerChecked=peerStatus in listOf("photo_confirmed","statement_only"),peerStatus=peerStatus,peerEvidence=pairs,highRiskTask=today.nullText("highRiskTask"),highRiskStartedAt=parseTime(today["highRiskStartedAt"]),
@@ -645,6 +647,21 @@ class WorkerController(private val app:Application):AndroidViewModel(app) {
  private val deferredCalls=mutableSetOf<String>()
  /** 사건별 기상청 기압 높이 한 줄. 값이 null이면 보일 높이가 없다. */
  private val heightLines=mutableMapOf<String,String?>()
+ private val heightValues=mutableMapOf<String,TargetHeight?>()
+ /** 부지 도면을 받은 현장과 시각. 10분마다 다시 받는다. 받지 못하면 그대로 둔다(옛 서버에는 없다). */
+ private var planSite:String?=null
+ private var planAt=0L
+ private suspend fun loadPlan(siteId:String):SitePlan?{
+  if(planSite==siteId&&System.currentTimeMillis()-planAt<600_000)return state.sitePlan
+  return try{parseSitePlan(repository.get("/sites/$siteId/plan")["plan"]).also{planSite=siteId;planAt=System.currentTimeMillis()}}
+  catch(e:CancellationException){throw e}catch(e:Exception){if(e is ApiException&&e.status==401)throw e;state.sitePlan.takeIf{planSite==siteId}}
+ }
+ /** 출근 기압 기준값. 오늘 근무의 값만 쓴다. */
+ private fun checkInBaseline(attendanceId:String?):FloorEstimate.Baseline?{
+  if(attendanceId==null||monitoringPrefs.getString("checkInHpaShift",null)!=attendanceId)return null
+  val hpa=monitoringPrefs.getString("checkInHpa",null)?.toDoubleOrNull()?:return null
+  return FloorEstimate.Baseline(hpa,monitoringPrefs.getLong("checkInHpaAt",0L))
+ }
  /** 푸시가 오지 않아도 폴링으로 받은 새 호출을 울리고 3-4 화면을 연다(U3). 이미 알린 호출은 다시 울리지 않는다. */
  private fun alertNewCalls(siteId:String,uid:String){
   val incoming=callsToAlert(state.calls,uid)
