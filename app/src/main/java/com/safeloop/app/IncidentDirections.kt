@@ -50,8 +50,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import kotlinx.coroutines.delay
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -164,11 +165,7 @@ private data class EnRouteModel(
 )
 
 @Composable
-private fun EnRouteBody(m: EnRouteModel, sound: (@Composable (Float, Float) -> Unit)?) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SLPill("시스템이 추정", amber = true, estimate = true)
-        if (m.virtual) SLPill("체험 · 가상 위치", neutral = true)
-    }
+private fun EnRouteBody(m: EnRouteModel, sound: (@Composable (Float, Float) -> Unit)?, extra: @Composable () -> Unit = {}) {
     val plan = m.plan
     // 틀: 도면이 있으면 부지 전체를 담고 고정한다. 내가 틀 밖으로 나가면 나까지 담게 넓힌다. 도면이 없으면 두 점을 담는다.
     var frame by remember(m.callId, plan) { mutableStateOf(plan?.let { PlanGeo.frameFor(it, listOf(m.target)) }) }
@@ -193,7 +190,7 @@ private fun EnRouteBody(m: EnRouteModel, sound: (@Composable (Float, Float) -> U
         val raw = m.me?.let { PlanGeo.local(f, it) } ?: return@LaunchedEffect
         val acc = m.myAccuracyM ?: 50.0
         track.push(raw, acc, m.fixAt)?.let { p -> me = p; if (acc <= 30.0) trail.add(p) }
-        gateOpen = gate.step(zoneShape?.let { shape -> me?.let { PlanGeo.signedDistM(shape, it) } }, m.myAccuracyM)
+        gateOpen = gate.step(zoneShape?.let { shape -> me?.let { PlanGeo.signedDistM(shape, it) } }, m.myAccuracyM, m.climbM)
     }
     val targetPt = PlanGeo.local(f, m.target)
     val mePt = me
@@ -204,31 +201,41 @@ private fun EnRouteBody(m: EnRouteModel, sound: (@Composable (Float, Float) -> U
     val bearing = if (mePt != null) ((Math.toDegrees(kotlin.math.atan2(targetPt.e - mePt.e, targetPt.n - mePt.n)) + 360) % 360).toFloat() else null
     val rel = if (directionOk && bearing != null) m.heading?.let { Direction.relative(bearing, it) } else null
 
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        when {
-            m.waiting != null -> SmallNote(m.waiting, amber = true)
-            distanceOk -> {
-                Text("추정 직선거리", fontSize = 14.sp, color = Muted)
-                Text(Direction.distanceText(meters!!), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
-            }
-            else -> SmallNote("위치 오차가 커서 거리와 방향을 안내하지 않아요. 동료의 작업 구역을 확인하거나 직접 연락해 주세요.", amber = true)
-        }
+    // 두 판이 첫 화면에 함께 보이게 높이를 화면에 맞춘다(12/12 사용자 피드백).
+    // 뺄 것: 상태 바·띠·머리 한 줄·아래 고정 줄·내비게이션 바와 여백(약 220dp). 큰 글씨면 판 머리 글줄이 커지므로 그만큼 더 뺀다.
+    val screenH = LocalConfiguration.current.screenHeightDp
+    val fontScale = LocalDensity.current.fontScale
+    val avail = (screenH - 220).coerceAtLeast(360)
+    val panelText = (if (gateOpen) 78f else 58f) * fontScale
+    val mapTarget = when {
+        targetZone == null -> (avail - 8f)
+        gateOpen -> (avail - panelText - 40f) * .5f
+        else -> avail - panelText - 40f
+    }.coerceIn(220f, 560f)
+    val sectionH = (avail - panelText - 40f - mapTarget).coerceIn(140f, 360f)
+    val mapH by animateDpAsState(mapTarget.dp, tween(if (reduceMotion()) 0 else Motion.SHEET), label = "mapH")
+
+    val distanceLabel = when {
+        m.waiting != null -> null
+        distanceOk -> Direction.distanceText(meters!!)
+        else -> null
     }
+    val directionLabel = when {
+        m.waiting != null || meters == null -> null
+        !directionOk -> null
+        rel != null -> Direction.turnText(rel)
+        else -> "나침반 없음 · 위쪽이 북쪽"
+    }
+    TopView(
+        f, plan, targetZone?.id, targetPt, m.targetAccuracyM, mePt, m.myAccuracyM, if (directionOk) m.heading else null, trail, directionOk,
+        height = mapH, distance = distanceLabel,
+        notice = m.waiting ?: if (!distanceOk && meters != null) "오차가 커서 거리·방향을 숨겼어요" else null,
+        direction = directionLabel, ahead = rel != null && Direction.ahead(rel), virtual = m.virtual,
+    )
+    if (targetZone != null) SidePanel(targetZone, gateOpen, m, sectionH.dp)
     if (distanceOk && sound != null) sound(meters!!, checkNotNull(accuracy))
-    TopView(f, plan, targetZone?.id, targetPt, m.targetAccuracyM, mePt, m.myAccuracyM, if (directionOk) m.heading else null, trail, directionOk)
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            when {
-                !directionOk -> "방향은 위치 오차가 줄면 보여요"
-                rel != null -> Direction.turnText(rel)
-                else -> "나침반이 없어요 · 위쪽이 북쪽"
-            },
-            fontSize = 17.sp, color = if (rel != null && Direction.ahead(rel)) Brand else Muted,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-    }
-    if (targetZone != null) SidePanel(targetZone, gateOpen, m)
-    NoteText("지도 위쪽이 북쪽이에요. 파란 화살표가 나, 빨간 점이 ${m.subjectName} 님 폰이 감지된 자리예요. 위치 오차가 있어요. 실제 길과 장애물을 보고 안전하게 가 주세요.")
+    extra()
+    NoteText("위쪽이 북쪽이에요. 파란 화살표가 나, 빨간 점이 ${m.subjectName} 님 폰이 감지된 자리예요. 위치 오차가 있어요. 실제 길과 장애물을 보고 안전하게 가 주세요.")
 }
 
 /** 위에서 본 부지. 위쪽이 북쪽으로 고정이다. 동료 폰이 감지된 동은 빨간 테두리로 칠한다. */
@@ -236,6 +243,7 @@ private fun EnRouteBody(m: EnRouteModel, sound: (@Composable (Float, Float) -> U
 private fun TopView(
     f: Direction.Frame, plan: SitePlan?, targetZoneId: String?, target: Pt, targetAccuracy: Double?,
     me: Pt?, myAccuracy: Double?, heading: Float?, trail: Trail, showLine: Boolean,
+    height: Dp, distance: String?, notice: String?, direction: String?, ahead: Boolean, virtual: Boolean,
 ) {
     val reduce = reduceMotion()
     val spec = tween<Float>(if (reduce) 0 else 2_000, easing = LinearEasing)
@@ -252,13 +260,15 @@ private fun TopView(
         // 도면이 있으면 부지(와 나·동료)가 판을 가로세로로 꽉 채우게 맞춘다. 없으면 틀(정사각형)을 판의 짧은 변에 맞춘다.
         val content = boundary.ifEmpty { shapes.flatMap { it.second } } + listOfNotNull(target, me)
         val halfW = with(density) { (maxWidth / 2 - 18.dp).toPx() }
-        val halfH = with(density) { (BoardHeight / 2 - 18.dp).toPx() }
+        val halfH = with(density) { (height / 2 - 18.dp).toPx() }
         val px = if (plan != null && content.isNotEmpty()) minOf(halfW / content.maxOf { kotlin.math.abs(it.e) }.coerceAtLeast(15.0).toFloat(), halfH / content.maxOf { kotlin.math.abs(it.n) }.coerceAtLeast(15.0).toFloat())
             else if (span > 0f) minOf(halfW, halfH) / span else 1f
         val step = Direction.gridStepM(with(density) { 48.dp.toPx() } / px)
+        // 부지가 가로로 길면 판도 그만큼만 높인다. 남는 높이를 빈 땅으로 채우지 않는다. 위아래 50dp씩은 판 위 글(거리·방향·축척)이 부지를 가리지 않게 비운다.
+        val boardH = if (plan != null && content.isNotEmpty()) minOf(height, with(density) { (2 * content.maxOf { kotlin.math.abs(it.n) }.coerceAtLeast(15.0).toFloat() * px).toDp() + 100.dp }) else height
         Column {
             Box(
-                Modifier.fillMaxWidth().height(BoardHeight).clip(SignShape).background(MapGround, SignShape).border(1.dp, Line, SignShape)
+                Modifier.fillMaxWidth().height(boardH).clip(SignShape).background(MapGround, SignShape).border(1.dp, Line, SignShape)
                     .semantics { contentDescription = "위에서 본 부지 그림. 파란 화살표가 나, 빨간 점이 동료 폰이 감지된 자리" },
             ) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -314,11 +324,26 @@ private fun TopView(
                         drawCircle(Brand, 7.dp.toPx(), mine)
                     }
                 }
+                // 판 위에 얹는 글(12/12): 거리·방향·오차 안내를 판 밖 줄로 두지 않고 판 안 모서리에 둔다. 판이 화면을 더 차지한다.
+                Column(Modifier.align(Alignment.TopStart).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (distance != null) Text(distance, Modifier.background(Color.White.copy(alpha = .92f), TagShape).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        SLPill("시스템이 추정", amber = true, estimate = true, small = true)
+                        if (virtual) SLPill("체험 · 가상", neutral = true, small = true)
+                    }
+                    if (notice != null) Text(notice, Modifier.background(PaleAmber.copy(alpha = .95f), TagShape).padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 13.sp, lineHeight = 18.sp, color = WarnInk)
+                }
+                if (direction != null) Text(
+                    direction,
+                    Modifier.align(Alignment.BottomStart).padding(6.dp).background(if (ahead) Brand else Color.White.copy(alpha = .92f), TagShape).padding(horizontal = 8.dp, vertical = 3.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (ahead) Color.White else Ink,
+                )
+                Row(Modifier.align(Alignment.BottomEnd).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(with(density) { (step * px).toDp() }).height(2.dp).background(Muted))
+                    Text(" ${Direction.lengthText(step)}", fontSize = 12.sp, color = Muted)
+                }
                 Text("N ↑", Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.White.copy(alpha = .9f), TagShape).padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Muted)
-            }
-            Row(Modifier.padding(top = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(with(density) { (step * px).toDp() }).height(2.dp).background(Muted))
-                Text("  ${Direction.lengthText(step)}", fontSize = 12.sp, color = Muted)
             }
         }
     }
@@ -330,15 +355,14 @@ private fun centroid(points: List<Pt>) = Pt(points.sumOf { it.e } / points.size,
  * 옆에서 본 동(단면). 동료가 있는 동에 들어오면 펼친다. 들어오기 전에는 동료 폰 높이를 한 줄로만 보인다.
  * 높이는 m로 먼저 쓰고, 층 높이를 입력한 동에서만 괄호로 층을 붙인다.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SidePanel(zone: PlanZone, open: Boolean, m: EnRouteModel) {
+private fun SidePanel(zone: PlanZone, open: Boolean, m: EnRouteModel, sectionHeight: Dp) {
     val target = m.targetHeight?.height
     if (!open) {
+        // 동에 들어가기 전: 두 줄. 단면은 들어가면 펼친다.
         SLCard {
-            Text("옆에서 본 ${zone.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text(m.heightLine?.let { "동료 폰 높이: $it" } ?: "동료 폰 높이는 아직 알 수 없어요", fontSize = 15.sp, color = Ink)
-            Text("${zone.name}에 들어가면 단면이 펼쳐져요", fontSize = 13.sp, color = Muted)
+            PanelHead("옆에서 본 ${zone.name}", "들어가면 펼쳐져요")
+            Text(m.heightLine?.let { "동료 폰: $it" } ?: "동료 폰 높이는 아직 알 수 없어요", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
         }
         return
     }
@@ -346,31 +370,36 @@ private fun SidePanel(zone: PlanZone, open: Boolean, m: EnRouteModel) {
     val diff = if (target != null && mine != null) EnRouteHeight.diff(target, mine) else null
     val instruction = diff?.let(EnRouteHeight::instruction)
     SLCard {
-        // 큰 글씨(1.5배)에서 칩이 잘리지 않게 줄을 넘긴다.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("옆에서 본 ${zone.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
-            SLPill("시스템이 추정", amber = true, estimate = true)
-        }
-        Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        PanelHead("옆에서 본 ${zone.name}", null)
+        Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             when {
                 instruction != null -> {
-                    Text(instruction, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    EnRouteHeight.floorNote(diff, zone)?.let { Text(it, fontSize = 17.sp, color = Ink) }
+                    Text(instruction, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    EnRouteHeight.floorNote(diff, zone)?.let { Text(it, fontSize = 15.sp, lineHeight = 20.sp, color = Ink) }
                 }
-                target != null -> Text(m.heightLine?.let { "동료 폰: $it" } ?: "동료 폰 높이를 확인하는 중이에요", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
-                else -> Text("높이를 추정할 수 없어요 · 신고 구역: ${m.zoneText}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                target != null -> Text(m.heightLine?.let { "동료 폰: $it" } ?: "동료 폰 높이를 확인하는 중이에요", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+                else -> Text("동료 폰 높이를 알 수 없어요 · 신고 구역 ${m.zoneText}", fontSize = 15.sp, color = Ink)
             }
-            if (instruction == null && mine == null && target != null) Text("내 높이는 알 수 없어요", fontSize = 14.sp, color = Muted)
-            m.climbM?.let { Text(EnRouteHeight.climbText(it), fontSize = 14.sp, color = Muted) }
+            val sub = listOfNotNull(m.climbM?.let { EnRouteHeight.climbText(it) }, "내 높이는 알 수 없어요".takeIf { instruction == null && mine == null && target != null })
+            if (sub.isNotEmpty()) Text(sub.joinToString(" · "), fontSize = 13.sp, color = Muted)
         }
-        Section(zone, target, mine)
-        Text("출근한 곳 높이 기준 · 실제와 다를 수 있어요", fontSize = 12.sp, color = Muted)
+        Section(zone, target, mine, sectionHeight)
+    }
+}
+
+/** 판 머리 한 줄: 이름 왼쪽, 작은 `시스템이 추정` 표지와 보조 글 오른쪽. 줄 높이를 맞춰 삐뚤어지지 않게 한다(12/12). */
+@Composable
+private fun PanelHead(title: String, note: String?) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+        if (note != null) Text(note, fontSize = 13.sp, color = Muted, maxLines = 1)
+        SLPill("추정", amber = true, estimate = true, small = true)
     }
 }
 
 /** 단면 그림. 0m는 1층 바닥(출근한 곳). 층 높이를 입력한 동만 층 선과 층 이름을 그린다. */
 @Composable
-private fun Section(zone: PlanZone, target: FloorEstimate.Height?, mine: FloorEstimate.Height?) {
+private fun Section(zone: PlanZone, target: FloorEstimate.Height?, mine: FloorEstimate.Height?, height: Dp) {
     val measurer = rememberTextMeasurer()
     val floorM = zone.floorHeightM
     val lift = FloorEstimate.BASELINE_PHONE_M
@@ -381,7 +410,7 @@ private fun Section(zone: PlanZone, target: FloorEstimate.Height?, mine: FloorEs
     val top = listOfNotNull(topBuilding + 1.5, t?.toM?.plus(1.5), me?.toM?.plus(1.5), 6.0).max()
     val bottom = listOfNotNull(bottomBuilding - 1.0, t?.fromM?.minus(1.0), me?.fromM?.minus(1.0), -1.5).min()
     Box(
-        Modifier.fillMaxWidth().height(SectionHeight).clip(SignShape).background(MapGround, SignShape).border(1.dp, Line, SignShape)
+        Modifier.fillMaxWidth().height(height).clip(SignShape).background(MapGround, SignShape).border(1.dp, Line, SignShape)
             .semantics { contentDescription = "옆에서 본 ${zone.name} 단면. 빨간 띠가 동료 폰 높이, 파란 띠가 내 높이" },
     ) {
         Canvas(Modifier.fillMaxSize().padding(vertical = 8.dp)) {
@@ -453,8 +482,6 @@ private fun rememberPressure(): State<Double?> {
     return value
 }
 
-private val BoardHeight = 260.dp
-private val SectionHeight = 190.dp
 private val SiteFill = Color(0xFFFAFAF7)
 private val MapGround = Color(0xFFF1F3F5)
 private val GridLine = Color(0xFFE1E5EA)

@@ -67,11 +67,14 @@ class EmergencyLayoutTest {
     }
 
     @Test fun emergencyStripNeverLeaves119Hidden() {
-        // 3-4는 아래 고정 버튼에 119가 있어 띠가 없어도 된다.
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = false))
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = true))
+        // 3-4·3-5·3-7은 아래 고정 줄 왼쪽 반에 119가 있어 띠가 없어도 된다(12/12).
+        val docked = setOf(CallStage.INCOMING, CallStage.GOING, CallStage.WRAP_UP)
+        docked.forEach {
+            assertFalse(it.name, emergencyStripVisible(it, dialShown = false))
+            assertFalse(it.name, emergencyStripVisible(it, dialShown = true))
+        }
         // 다른 긴급 화면은 화면 안 큰 119가 보이는 동안만 띠를 숨기고, 가려지거나 없으면 띠를 보인다(12/10).
-        CallStage.entries.filter { it != CallStage.INCOMING }.forEach {
+        CallStage.entries.filter { it !in docked }.forEach {
             assertFalse(it.name, emergencyStripVisible(it, dialShown = true))
             assertTrue(it.name, emergencyStripVisible(it, dialShown = false))
         }

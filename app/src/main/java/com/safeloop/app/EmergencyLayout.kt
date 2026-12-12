@@ -147,7 +147,8 @@ fun incomingWording(c: WorkerCall): IncomingWording {
  * dialShown을 알 수 없으면 false라 띠가 보인다. 119가 안 보이는 쪽으로는 틀리지 않는다.
  */
 fun emergencyStripVisible(stage: CallStage?, dialShown: Boolean): Boolean = when (stage) {
-    CallStage.INCOMING -> false
+    // 아래 고정 줄에 119가 있는 단계(12/12): 띠를 또 그리지 않는다.
+    CallStage.INCOMING, CallStage.GOING, CallStage.WRAP_UP -> false
     else -> !dialShown
 }
 

@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
@@ -145,12 +146,12 @@ import androidx.compose.ui.window.DialogProperties
  val sheetFooter:(@Composable ColumnScope.()->Unit)?=sheetCall?.let{call->when(sheetStage){
   CallStage.INCOMING->{{IncomingCallActions(call,state,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
   // 3-5 걷는 중에는 방향 화면을 보다가 바로 누를 수 있게 `도착했어요`를 아래에 고정한다.
-  CallStage.GOING->{{GoingCallActions(controller.incidentBusy(call.id)){response,photo->controller.respond(call.id,response,photo)}}}
+  CallStage.GOING->{{GoingCallActions(controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
   // 3-7 마무리도 아래에 고정한다. 고른 사유와 사진은 본문과 같은 wrap을 본다.
-  CallStage.WRAP_UP->{{WrapUpCallActions(wrap,controller.incidentBusy(call.id)){response,photo->controller.respond(call.id,response,photo)}}}
+  CallStage.WRAP_UP->{{WrapUpCallActions(wrap,controller.incidentBusy(call.id),{actions.dialIncident(call.id)}){response,photo->controller.respond(call.id,response,photo)}}}
   else->null
  }}?:if(activeSheet=="checklist"){{ChecklistActions(checklist,controller.busy){values->controller.saveChecks(values);sheet=null}}} else null
- if(activeSheet!=null){AppSheet((if(state.preview)"체험 모드 · " else "")+sheetTitle(activeSheet),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={dialShown->emergencyStripVisible(sheetStage,dialShown)},footer=sheetFooter){
+ if(activeSheet!=null){AppSheet((if(state.preview)"체험 · " else "")+(sheetCall?.let{callSheetTitle(it,sheetStage)}?:sheetTitle(activeSheet)),{sheet=null},{if(activeSheet.startsWith("call:"))actions.dialIncident(activeSheet.removePrefix("call:"))else actions.dial()},tape=sheetCall!=null||activeSheet=="call-failed",dock=if(sheetCall!=null||activeSheet=="call-failed")null else dockHeight,scrollKey=sheetKey,note=sheetNote.textFor(sheetKey)?:controller.feedback,strip={dialShown->emergencyStripVisible(sheetStage,dialShown)},footer=sheetFooter){
   when {
    activeSheet=="attendance"->{SmallNote(if(state.preview)"체험 모드의 출근 기록은 이 기기에 저장돼요." else "위치를 허용하지 않아도 출근은 저장돼요. 위치는 미확인으로 표시돼요.");DetailRow("현장",state.site);DetailRow("작업 구역",state.zone);DetailRow("예상 일당",if(state.wageKnown)"${moneyText(state.wage)}원" else "미입력");DetailRow("현재 시각",clockText(controller.now));Text("안전점검을 아직 마치지 않아도 출근 기록을 남길 수 있어요.",fontSize=14.sp,lineHeight=24.sp,color=Muted);SLButton("출근 기록 저장",{actions.attend();sheet=null},enabled=!controller.busy,icon="check")}
    activeSheet=="checkout"->CheckoutSheet(state,controller.now,controller.busy){controller.checkOut{sheet=null;navigate(WorkerPage.RECORDS);recordTimeline=true}}
@@ -219,6 +220,8 @@ import androidx.compose.ui.window.DialogProperties
   {sensor.callId?.let(actions.dialIncident)?:actions.dial()},preview=false,connected=controller.state.connectionProblem==null)
 }
 
+/** 긴급 시트 맨 위 한 줄(12/12). 가는 중에는 누구에게 가는지와 수락 시각을 여기 적고 본문의 큰 제목은 없앤다. */
+private fun callSheetTitle(c:WorkerCall,stage:CallStage?)=when(stage){CallStage.GOING->"${c.subjectName} 님에게 가는 중 · ${clockText(c.acceptedAt)} 수락";else->"긴급 대응"}
 private fun sheetTitle(route:String)=when{
  route.startsWith("ack:")->"본인 응답"
  route=="call-failed"->"호출 확인 필요"
@@ -245,7 +248,7 @@ private fun sheetTitle(route:String)=when{
  val body:@Composable (Modifier)->Unit={size->
   Column(size.shiftFrame(guard).shiftRegion(footerRegion)){
    if(tape)TapeStrip()
-   Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=6.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){Text(title,Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);IconButton(onDismiss){SLIcon("close",tint=Muted,description="닫기")}}
+   Row(Modifier.fillMaxWidth().padding(start=20.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){Text(title,Modifier.weight(1f),fontSize=if(tape)16.sp else 14.sp,fontWeight=FontWeight.Bold,color=if(tape)Ink else Muted,maxLines=2);IconButton(onDismiss){SLIcon("close",tint=Muted,description="닫기")}}
    CompositionLocalProvider(LocalDialShown provides dialShown){ProvideShiftRegion(contentRegion){Column(Modifier.weight(1f).verticalScroll(scroll).shiftRegion(contentRegion).padding(start=20.dp,end=20.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     note?.let{SmallNote(it,amber=true)}
     content()
@@ -257,7 +260,8 @@ private fun sheetTitle(route:String)=when{
  }
  // 긴급 시트(3-3~3-8)는 탭을 가리고 화면 전체를 쓴다. 일반 시트는 119 띠와 탭 위까지만 덮는다(U15).
  if(dock!=null)DockedSheet(dock,onDismiss){body(Modifier.fillMaxSize())}
- else ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,shape=SheetShape,containerColor=Color.White,dragHandle=null){body(Modifier.fillMaxWidth().fillMaxHeight(.92f))}
+ // 12/12: 긴급 시트는 아래에서 올라오되 화면 전체를 쓴다. 윗부분 8%가 뒤 화면으로 비어 있었다.
+ else ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheetState,shape=RectangleShape,containerColor=Color.White,dragHandle=null){body(Modifier.fillMaxWidth().fillMaxHeight())}
 }
 
 /** 일반 시트(U15). 화면의 119 띠와 탭 위까지만 덮어, 띠와 탭이 제자리에서 그대로 눌린다. 빈 곳을 누르거나 뒤로 가면 닫는다. */
@@ -270,7 +274,7 @@ private fun sheetTitle(route:String)=when{
   Box(Modifier.matchParentSize().background(BottomSheetDefaults.ScrimColor).pointerInput(onDismiss){detectTapGestures{onDismiss()}})
   AnimatedVisibility(shown,Modifier.fillMaxSize(),enter=if(reduceMotion())EnterTransition.None else slideInVertically(tween(Motion.SHEET,easing=EaseOut)){it}){
    // 시트 빈 곳을 눌러도 뒤의 어두운 곳으로 넘기지 않는다.
-   Box(Modifier.fillMaxSize().padding(top=24.dp).clip(SheetShape).background(Color.White).pointerInput(Unit){}){content()}
+   Box(Modifier.fillMaxSize().clip(SheetShape).background(Color.White).pointerInput(Unit){}){content()}
   }
  }
 }

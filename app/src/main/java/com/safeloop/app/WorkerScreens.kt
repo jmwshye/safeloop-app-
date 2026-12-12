@@ -96,10 +96,9 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
 // 1-1 오늘 · 출근 전
 @Composable private fun TodayBeforeWork(s:WorkerState,onSheet:(String)->Unit,onLocation:()->Unit){
  val hour=java.time.LocalTime.now(koreaZone).hour
- PageHeading(dateLabel(),"${if(hour<11)"좋은 아침이에요" else "안녕하세요"},\n${s.name} 님")
+ GreetingRow("${if(hour<11)"좋은 아침이에요" else "안녕하세요"}, ${s.name} 님",shortDateLabel())
  SLCard(Modifier.clickable{onSheet("site")}){
-  Text("오늘의 현장",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted)
-  Text(s.site,fontSize=21.sp,fontWeight=FontWeight.Bold,color=Ink)
+  Text(s.site,fontSize=19.sp,fontWeight=FontWeight.Bold,color=Ink)
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(s.preview)SLPill("현장 안 · 체험 예시") else when(s.beforeLocation){"inside"->SLPill("현장 안에 있어요");"outside"->SLPill("현장 밖이에요",amber=true);else->SLPill("위치 미확인",neutral=true)}}
  }
  FlatCard(listOfNotNull("오늘 할 일" to s.workOccupation,"작업 위치" to s.workZone,"예상 일당" to if(s.wageKnown)"${moneyText(s.wage)}원" else "미입력",("현장 코드" to s.code).takeIf{s.code.isNotBlank()}))
@@ -150,8 +149,8 @@ private fun showsTasks(s:WorkerState,skipped:Boolean)=s.currentShift!=null&&!(s.
  */
 @Composable internal fun TodayFocus(title:String,detail:String,total:Int,done:Int,warn:Boolean=false){
  val ink=if(warn)Ink else Color.White
- Column(Modifier.fillMaxWidth().background(if(warn)WarningYellow else Brand,SignShape).padding(start=20.dp,end=20.dp,top=22.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  Text(title,fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=ink,letterSpacing=(-.4).sp)
+ Column(Modifier.fillMaxWidth().background(if(warn)WarningYellow else Brand,SignShape).padding(start=16.dp,end=16.dp,top=16.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(title.oneLine(),fontSize=HeadSize,lineHeight=HeadLine,fontWeight=FontWeight.Bold,color=ink,letterSpacing=(-.4).sp)
   Text(detail,fontSize=16.sp,lineHeight=24.sp,color=ink)
   Row(Modifier.fillMaxWidth().padding(top=4.dp).semantics(mergeDescendants=true){contentDescription="오늘 할 일 ${total}개 중 ${done}개 했어요"},horizontalArrangement=Arrangement.spacedBy(6.dp)){
    repeat(total){i->Box(Modifier.weight(1f).height(8.dp).background(if(i<done)(if(warn)Ink else WarningYellow) else ink.copy(alpha=if(warn)0.18f else 0.3f),RoundedCornerShape(2.dp)))}
@@ -195,7 +194,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
  val reduce=reduceMotion()
  AnimatedContent(signKind,Modifier.fillMaxWidth(),transitionSpec={if(reduce)EnterTransition.None togetherWith ExitTransition.None else (fadeIn(tween(Motion.PAGE,easing=EaseOut))togetherWith fadeOut(tween(Motion.EXIT))).using(SizeTransform(clip=false){_,_->tween(Motion.PAGE,easing=EaseOut)})},label="today-sign"){kind->
  when(kind){
-  0->SLCard(color=PaleAmber){Text("기기 미휴대",fontSize=26.sp,fontWeight=FontWeight.Bold,color=Ink);Text("지금은 움직임을 감지할 수 없어요.",fontSize=16.sp,color=Ink);SLButton("휴대 중이에요",{onSheet("carried")})}
+  0->SLCard(color=PaleAmber){Text("기기 미휴대",fontSize=HeadSize,fontWeight=FontWeight.Bold,color=Ink);Text("지금은 움직임을 감지할 수 없어요.",fontSize=16.sp,color=Ink);SLButton("휴대 중이에요",{onSheet("carried")})}
   // [시안] 고위험 작업 중도 같은 초록 안전 표지판. 끝내기는 판 위의 흰 보조 버튼.
   1->SafetySign("고위험 작업 중 · 움직임 감시 켜짐","${highRiskLabel(s.highRiskTask)}\n진행 중이에요","${clockText(s.highRiskStartedAt)} 시작"){SLButton("고위험 작업 끝내기",{onSheet("high-risk")},secondary=true)}
   // [시안] 안전 상태 표지판: 초록 판에 흰 글자. 판 색이 이미 "켜짐"을 말하므로 상태 알약은 뺐다.
@@ -225,7 +224,7 @@ internal fun durationText(start:Long,end:Long):String{val minutes=((end-start)/6
 // 지금 일하는 중이면 퇴근한 뒤 다시 출근해야 다시 호출 대상이 된다. 주 버튼은 TodayAction의 퇴근하기.
 @Composable private fun TodayStaleShift(s:WorkerState,now:()->Long){
  SLCard(color=PaleAmber){
-  Text("퇴근 기록이\n필요해요",fontSize=26.sp,lineHeight=34.sp,fontWeight=FontWeight.Bold,color=Ink)
+  Text("퇴근 기록이 필요해요",fontSize=HeadSize,lineHeight=HeadLine,fontWeight=FontWeight.Bold,color=Ink)
   Text("출근한 지 24시간이 지나 동료 호출에서 빠졌어요. 지금 일하는 중이면 퇴근한 뒤 다시 출근해 주세요.",fontSize=15.sp,lineHeight=23.sp,color=Ink)
   DetailRow("출근 시각",dayClockText(s.currentShift?.start))
  }
@@ -344,7 +343,7 @@ private fun riskStatusLabel(risk:WorkerRisk)=when(risk.status){"verified"->"재�
   val days=entries.distinctBy{it.day}.size;val minutes=entries.sumOf{e->e.end?.let{((it-e.start)/60000).coerceAtLeast(0)}?:0L}
   SLCard{
    if(s.preview)Row{SLPill("체험 기록 포함",amber=true)}
-   Text(if(days==0)"${yearMonth.monthValue}월에는 아직\n일한 기록이 없어요" else "${yearMonth.monthValue}월에 ${days}일,\n${hoursText(minutes)} 일했어요",fontSize=26.sp,lineHeight=34.sp,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.4).sp)
+   Text(if(days==0)"${yearMonth.monthValue}월에는 아직 일한 기록이 없어요" else "${yearMonth.monthValue}월에 ${days}일, ${hoursText(minutes)} 일했어요",fontSize=HeadSize,lineHeight=HeadLine,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.4).sp)
    HorizontalDivider(color=Line)
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("예상 일당 합계",Modifier.weight(1f),fontSize=15.sp,color=Muted)
     // 일당을 한 번도 적지 않았으면 "0원"이 받을 돈이 없다는 말로 읽힌다. 숫자 대신 바로 적을 수 있게 한다(12/10).

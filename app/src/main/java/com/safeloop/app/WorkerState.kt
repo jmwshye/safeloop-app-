@@ -41,6 +41,7 @@ fun isToday(value: Long, today: LocalDate = LocalDate.now(koreaZone)) = Instant.
 fun dayClockText(value: Long?): String = value?.let { DateTimeFormatter.ofPattern("M월 d일 HH:mm",Locale.KOREA).withZone(koreaZone).format(Instant.ofEpochMilli(it)) } ?: "—"
 // 서버(PR #41)는 퇴근을 누르지 않은 채 출근 24시간이 지난 근무를 동료 호출·대응 대상에서 뺀다(backend/API.md `calling`).
 const val STALE_SHIFT_MS=24*60*60_000L
+fun shortDateLabel(): String = LocalDate.now(koreaZone).format(DateTimeFormatter.ofPattern("M월 d일 (E)",Locale.KOREA))
 fun dateLabel(): String = LocalDate.now(koreaZone).format(DateTimeFormatter.ofPattern("M월 d일 EEEE",Locale.KOREA))
 fun highRiskLabel(task:String?)=when(task){"scaffold"->"비계 위 작업";"ladder"->"사다리 작업";"opening"->"개구부 근처 작업";"aerial_lift"->"고소작업대 작업";else->task.orEmpty()}
 fun responseLabel(response:String)=when{response=="safe"->"본인 응답 · 괜찮아요";response=="help"->"본인 응답 · 도움 요청";response=="accepted"->"동료 수락";response=="arrived"->"현장 도착";response=="declined"->"동료 응답 · 지금 갈 수 없음";response=="retry"->"다시 호출";response.startsWith("observe:")->"직접 확인한 상태 기록";response.startsWith("finish:")->"대응 마무리";else->response}
