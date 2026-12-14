@@ -27,7 +27,7 @@ function write(k: string, v: unknown) {
 export const loadSource = (): Source => read<Source>('source') ?? { kind: 'demo' };
 export const saveSource = (s: Source) => write('source', s);
 
-/** 현장 부지는 서버에 칸이 생기기 전까지 이 브라우저에만 둔다. */
+/** 현장 부지. 서버에 연결했으면 서버 값을 받아 여기에도 둔다(체험 현장은 이 브라우저에만). */
 export function loadPlan(siteId: string): SitePlan {
   return read<SitePlan>(`plan.${siteId}`) ?? (siteId === DEMO_SITE_ID ? demoPlan() : { boundary: [], zones: [], updatedAt: null });
 }

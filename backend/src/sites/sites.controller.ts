@@ -23,6 +23,7 @@ import {
   inputFor,
   profileSchema,
   setupSchema,
+  planSchema,
 } from './sites.schemas.js';
 
 const codeInput = z.strictObject({
@@ -75,6 +76,26 @@ export class SitesController {
       request.user.id,
       inputFor(siteIdSchema, siteId),
       inputFor(setupSchema, body),
+    );
+  }
+
+  @Get(':siteId/plan')
+  @Header('Cache-Control', 'no-store')
+  plan(@Param('siteId') siteId: string, @Req() request: AuthenticatedRequest) {
+    return this.sites.plan(request.user.id, inputFor(siteIdSchema, siteId));
+  }
+
+  @Put(':siteId/plan')
+  @Header('Cache-Control', 'no-store')
+  setPlan(
+    @Param('siteId') siteId: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() body: unknown,
+  ) {
+    return this.sites.setPlan(
+      request.user.id,
+      inputFor(siteIdSchema, siteId),
+      inputFor(planSchema, body),
     );
   }
 

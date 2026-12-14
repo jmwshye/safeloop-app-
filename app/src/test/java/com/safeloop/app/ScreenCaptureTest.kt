@@ -77,12 +77,13 @@ class ScreenCaptureTest {
         TaskVoiceListSheet(listOf(TaskVoiceNote("a", 1_796_090_000_000, "ladder", "preview", 6_000, true), TaskVoiceNote("b", 1_796_080_000_000, null, "preview", 4_000, false)), { java.io.File("x") }) {}
     }
     @Test fun checkIn() = shot("2-3-check-in") { PromptSheet(WorkPrompt("p", "break_return", 1000, "pending"), false) {} }
+    @Test fun selfCheck() = shot("3-1-self-check") { SelfCheckContent(12, false, true, false, {}, {}, {}, Modifier.height(760.dp)) }
     @Test fun ack() = shot("3-2-ack") { AckSheet(own.copy(status = "closed", respondedAt = 2000)) {} }
     @Test fun calling() = shot("3-3-calling") { CallSheet(own, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> } }
     @Test fun incomingCall() = shot("3-4-incoming") { CallSheet(incoming, working, System.currentTimeMillis(), false, actions, {}, {}) { _, _ -> }; IncomingCallActions(incoming, working, false, {}) { _, _ -> } }
     @Test fun going() = shot("3-5-going") { CallSheet(incoming.accept(working.uid).copy(acceptedAt = 1000), working, 0, false, actions, {}, {}) { _, _ -> } }
     @Test fun arrived() = shot("3-6-arrived") { CallSheet(incoming.accept(working.uid).copy(arrivedAt = 1000), working, 0, false, actions, {}, {}) { _, _ -> } }
-    @Test fun wrapUp() = shot("3-7-wrap") { val wrap = rememberWrapUp("c"); CallSheet(incoming.accept(working.uid).copy(arrivedAt = 1000, observation = "conscious"), working, 0, false, actions, {}, {}, wrap) { _, _ -> }; WrapUpCallActions(wrap, false) { _, _ -> } }
+    @Test fun wrapUp() = shot("3-7-wrap") { val wrap = rememberWrapUp("c"); CallSheet(incoming.accept(working.uid).copy(arrivedAt = 1000, observation = "conscious"), working, 0, false, actions, {}, {}, wrap) { _, _ -> }; WrapUpCallActions(wrap, false, {}) { _, _ -> } }
     @Test fun failed() = shot("3-8-failed") { CallFailedSheet("010", false, {}, {}) {} }
     @Test fun checkout() = shot("5-1-checkout") { CheckoutSheet(done, System.currentTimeMillis() + 3_600_000, false) {} }
     @Test fun export() = shot("5-4-export") { ExportSheet(done.copy(events = events, calls = listOf(own)), { _, _, _, _ -> }, { _, _ -> }, {}) {} }

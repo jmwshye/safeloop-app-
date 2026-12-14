@@ -35,3 +35,19 @@ export function inputFor<T>(schema: z.ZodType<T>, body: unknown): T {
   if (!result.success) throw new BadRequestException();
   return result.data;
 }
+
+/** 부지 도면. 관리자 웹 types.ts SitePlan과 같은 모양이다. 층 수·층 높이는 입력한 동에만 있다. */
+const ring = z.array(coordinateSchema).max(200);
+export const zoneSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(40),
+  polygon: ring.min(3),
+  floorsAbove: z.number().int().min(1).max(200).nullish(),
+  floorsBelow: z.number().int().min(0).max(10).nullish(),
+  floorHeightM: z.number().min(2).max(10).nullish(),
+});
+export const planSchema = z.strictObject({
+  boundary: ring.refine((p) => p.length === 0 || p.length >= 3),
+  zones: z.array(zoneSchema).max(100),
+});
+export type SitePlanInput = z.infer<typeof planSchema>;

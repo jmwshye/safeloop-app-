@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { loadPlan, loadSource, savePlan, saveSource, useNow, useSnapshot, type Source } from './data/store';
+import { putServerPlan, serverPlan } from './data/live';
 import type { SitePlan } from './types';
 import { STATUS_LABEL, elapsed } from './format';
 import { Dashboard } from './pages/Dashboard';
@@ -51,6 +52,22 @@ export default function App() {
   const siteId = s?.site.id ?? (source.kind === 'live' ? source.siteId : 'demo-site');
   const [plan, setPlan] = useState<SitePlan>(() => loadPlan(siteId));
   useEffect(() => setPlan(loadPlan(siteId)), [siteId]);
+  const [planError, setPlanError] = useState<string | null>(null);
+  // 서버에 연결했으면 서버 도면을 받는다. 서버에 없으면 이 브라우저에 그려 둔 것을 그대로 쓴다.
+  useEffect(() => {
+    if (source.kind !== 'live') return;
+    let stop = false;
+    serverPlan(source)
+      .then((p) => {
+        if (stop || !p) return;
+        savePlan(source.siteId, p);
+        setPlan(loadPlan(source.siteId));
+      })
+      .catch(() => {});
+    return () => {
+      stop = true;
+    };
+  }, [source]);
 
   useEffect(() => {
     const on = () => setRoute(parse(location.hash));
@@ -106,9 +123,14 @@ export default function App() {
             onSave={(p) => {
               savePlan(s.site.id, p);
               setPlan(loadPlan(s.site.id));
+              setPlanError(null);
+              // 서버에도 저장해야 작업자 앱의 '가는 중' 화면에 부지와 동이 보인다.
+              if (source.kind === 'live' && p)
+                putServerPlan(source, p).catch((e: Error) => setPlanError(`이 브라우저에는 저장했지만 서버에는 저장하지 못했어요. ${e.message}`));
             }}
           />
         );
+        if (planError) body = (<>{body}<p className="note note-danger" role="alert">{planError}</p></>);
         break;
       case 'calls':
         body = <CallsPage s={s} now={now} go={go} />;

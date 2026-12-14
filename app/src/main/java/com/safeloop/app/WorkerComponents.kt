@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -33,6 +34,9 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +99,9 @@ private val iconPaths=mapOf(
  "back" to "M15,5 L8,12 L15,19",
  "arrow" to "M4,12 L20,12 M14,6 L20,12 L14,18",
  "check" to "M4,12 L10,18 L21,6",
+ // 12/14 작업 전 확인 답(고쳐야 해요 / 잘 모르겠어요)
+ "wrench" to "M14.5,3.5 A5,5 0,0 0,10.2,10.6 L3.8,17 A2.2,2.2 0,0 0,7,20.2 L13.4,13.8 A5,5 0,0 0,20.5,9.5 L17.2,12.8 L13.9,12.1 L13.2,8.8 L16.5,5.5 A5,5 0,0 0,14.5,3.5 Z",
+ "question" to "M12,3 A9,9 0,1 1,12,21 A9,9 0,1 1,12,3 M9.3,9.4 C9.6,7.9 10.7,7 12.1,7 C13.7,7 14.8,8.1 14.8,9.5 C14.8,11.6 12,11.8 12,14.2 M12,17.2 L12,17.3",
  "close" to "M6,6 L18,18 M18,6 L6,18",
  "clock" to "M12,2 A10,10 0,1 1,12,22 A10,10 0,1 1,12,2 M12,6 L12,12 L16,14",
  "calendar" to "M5,5 L19,5 Q21,5 21,7 L21,20 Q21,22 19,22 L5,22 Q3,22 3,20 L3,7 Q3,5 5,5 M3,11 L21,11 M8,2 L8,7 M16,2 L16,7",
@@ -123,7 +130,7 @@ private val iconPaths=mapOf(
 // 상태 칩. fact는 사람이 확인(실선), estimate는 시스템이 추정(점선)
 // [시안] 상태 표지는 작은 판이다. 색이 뜻을 말한다: 초록 바탕=안전, 노랑 바탕=주의, 빨강 바탕=긴급, 회색=정보 없음.
 // 사람 확인(fact)과 시스템 추정(estimate)은 흰 판에 실선/점선 테두리로 구분한다(제품 규칙).
-@Composable fun SLPill(text:String,amber:Boolean=false,neutral:Boolean=false,danger:Boolean=false,fact:Boolean=false,estimate:Boolean=false,brand:Boolean=false){
+@Composable fun SLPill(text:String,amber:Boolean=false,neutral:Boolean=false,danger:Boolean=false,fact:Boolean=false,estimate:Boolean=false,brand:Boolean=false,small:Boolean=false){
  val tint=if(danger)Danger else if(amber)Amber else if(neutral)Muted else if(brand)Brand else Ok
  val outlined=fact||estimate
  val bg=when{outlined->Color.White;danger->Danger;amber->WarningYellow;neutral->NeutralFill;brand->Brand;else->Ok}
@@ -133,7 +140,8 @@ private val iconPaths=mapOf(
   fact->Modifier.border(1.5.dp,tint,TagShape)
   else->Modifier
  }
- Row(Modifier.background(bg,TagShape).then(edge).padding(horizontal=9.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+ // small: 판 머리줄 오른쪽에 붙이는 작은 표지(12/12). 글자 크기는 같고 안쪽 여백만 줄여 줄 높이를 맞춘다.
+ Row(Modifier.background(bg,TagShape).then(edge).padding(horizontal=if(small)6.dp else 9.dp,vertical=if(small)2.dp else 4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(small)3.dp else 5.dp)){
   if(fact)SLIcon("check",Modifier.size(12.dp),tint) else if(estimate)SLIcon("activity",Modifier.size(12.dp),tint);Text(text,fontSize=13.sp,color=ink,fontWeight=FontWeight.Bold,maxLines=1)
  }
 }
@@ -150,8 +158,8 @@ private fun cardEdge(color:Color)=when(color){Color.White->Color.White;BrandSoft
  val shade=tone(if(secondary)Line else if(!enabled)Color(0xFFDADBD6) else when(color){Danger->Color(0xFF8E2219);Ok->Color(0xFF155A38);else->BrandDark})
  // 누르면 안쪽이 2dp 내려가므로 밀림은 움직이지 않는 바깥 상자로 잰다.
  Box(modifier.fillMaxWidth().then(tracked).background(shade,shape)){
-  Row(Modifier.padding(top=drop,bottom=3.dp-drop).fillMaxWidth().heightIn(min=if(large)72.dp else if(secondary)52.dp else 58.dp).background(fill,shape).then(if(secondary)Modifier.border(1.5.dp,Frame,shape)else Modifier).clickable(press,null,enabled,role=Role.Button,onClick=click).padding(horizontal=20.dp,vertical=8.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
-   if(icon!=null){SLIcon(icon,Modifier.size(21.dp),ink);Spacer(Modifier.width(8.dp))};Text(text,fontSize=if(large)21.sp else if(secondary)16.sp else 18.sp,fontWeight=FontWeight.Bold,color=ink,textAlign=TextAlign.Center)
+  Row(Modifier.padding(top=drop,bottom=3.dp-drop).fillMaxWidth().heightIn(min=if(large)72.dp else if(secondary)52.dp else 58.dp).background(fill,shape).then(if(secondary)Modifier.border(1.5.dp,Frame,shape)else Modifier).clickable(press,null,enabled,role=Role.Button,onClick=click).padding(horizontal=14.dp,vertical=8.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+   if(icon!=null){SLIcon(icon,Modifier.size(21.dp),ink);Spacer(Modifier.width(8.dp))};FitText(text,if(large)21f else if(secondary)16f else 18f,15f,ink,Modifier.weight(1f,fill=false))
   }
  }
 }
@@ -167,13 +175,17 @@ fun Modifier.hideWhenClipped():Modifier=layout{measurable,constraints->
 @Composable fun BrandMark(size:Int=28){Box(Modifier.size(size.dp).background(Ink,SignShape),contentAlignment=Alignment.Center){BrandRings(Modifier.size(width=(size*.86f).dp,height=(size*.62f).dp),ringB=Color.White)}}
 // 한 줄 칸은 키보드의 다음 키로 아래 칸에 넘어간다. 작은 화면에서 키보드와 119 띠가 아래 칸을 가려도 이어서 입력할 수 있게.
 @Composable fun SLField(label:String,value:String,onValue:(String)->Unit,placeholder:String="",singleLine:Boolean=true,modifier:Modifier=Modifier,keyboardType:androidx.compose.ui.text.input.KeyboardType=androidx.compose.ui.text.input.KeyboardType.Text,capitalization:androidx.compose.ui.text.input.KeyboardCapitalization=androidx.compose.ui.text.input.KeyboardCapitalization.None){Column(verticalArrangement=Arrangement.spacedBy(6.dp),modifier=modifier){Text(label,fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);OutlinedTextField(value,onValue,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),placeholder={Text(placeholder,fontSize=17.sp,color=Color(0xFF667384))},singleLine=singleLine,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(capitalization=capitalization,keyboardType=keyboardType,imeAction=if(singleLine)androidx.compose.ui.text.input.ImeAction.Next else androidx.compose.ui.text.input.ImeAction.Default),minLines=if(singleLine)1 else 3,shape=SignShape,colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=OptionLine,focusedBorderColor=Brand,unfocusedContainerColor=Color.White,focusedContainerColor=Color.White),textStyle=MaterialTheme.typography.bodyLarge.copy(fontSize=17.sp,color=Ink))}}
-@Composable fun ScreenHead(title:String,lead:String?=null){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,fontSize=26.sp,lineHeight=33.sp,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.4).sp);if(lead!=null)Text(lead,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
+// 12/12 사용자 피드백: 제목이 26sp 두 줄로 화면 윗부분을 차지했다. 22sp 한 줄을 기본으로 하고 억지 줄바꿈(\n)은 지운다.
+/** 화면 제목 한 줄. badge(상태 표지)가 있으면 제목 오른쪽에 같은 줄로 둔다(12/14: 표지만 따로 한 줄을 차지하지 않게). */
+@Composable fun ScreenHead(title:String,lead:String?=null,badge:(@Composable ()->Unit)?=null){Column(verticalArrangement=Arrangement.spacedBy(4.dp)){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){Text(title.oneLine(),Modifier.weight(1f),fontSize=HeadSize,lineHeight=HeadLine,fontWeight=FontWeight.Bold,color=Ink,letterSpacing=(-.4).sp);badge?.invoke()};if(lead!=null)Text(lead,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
 @Composable fun NoteText(text:String,center:Boolean=false){Text(text,Modifier.fillMaxWidth(),fontSize=14.sp,lineHeight=22.sp,color=Muted,textAlign=if(center)TextAlign.Center else TextAlign.Start)}
 @Composable fun FlatBox(content:@Composable ColumnScope.()->Unit){Surface(Modifier.fillMaxWidth(),color=Color.White,shape=SignShape){Column(Modifier.padding(horizontal=16.dp,vertical=4.dp),content=content)}}
 @Composable fun DetailPad(label:String,value:String){Box(Modifier.padding(vertical=12.dp)){DetailRow(label,value)}}
 @Composable fun StepRow(text:String,chip:@Composable ()->Unit){Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Text(text,Modifier.weight(1f),fontSize=16.sp,lineHeight=23.sp,color=Ink);chip()}}
 @Composable fun RadioRow(label:String,selected:Boolean,onClick:()->Unit){val shape=SignShape;val (tracked,click)=guardedClick(onClick);Row(Modifier.fillMaxWidth().heightIn(min=56.dp).background(tone(if(selected)BrandSoft else Color.White),shape).border(if(selected)2.5.dp else 1.5.dp,tone(if(selected)Brand else OptionLine),shape).then(tracked).clickable(role=Role.RadioButton,onClick=click).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Box(Modifier.size(22.dp).border(if(selected)7.dp else 2.dp,if(selected)Brand else OptionLine,CircleShape));Text(label,fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Ink)}}
-@Composable fun PickRow(options:List<String>,selected:Int,onSelect:(Int)->Unit){Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){options.forEachIndexed{i,label->val on=i==selected;val shape=TagShape;Box(Modifier.heightIn(min=48.dp).background(tone(if(on)Brand else Color.White),shape).border(1.5.dp,tone(if(on)Brand else OptionLine),shape).selectable(on,role=Role.RadioButton){onSelect(i)}.padding(horizontal=16.dp),contentAlignment=Alignment.Center){Text(label,fontSize=15.sp,fontWeight=FontWeight.Bold,color=tone(if(on)Color.White else Ink))}}}}
+// 12/14: 가로로 밀어야 보이던 줄을 다음 줄로 넘긴다. 잘린 칸(`직접 입`)이 보이지 않고, 밀기 몸짓이 필요 없다(14.2).
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun PickRow(options:List<String>,selected:Int,onSelect:(Int)->Unit){FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){options.forEachIndexed{i,label->val on=i==selected;val shape=TagShape;Box(Modifier.heightIn(min=48.dp).background(tone(if(on)Brand else Color.White),shape).border(1.5.dp,tone(if(on)Brand else OptionLine),shape).selectable(on,role=Role.RadioButton){onSelect(i)}.padding(horizontal=16.dp),contentAlignment=Alignment.Center){Text(label,fontSize=15.sp,fontWeight=FontWeight.Bold,color=tone(if(on)Color.White else Ink))}}}}
 // [시안] 완료 표시는 한 번만 자리를 잡으며 나타난다. 처음부터 다 보이고(투명하지 않음) 크기만 0.86→1로 커진다.
 @Composable fun DoneMark(){val reduce=reduceMotion();val grow=remember{Animatable(if(reduce)1f else .86f)}
  LaunchedEffect(Unit){if(!reduce)grow.animateTo(1f,tween(Motion.MOMENT,easing=EaseOut))}
@@ -187,9 +199,15 @@ fun Modifier.hideWhenClipped():Modifier=layout{measurable,constraints->
 @Composable fun TimelineLegend(){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SLPill("사람이 확인",fact=true);SLPill("시스템이 추정",amber=true,estimate=true)}}
 // 체험 모드 전용 약도. 실제 위치가 아니다.
 @Composable fun SiteSketch(name:String){Column(Modifier.fillMaxWidth().height(200.dp).background(Color(0xFFDDE4EC),SignShape),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Canvas(Modifier.size(width=96.dp,height=64.dp)){val a=Offset(size.width*.2f,size.height*.75f);val b=Offset(size.width*.8f,size.height*.25f);drawLine(Muted,a,b,3.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(8f,10f)));drawCircle(Brand,8.dp.toPx(),a);drawCircle(Danger,8.dp.toPx(),b)};Spacer(Modifier.height(8.dp));Text("현장 약도 · 체험 예시",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Muted);Text("파랑: 내 위치 · 빨강: $name 님",fontSize=13.sp,color=Muted)}}
-@Composable fun ScreenTitle(title:String){Text(title,fontSize=26.sp,lineHeight=33.sp,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp)}
+internal val HeadSize=22.sp
+internal val HeadLine=29.sp
+/** 제목 안의 억지 줄바꿈을 지운다. 길면 한글 단어 단위로 저절로 넘어간다. */
+internal fun String.oneLine()=replace("\n"," ")
+@Composable fun ScreenTitle(title:String){Text(title.oneLine(),fontSize=HeadSize,lineHeight=HeadLine,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp)}
 // [시안] 제목 위 작은 머리말(eyebrow)을 없앴다. 날짜·출근 시각·가입 단계 같은 정보는 제목 아래 한 줄로 둔다.
-@Composable fun PageHeading(eyebrow:String,title:String,subtitle:String?=null){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,fontSize=26.sp,lineHeight=33.sp,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp);if(eyebrow.isNotBlank())Text(eyebrow,fontSize=15.sp,color=Muted,fontWeight=FontWeight.Bold);if(subtitle!=null)Text(subtitle,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
+@Composable fun PageHeading(eyebrow:String,title:String,subtitle:String?=null){Column(verticalArrangement=Arrangement.spacedBy(4.dp)){Text(title.oneLine(),fontSize=HeadSize,lineHeight=HeadLine,color=Ink,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp);if(eyebrow.isNotBlank())Text(eyebrow,fontSize=15.sp,color=Muted,fontWeight=FontWeight.Bold);if(subtitle!=null)Text(subtitle,fontSize=15.sp,lineHeight=24.sp,color=Muted)}}
+/** 홈 맨 위 한 줄(12/12): 인사와 날짜를 한 줄에. 두 줄 26sp 인사가 화면 윗부분을 차지하던 것을 줄였다. */
+@Composable fun GreetingRow(greeting:String,date:String){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){Text(greeting,Modifier.weight(1f),fontSize=19.sp,lineHeight=25.sp,fontWeight=FontWeight.Bold,color=Ink);Text(date,fontSize=14.sp,color=Muted,maxLines=1)}}
 @Composable fun SectionHeading(title:String,action:String?=null,onAction:()->Unit={}){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);if(action!=null)TextButton(onAction,contentPadding=PaddingValues(horizontal=0.dp)){Text(action,fontSize=14.sp,color=Muted);Spacer(Modifier.width(3.dp));SLIcon("chevron",Modifier.size(14.dp),Muted)}}}
 @Composable fun Avatar(name:String,size:Int=44){Box(Modifier.size(size.dp).background(BrandSoft,CircleShape),contentAlignment=Alignment.Center){Text(name.take(1),fontSize=(size*.4).sp,fontWeight=FontWeight.Bold,color=Brand)}}
 @Composable fun SmallNote(text:String,amber:Boolean=false){Row(Modifier.fillMaxWidth().then(if(amber)Modifier.background(PaleAmber,SignShape).padding(12.dp)else Modifier.padding(vertical=2.dp)),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -223,9 +241,9 @@ object PhotoLoading
  * 판 색이 상태를 말하므로 안에 상태 알약을 다시 넣지 않는다. 버튼은 흰 보조 버튼만 올린다.
  */
 @Composable fun SafetySign(status:String,title:String,detail:String,action:(@Composable ColumnScope.()->Unit)?=null){
- Column(Modifier.fillMaxWidth().background(Ok,SignShape).padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+ Column(Modifier.fillMaxWidth().background(Ok,SignShape).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){SLIcon("check",Modifier.size(18.dp),Color.White);Text(status,fontSize=15.sp,fontWeight=FontWeight.Bold,color=Color.White)}
-  Text(title,fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,color=Color.White)
+  Text(title.oneLine(),fontSize=HeadSize,lineHeight=HeadLine,fontWeight=FontWeight.Bold,color=Color.White)
   Text(detail,fontSize=16.sp,lineHeight=23.sp,color=Color.White)
   if(action!=null)action()
  }
@@ -249,7 +267,7 @@ object PhotoLoading
  Box(Modifier.size(30.dp).background(Color.White,TagShape).then(if(estimate)Modifier.drawBehind{val w=1.5.dp.toPx();drawRoundRect(tint,topLeft=Offset(w/2,w/2),size=Size(size.width-w,size.height-w),cornerRadius=CornerRadius(3.dp.toPx()),style=Stroke(width=w,pathEffect=PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(),3.dp.toPx()))))}else Modifier.border(1.5.dp,tint,TagShape)),contentAlignment=Alignment.Center){SLIcon(if(estimate)"activity" else "check",Modifier.size(16.dp),tint)}
 }
 // 경고 테이프. 긴급 화면에만 쓴다.
-@Composable fun TapeStrip(){Canvas(Modifier.fillMaxWidth().height(16.dp)){drawRect(Color(0xFFFFC20E));val band=14.dp.toPx();var x=-size.height;while(x<size.width){drawPath(Path().apply{moveTo(x,size.height);lineTo(x+size.height,0f);lineTo(x+size.height+band,0f);lineTo(x+band,size.height);close()},Ink);x+=band*2}}}
+@Composable fun TapeStrip(){Canvas(Modifier.fillMaxWidth().height(8.dp)){drawRect(Color(0xFFFFC20E));val band=14.dp.toPx();var x=-size.height;while(x<size.width){drawPath(Path().apply{moveTo(x,size.height);lineTo(x+size.height,0f);lineTo(x+size.height+band,0f);lineTo(x+band,size.height);close()},Ink);x+=band*2}}}
 // 119 띠. 화면 폭 전체라 장갑 낀 손으로도 누르기 쉽다. 12/10에 높이 56→48(터치 최소), 문구는 "119 전화"만 남겼다.
 const val EMERGENCY_STRIP="emergency-strip"
 internal val EMERGENCY_STRIP_HEIGHT=48.dp
@@ -278,4 +296,28 @@ internal fun dialButtonMostlyVisible(height:Float,clippedTop:Float,clippedBottom
  val cutAtBottom=clippedBottom>clippedTop&&clippedBottom<fullBottom-0.5f
  val bottom=if(bandShowing&&cutAtBottom)minOf(fullBottom,clippedBottom+bandPx)else clippedBottom
  return bottom-clippedTop>=height*0.6f
+}
+
+/**
+ * 12/14: 한 줄에 들어가게 글자를 조금 줄인다(min까지). 그래도 넘치면 낱말 단위로 줄을 바꾼다.
+ * 반쪽 버튼에서 `사진 없이 마\n무리`처럼 한 글자만 다음 줄로 떨어지던 것을 막는다. 글은 그대로라 TalkBack과 시험이 같은 말을 읽는다.
+ */
+@Composable fun FitText(text:String,size:Float,min:Float,color:Color,modifier:Modifier=Modifier,weight:FontWeight=FontWeight.Bold,align:TextAlign=TextAlign.Center,lineHeight:Float=size*1.25f){
+ // 후보 크기를 모두 두고 한 줄에 들어가는 가장 큰 것만 놓는다. 한 번만 재고(intrinsic 너비), 칸 높이 맞춤(IntrinsicSize)과도 함께 쓸 수 있다.
+ val sizes=remember(size,min){generateSequence(size){it-1.5f}.takeWhile{it>min}.toList()+min}
+ Layout({sizes.forEachIndexed{i,s->val wrap=i==sizes.lastIndex;Text(text,Modifier.clearAndSetSemantics{},fontSize=s.sp,lineHeight=(lineHeight*s/size).sp,fontWeight=weight,color=color,textAlign=align,maxLines=if(wrap)Int.MAX_VALUE else 1,softWrap=wrap)}},modifier.semantics{this.text=androidx.compose.ui.text.AnnotatedString(text)}){parts,c->
+  val pick=(0 until parts.lastIndex).firstOrNull{c.maxWidth==Constraints.Infinity||parts[it].maxIntrinsicWidth(Constraints.Infinity)<=c.maxWidth}?:parts.lastIndex
+  val p=parts[pick].measure(c.copy(minWidth=0,minHeight=0))
+  layout(maxOf(p.width,c.minWidth),maxOf(p.height,c.minHeight)){p.placeRelative((maxOf(p.width,c.minWidth)-p.width)/2,(maxOf(p.height,c.minHeight)-p.height)/2)}
+ }
+}
+
+/** 12/14: 일반 시트의 주 행동을 아래 고정 줄에 둔다(엄지가 닿는 같은 자리). 시트 밖(탭 화면·화면 캡처)에서는 그 자리에 그린다. */
+class SheetDock{internal var owner by mutableStateOf<Any?>(null);var action by mutableStateOf<(@Composable ColumnScope.()->Unit)?>(null);internal set}
+val LocalSheetDock=staticCompositionLocalOf<SheetDock?>{null}
+@Composable fun PinnedAction(content:@Composable ColumnScope.()->Unit){
+ val dock=LocalSheetDock.current
+ if(dock==null){Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp),content=content);return}
+ val latest=rememberUpdatedState(content);val token=remember{Any()}
+ DisposableEffect(dock){dock.owner=token;dock.action={latest.value(this)};onDispose{if(dock.owner===token){dock.owner=null;dock.action=null}}}
 }

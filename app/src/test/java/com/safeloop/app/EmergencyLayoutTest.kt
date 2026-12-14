@@ -22,17 +22,17 @@ class EmergencyLayoutTest {
         // 4편: 본인이 도움을 요청했는데 동료 화면·음성이 "응답하지 않아요"로 나왔다.
         val base = WorkerCall("c", subject = "worker", subjectName = "시험 작업자A", stage = "peer")
         val help = incomingWording(base.copy(workerResponse = "help_needed"))
-        assertEquals("시험 작업자A 님이\n도움을 요청했어요", help.head)
+        assertEquals("시험 작업자A 님이 도움을 요청했어요", help.head)
         assertTrue(help.voice.startsWith("시험 작업자A 님이 도움을 요청했어요."))
         assertEquals("본인이 도움 요청", help.record)
         assertTrue(help.confirmed)
         val okay = incomingWording(base.copy(workerResponse = "okay"))
-        assertEquals("시험 작업자A 님이\n괜찮다고 응답했어요", okay.head)
+        assertEquals("시험 작업자A 님이 괜찮다고 응답했어요", okay.head)
         assertTrue(okay.confirmed)
         listOf(help, okay).forEach { assertFalse(it.head.contains("응답하지 않아요")); assertFalse(it.voice.contains("응답하지 않아요")) }
         // 답이 없을 때만 무응답 문구와 시스템 추정.
         val silent = incomingWording(base)
-        assertEquals("시험 작업자A 님이\n응답하지 않아요", silent.head)
+        assertEquals("시험 작업자A 님이 응답하지 않아요", silent.head)
         assertEquals("시스템이 추정", silent.record)
         assertFalse(silent.confirmed)
         // 어느 경우든 내 안전을 먼저 확보하라는 안내는 남는다.
@@ -67,11 +67,14 @@ class EmergencyLayoutTest {
     }
 
     @Test fun emergencyStripNeverLeaves119Hidden() {
-        // 3-4는 아래 고정 버튼에 119가 있어 띠가 없어도 된다.
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = false))
-        assertFalse(emergencyStripVisible(CallStage.INCOMING, dialShown = true))
+        // 3-4·3-5·3-7은 아래 고정 줄 왼쪽 반에 119가 있어 띠가 없어도 된다(12/12).
+        val docked = setOf(CallStage.INCOMING, CallStage.GOING, CallStage.WRAP_UP)
+        docked.forEach {
+            assertFalse(it.name, emergencyStripVisible(it, dialShown = false))
+            assertFalse(it.name, emergencyStripVisible(it, dialShown = true))
+        }
         // 다른 긴급 화면은 화면 안 큰 119가 보이는 동안만 띠를 숨기고, 가려지거나 없으면 띠를 보인다(12/10).
-        CallStage.entries.filter { it != CallStage.INCOMING }.forEach {
+        CallStage.entries.filter { it !in docked }.forEach {
             assertFalse(it.name, emergencyStripVisible(it, dialShown = true))
             assertTrue(it.name, emergencyStripVisible(it, dialShown = false))
         }

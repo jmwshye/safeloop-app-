@@ -66,6 +66,8 @@ export const sites = pgTable(
     creationFingerprint: text('creation_fingerprint'),
     breakReturnTime: text('break_return_time'),
     shiftChangeTime: text('shift_change_time'),
+    /** 관리자가 그린 부지 도면(부지 테두리, 동 테두리·층 수). 형식은 sites.schemas.ts planSchema */
+    plan: jsonb('plan'),
   },
   (table) => [
     check(

@@ -133,9 +133,9 @@ fun incomingWording(c: WorkerCall): IncomingWording {
     val name = c.subjectName
     val safety = "내 안전을 먼저 확보하세요."
     return when (c.workerResponse) {
-        "help_needed" -> IncomingWording("$name 님이\n도움을 요청했어요", "$name 님이 도움을 요청했어요. $safety", "본인이 도움 요청", true)
-        "okay" -> IncomingWording("$name 님이\n괜찮다고 응답했어요", "$name 님이 괜찮다고 응답했어요. $safety", "본인이 괜찮다고 응답", true)
-        else -> IncomingWording("$name 님이\n응답하지 않아요", "$name 님이 응답하지 않아요. $safety", "시스템이 추정", false)
+        "help_needed" -> IncomingWording("$name 님이 도움을 요청했어요", "$name 님이 도움을 요청했어요. $safety", "본인이 도움 요청", true)
+        "okay" -> IncomingWording("$name 님이 괜찮다고 응답했어요", "$name 님이 괜찮다고 응답했어요. $safety", "본인이 괜찮다고 응답", true)
+        else -> IncomingWording("$name 님이 응답하지 않아요", "$name 님이 응답하지 않아요. $safety", "시스템이 추정", false)
     }
 }
 
@@ -147,7 +147,8 @@ fun incomingWording(c: WorkerCall): IncomingWording {
  * dialShown을 알 수 없으면 false라 띠가 보인다. 119가 안 보이는 쪽으로는 틀리지 않는다.
  */
 fun emergencyStripVisible(stage: CallStage?, dialShown: Boolean): Boolean = when (stage) {
-    CallStage.INCOMING -> false
+    // 아래 고정 줄에 119가 있는 단계(12/12): 띠를 또 그리지 않는다.
+    CallStage.INCOMING, CallStage.GOING, CallStage.WRAP_UP -> false
     else -> !dialShown
 }
 
